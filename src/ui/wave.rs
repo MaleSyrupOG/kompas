@@ -14,7 +14,7 @@ use crate::{
 };
 
 /// Graves cálidos, medios dorados y agudos casi blancos.
-fn tint(c: Column) -> Rgba {
+pub fn tint(c: Column) -> Rgba {
     const LOW: Color32 = Color32::from_rgb(0xD8, 0x4A, 0x32);
     const MID: Color32 = Color32::from_rgb(0xE5, 0xB2, 0x4F);
     const HIGH: Color32 = Color32::from_rgb(0xD9, 0xEC, 0xF2);
@@ -24,7 +24,7 @@ fn tint(c: Column) -> Rgba {
     Rgba::from(LOW) * (w[0] / total) + Rgba::from(MID) * (w[1] / total) + Rgba::from(HIGH) * (w[2] / total)
 }
 
-fn bar(mesh: &mut Mesh, rect: Rect, x: [f32; 2], height: f32, color: Color32) {
+pub fn bar(mesh: &mut Mesh, rect: Rect, x: [f32; 2], height: f32, color: Color32) {
     let half = (height * rect.height() / 2.0).max(0.5);
     let y = rect.center().y;
     let first = mesh.vertices.len() as u32;

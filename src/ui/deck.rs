@@ -92,7 +92,7 @@ impl App {
         if back.dnd_hover_payload::<Dragged>().is_some() {
             ui.painter().rect_stroke(rect, 2.0, Stroke::new(2.0, color), StrokeKind::Inside);
         }
-        if let Some(dragged) = back.dnd_release_payload::<Dragged>() {
+        if let Some(dragged) = dropped::<Dragged>(&back) {
             self.focus = deck;
             self.load(deck, dragged.path.clone());
         }

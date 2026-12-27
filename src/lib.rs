@@ -15,6 +15,8 @@ pub mod library;
 pub mod lists;
 pub mod loudness;
 pub mod notes;
+pub mod phones;
+pub mod preview;
 pub mod recorder;
 pub mod settings;
 pub mod stretch;

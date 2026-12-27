@@ -2,7 +2,7 @@
 
 use eframe::egui::{self, Align2, ComboBox, Rect, Stroke, pos2, vec2};
 
-use super::{App, Pick, theme::*, widgets::*};
+use super::{App, Pick, keys::Action, theme::*, widgets::*};
 use crate::{
     audio::Audio,
     engine::{Command, Output},
@@ -24,7 +24,7 @@ impl App {
         };
         let sound = slot(name.right() + 16.0, 78.0);
         let response = button(ui, sound, "", self.sound_open, TEXT).on_hover_text(format!(
-            "Elegir la tarjeta de sonido. El motor usa el {:.0} % de su tiempo",
+            "Elegir altavoces y auriculares. El motor usa el {:.0} % de su tiempo",
             load * 100.0
         ));
         let ink = if self.sound_open { BACKGROUND } else { ink };
@@ -56,7 +56,7 @@ impl App {
         };
         let full = ui.input(|i| i.viewport().fullscreen == Some(true));
         let cell = place(30.0);
-        if button(ui, cell, "", full, TEXT).on_hover_text("Pantalla completa (F11)").clicked() {
+        if button(ui, cell, "", full, TEXT).on_hover_text(format!("Pantalla completa{}", self.key_of(Action::FullScreen))).clicked() {
             self.toggle_fullscreen(ui.ctx());
         }
         let ink = Stroke::new(1.6, if full { BACKGROUND } else { TEXT });
@@ -136,26 +136,53 @@ impl App {
             .resizable(false)
             .default_pos([200.0, 60.0])
             .show(ctx, |ui| {
-                let selected = match &self.settings.device {
-                    None => "Predeterminada del sistema".to_string(),
-                    Some(id) => self
-                        .devices
-                        .iter()
-                        .find(|d| d.id == *id)
-                        .map_or("Tarjeta no conectada".into(), |d| d.name.clone()),
+                let name = |id: &String| {
+                    self.devices.iter().find(|d| d.id == *id).map_or("No conectado".into(), |d| d.name.clone())
                 };
-                ui.label("Salida");
-                ComboBox::from_id_salt("salida").width(340.0).selected_text(selected).show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.settings.device, None, "Predeterminada del sistema");
+                let usual = "Los predeterminados del sistema";
+                let speakers = self.settings.device.as_ref().map_or(usual.into(), name);
+                let same = if self.audio.opened.as_ref().is_some_and(|o| o.channels >= 4) {
+                    "Las salidas 3 y 4 de la misma tarjeta"
+                } else {
+                    "Ninguno"
+                };
+                let split = "Cable en Y: la mezcla por la izquierda, los auriculares por la derecha";
+                let phones = match &self.settings.phones {
+                    Some(id) => name(id),
+                    None => if self.settings.split_output { split } else { same }.into(),
+                };
+                ui.label("Altavoces: aquí suena la mezcla");
+                ComboBox::from_id_salt("salida").width(400.0).selected_text(speakers).show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.settings.device, None, usual);
                     for d in &self.devices {
                         ui.selectable_value(&mut self.settings.device, Some(d.id.clone()), &d.name);
                     }
                 });
                 ui.add_space(8.0);
+                ui.label("Auriculares: escucha previa y canales con los cascos encendidos");
+                ComboBox::from_id_salt("auriculares").width(400.0).selected_text(phones).show_ui(ui, |ui| {
+                    let mut chosen = (self.settings.phones.clone(), self.settings.split_output);
+                    ui.selectable_value(&mut chosen, (None, false), same);
+                    // El dispositivo de los altavoces no vale: se oiría todo por el mismo sitio.
+                    let taken = self.audio.opened.as_ref().map(|o| o.id.as_str());
+                    for d in self.devices.iter().filter(|d| Some(d.id.as_str()) != taken) {
+                        ui.selectable_value(&mut chosen, (Some(d.id.clone()), false), &d.name);
+                    }
+                    ui.selectable_value(&mut chosen, (None, true), split);
+                    (self.settings.phones, self.settings.split_output) = chosen;
+                });
+                let note = match (&self.settings.phones, self.has_phones()) {
+                    (Some(_), false) => "Ese dispositivo no está sonando. Comprueba que está conectado y pulsa Volver a buscar.",
+                    (Some(_), true) => "Si son Bluetooth llegan con retraso. Para comparar golpes, oye en ellos también la mezcla: el mando a la izquierda del crossfader.",
+                    (None, true) => "",
+                    (None, false) => "Sin auriculares, la escucha previa suena por los altavoces y solo si no hay nada sonando.",
+                };
+                ui.label(egui::RichText::new(note).color(DIM).small());
+                ui.add_space(8.0);
                 ui.label("Tamaño del búfer (menos es más inmediato, pero puede cortarse)");
                 let name = |b: Option<u32>| b.map_or("El de la tarjeta".into(), |n| format!("{n} muestras"));
                 ComboBox::from_id_salt("bufer")
-                    .width(340.0)
+                    .width(400.0)
                     .selected_text(name(self.settings.buffer))
                     .show_ui(ui, |ui| {
                         for option in [None, Some(128), Some(256), Some(512), Some(1024)] {
@@ -163,21 +190,8 @@ impl App {
                         }
                     });
                 ui.add_space(8.0);
-                ui.checkbox(
-                    &mut self.settings.split_output,
-                    "Cable en Y: mezcla a la izquierda, auriculares a la derecha",
-                );
-                let channels = self.audio.opened.as_ref().map_or(0, |o| o.channels);
-                let phones = match (self.settings.split_output, channels) {
-                    (true, _) => "Los auriculares suenan por el canal derecho.",
-                    (false, 0) => "No hay ninguna tarjeta abierta.",
-                    (false, 1..=3) => "Esta tarjeta solo tiene una salida: no hay escucha previa por auriculares.",
-                    (false, _) => "Los auriculares suenan por las salidas 3 y 4.",
-                };
-                ui.label(egui::RichText::new(phones).color(DIM));
-                ui.add_space(8.0);
                 ui.label("BOOST: cuánto sube la mezcla");
-                ComboBox::from_id_salt("boost").width(340.0).selected_text(format!("{} dB", self.settings.boost)).show_ui(ui, |ui| {
+                ComboBox::from_id_salt("boost").width(400.0).selected_text(format!("{} dB", self.settings.boost)).show_ui(ui, |ui| {
                     for option in [3, 6, 9] {
                         ui.selectable_value(&mut self.settings.boost, option, format!("{option} dB"));
                     }
@@ -200,20 +214,30 @@ impl App {
                     }
                 });
                 ui.add_space(8.0);
-                if ui.button("Volver a buscar tarjetas").clicked() {
+                if ui.button("Volver a buscar dispositivos").clicked() {
                     self.devices = Audio::devices();
                     if self.audio.opened.is_none() {
                         self.open_audio();
+                    } else if self.settings.phones.is_some() && !self.audio.has_phones() {
+                        self.open_phones();
                     }
                 }
             });
         self.sound_open = open;
         if self.settings != before {
+            // Al enchufar unos cascos, Windows suele hacerlos predeterminados y la mezcla se iría a
+            // ellos: con auriculares aparte, los altavoces quedan fijos.
+            if self.settings.phones.is_some() && self.settings.device.is_none() {
+                self.settings.device = self.audio.opened.as_ref().map(|o| o.id.clone());
+            }
             self.settings.save();
             self.send_boost();
             if self.settings.device != before.device || self.settings.buffer != before.buffer {
                 self.open_audio();
             } else {
+                if self.settings.phones != before.phones {
+                    self.open_phones();
+                }
                 let split = self.settings.split_output;
                 self.send(Command::Output(if split { Output::Split } else { Output::Stereo }));
             }

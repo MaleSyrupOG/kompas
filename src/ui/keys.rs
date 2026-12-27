@@ -1,5 +1,7 @@
-//! Atajos de teclado. Todos salen de la tabla `BINDINGS`: la ayuda en pantalla
-//! se genera de ella, y cambiar una tecla es cambiar una línea.
+//! Atajos de teclado. Los de fábrica están en la tabla `BINDINGS`. Se cambian desde la
+//! ventana de la ayuda, que se genera de ellos.
+
+use std::collections::BTreeMap;
 
 use eframe::egui::{self, Align2, Event, Key, vec2};
 
@@ -45,6 +47,9 @@ pub(super) enum Action {
     Previous,
     Next,
     Load,
+    /// Escuchar la canción elegida sin cargarla.
+    PreviewSong,
+    SkipAhead,
     SnapCue,
     /// Encender o apagar un efecto: unidad y hueco.
     Effect(usize, usize),
@@ -54,72 +59,116 @@ pub(super) enum Action {
 
 use Action::*;
 
+/// Tecla, lo que hace y el nombre con el que se guarda si se cambia.
+///
 /// Las letras se buscan por su nombre. Los números y los signos, por su sitio en el
 /// teclado: así funcionan también con Mayús y en cualquier idioma.
-pub(super) const BINDINGS: &[(Key, Action)] = &[
-    (Key::Num1, Play(0)),
-    (Key::Num2, Play(1)),
-    (Key::Num3, Play(2)),
-    (Key::Num4, Play(3)),
-    (Key::Q, Cue(0)),
-    (Key::W, Cue(1)),
-    (Key::E, Cue(2)),
-    (Key::R, Cue(3)),
-    (Key::F1, Focus(0)),
-    (Key::F2, Focus(1)),
-    (Key::F3, Focus(2)),
-    (Key::F4, Focus(3)),
-    (Key::Space, PlayHere),
-    (Key::P, CuePlay),
-    (Key::Num5, Hot(0)),
-    (Key::Num6, Hot(1)),
-    (Key::Num7, Hot(2)),
-    (Key::Num8, Hot(3)),
-    (Key::Num9, Hot(4)),
-    (Key::Num0, Hot(5)),
-    (Key::Minus, Hot(6)),
-    (Key::Equals, Hot(7)),
-    (Key::I, LoopIn),
-    (Key::O, LoopOut),
-    (Key::M, ToggleLoop),
-    (Key::Comma, HalveLoop),
-    (Key::Period, DoubleLoop),
-    (Key::Slash, Flux),
-    (Key::Backspace, Reverse),
-    (Key::OpenBracket, SendFx(0)),
-    (Key::CloseBracket, SendFx(1)),
-    (Key::F5, Effect(0, 0)),
-    (Key::F6, Effect(0, 1)),
-    (Key::F7, Effect(0, 2)),
-    (Key::F8, Effect(1, 0)),
-    (Key::F9, Effect(1, 1)),
-    (Key::F10, Effect(1, 2)),
-    (Key::A, Slower),
-    (Key::S, Faster),
-    (Key::Z, TempoDown),
-    (Key::X, TempoUp),
-    (Key::C, TempoReset),
-    (Key::T, Sync),
-    (Key::Y, LeadTempo),
-    (Key::U, Keylock),
-    (Key::L, EditGrid),
-    (Key::D, Kill(Band::Low)),
-    (Key::F, Kill(Band::Mid)),
-    (Key::G, Kill(Band::High)),
-    (Key::H, Listen),
-    (Key::J, Back),
-    (Key::K, Forward),
-    (Key::V, VolumeDown),
-    (Key::B, VolumeUp),
-    (Key::ArrowLeft, FadeLeft),
-    (Key::ArrowRight, FadeRight),
-    (Key::ArrowUp, Previous),
-    (Key::ArrowDown, Next),
-    (Key::Enter, Load),
-    (Key::N, SnapCue),
-    (Key::F11, FullScreen),
-    (Key::F12, Help),
+const BINDINGS: &[(Key, Action, &str)] = &[
+    (Key::Num1, Play(0), "play_a"),
+    (Key::Num2, Play(1), "play_b"),
+    (Key::Num3, Play(2), "play_c"),
+    (Key::Num4, Play(3), "play_d"),
+    (Key::Q, Cue(0), "cue_a"),
+    (Key::W, Cue(1), "cue_b"),
+    (Key::E, Cue(2), "cue_c"),
+    (Key::R, Cue(3), "cue_d"),
+    (Key::F1, Focus(0), "plato_a"),
+    (Key::F2, Focus(1), "plato_b"),
+    (Key::F3, Focus(2), "plato_c"),
+    (Key::F4, Focus(3), "plato_d"),
+    (Key::Space, PlayHere, "play"),
+    (Key::P, CuePlay, "cup"),
+    (Key::Num5, Hot(0), "punto_1"),
+    (Key::Num6, Hot(1), "punto_2"),
+    (Key::Num7, Hot(2), "punto_3"),
+    (Key::Num8, Hot(3), "punto_4"),
+    (Key::Num9, Hot(4), "punto_5"),
+    (Key::Num0, Hot(5), "punto_6"),
+    (Key::Minus, Hot(6), "punto_7"),
+    (Key::Equals, Hot(7), "punto_8"),
+    (Key::I, LoopIn, "bucle_principio"),
+    (Key::O, LoopOut, "bucle_final"),
+    (Key::M, ToggleLoop, "bucle"),
+    (Key::Comma, HalveLoop, "bucle_mitad"),
+    (Key::Period, DoubleLoop, "bucle_doble"),
+    (Key::Slash, Flux, "flux"),
+    (Key::Backspace, Reverse, "inversa"),
+    (Key::OpenBracket, SendFx(0), "pasar_por_fx_1"),
+    (Key::CloseBracket, SendFx(1), "pasar_por_fx_2"),
+    (Key::F5, Effect(0, 0), "efecto_1_1"),
+    (Key::F6, Effect(0, 1), "efecto_1_2"),
+    (Key::F7, Effect(0, 2), "efecto_1_3"),
+    (Key::F8, Effect(1, 0), "efecto_2_1"),
+    (Key::F9, Effect(1, 1), "efecto_2_2"),
+    (Key::F10, Effect(1, 2), "efecto_2_3"),
+    (Key::A, Slower, "frenar"),
+    (Key::S, Faster, "acelerar"),
+    (Key::Z, TempoDown, "tempo_menos"),
+    (Key::X, TempoUp, "tempo_mas"),
+    (Key::C, TempoReset, "tempo_original"),
+    (Key::T, Sync, "sync"),
+    (Key::Y, LeadTempo, "maestro"),
+    (Key::U, Keylock, "tono_fijo"),
+    (Key::L, EditGrid, "rejilla"),
+    (Key::D, Kill(Band::Low), "quitar_graves"),
+    (Key::F, Kill(Band::Mid), "quitar_medios"),
+    (Key::G, Kill(Band::High), "quitar_agudos"),
+    (Key::H, Listen, "auriculares"),
+    (Key::J, Back, "salto_atras"),
+    (Key::K, Forward, "salto_adelante"),
+    (Key::V, VolumeDown, "volumen_menos"),
+    (Key::B, VolumeUp, "volumen_mas"),
+    (Key::ArrowLeft, FadeLeft, "crossfader_izquierda"),
+    (Key::ArrowRight, FadeRight, "crossfader_derecha"),
+    (Key::ArrowUp, Previous, "cancion_anterior"),
+    (Key::ArrowDown, Next, "cancion_siguiente"),
+    (Key::Enter, Load, "cargar"),
+    (Key::Semicolon, PreviewSong, "escucha_previa"),
+    (Key::Quote, SkipAhead, "escucha_adelante"),
+    (Key::N, SnapCue, "snap"),
+    (Key::F11, FullScreen, "pantalla_completa"),
+    (Key::F12, Help, "ayuda"),
 ];
+
+/// Teclas de cada acción, con los cambios de `changed`. Una acción puede no tener ninguna.
+pub(super) fn keymap(changed: &BTreeMap<String, String>) -> Vec<(Action, Option<Key>)> {
+    let mut map: Vec<(Action, Option<Key>)> = BINDINGS.iter().map(|(_, action, _)| (*action, None)).collect();
+    let mut taken = Vec::new();
+    // Primero lo elegido a mano: si una versión nueva trae otra acción en esa tecla, no se la quita.
+    for own in [true, false] {
+        for (slot, (key, _, name)) in map.iter_mut().zip(BINDINGS) {
+            let key = match changed.get(*name) {
+                Some(chosen) if own => Key::ALL.iter().copied().find(|k| format!("{k:?}") == *chosen),
+                None if !own => Some(*key),
+                _ => continue,
+            };
+            slot.1 = key.filter(|k| !taken.contains(k));
+            taken.extend(slot.1);
+        }
+    }
+    map
+}
+
+/// Solo lo que no es como de fábrica.
+fn changes(map: &[(Action, Option<Key>)]) -> BTreeMap<String, String> {
+    let all = map.iter().zip(BINDINGS);
+    let changed = all.filter(|((_, key), (usual, ..))| *key != Some(*usual));
+    changed.map(|((_, key), (_, _, name))| (name.to_string(), key.map_or(String::new(), |k| format!("{k:?}")))).collect()
+}
+
+/// Da una tecla a una acción. Si la usaba otra, esa se queda con la que esta deja libre.
+/// Devuelve la otra acción.
+fn rebind(map: &mut [(Action, Option<Key>)], action: Action, key: Option<Key>) -> Option<Action> {
+    let at = map.iter().position(|(a, _)| *a == action)?;
+    let old = map[at].1;
+    let other = map.iter_mut().find(|(a, k)| *a != action && k.is_some() && *k == key);
+    let other = other.map(|slot| {
+        slot.1 = old;
+        slot.0
+    });
+    map[at].1 = key;
+    other
+}
 
 /// Quién mantiene pulsado CUE: solo lo suelta el mismo que lo apretó.
 #[derive(Clone, Copy, PartialEq)]
@@ -174,28 +223,14 @@ const HELP: [Section; 3] = [
             (&[Effect(1, 0), Effect(1, 1), Effect(1, 2)], "Lo mismo en la unidad 2"),
             (&[Previous, Next], "Recorrer la lista de canciones"),
             (&[Load], "Cargar la canción elegida en el plato activo"),
+            (&[PreviewSong], "Escucharla en los auriculares sin cargarla"),
+            (&[SkipAhead], "Adelantar la escucha 15 segundos. Con Mayús, atrás"),
             (&[SnapCue], "SNAP: fijar puntos y bucles en el golpe más cercano"),
             (&[FullScreen], "Pantalla completa"),
             (&[Help], "Mostrar u ocultar esta ayuda"),
         ],
     ),
 ];
-
-fn help_section(ui: &mut egui::Ui, (title, lines): &Section) {
-    ui.label(egui::RichText::new(*title).font(font(15.0)).color(DECK[1]));
-    egui::Grid::new(title).num_columns(2).spacing([14.0, 4.0]).show(ui, |ui| {
-        for (actions, help) in *lines {
-            let keys: Vec<String> = actions
-                .iter()
-                .filter_map(|a| BINDINGS.iter().find(|(_, b)| a == b))
-                .map(|(key, _)| key_name(*key))
-                .collect();
-            ui.monospace(keys.join(" "));
-            ui.label(*help);
-            ui.end_row();
-        }
-    });
-}
 
 fn key_name(key: Key) -> String {
     match key {
@@ -206,12 +241,21 @@ fn key_name(key: Key) -> String {
         Key::ArrowUp => "↑".into(),
         Key::ArrowDown => "↓".into(),
         Key::Backspace => "Retroceso".into(),
+        Key::Home => "Inicio".into(),
+        Key::End => "Fin".into(),
+        Key::PageUp => "RePág".into(),
+        Key::PageDown => "AvPág".into(),
         // Lo que hay en esas teclas en un teclado español.
         Key::Minus => "'".into(),
         Key::Equals => "¡".into(),
         Key::Slash => "-".into(),
         Key::OpenBracket => "`".into(),
         Key::CloseBracket => "+".into(),
+        Key::Semicolon => "Ñ".into(),
+        Key::Quote => "´".into(),
+        Key::Backslash => "Ç".into(),
+        Key::Backtick => "º".into(),
+        Key::IntlBackslash => "<".into(),
         Key::Comma => ",".into(),
         Key::Period => ".".into(),
         other => other.name().into(),
@@ -221,7 +265,11 @@ fn key_name(key: Key) -> String {
 /// Teclas que se reconocen por su sitio.
 fn by_place(key: Key) -> bool {
     use Key::*;
-    matches!(key, Num0 | Num1 | Num2 | Num3 | Num4 | Num5 | Num6 | Num7 | Num8 | Num9 | Minus | Equals | Slash | Comma | Period | OpenBracket | CloseBracket)
+    matches!(
+        key,
+        Num0 | Num1 | Num2 | Num3 | Num4 | Num5 | Num6 | Num7 | Num8 | Num9 | Minus | Equals | Slash | Comma
+            | Period | OpenBracket | CloseBracket | Semicolon | Quote | Backslash | Backtick | IntlBackslash
+    )
 }
 
 impl App {
@@ -262,6 +310,9 @@ impl App {
             }
         }
         self.key_nudge = 0.0;
+        if self.choose_key(ctx) {
+            return;
+        }
 
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::R)) {
             self.toggle_recording();
@@ -287,15 +338,16 @@ impl App {
         if command {
             return;
         }
-        for (key, action) in BINDINGS {
-            let down = self.key_down(ctx, *key);
+        for i in 0..self.keys.len() {
+            let (action, Some(key)) = self.keys[i] else { continue };
+            let down = self.key_down(ctx, key);
             let (presses, repeats) = ctx.input(|i| {
                 let count = |again: bool| {
                     i.events
                         .iter()
                         .filter(|e| match e {
                             Event::Key { key: k, physical_key, pressed: true, repeat, .. } => {
-                                let same = if by_place(*key) { *physical_key == Some(*key) } else { k == key };
+                                let same = if by_place(key) { *physical_key == Some(key) } else { *k == key };
                                 same && *repeat == again
                             }
                             _ => false,
@@ -306,7 +358,7 @@ impl App {
             });
             let (first, hits) = (presses > 0, presses + repeats);
             if hits > 0 || down {
-                self.act(ctx, *action, *key, first, hits, down, shift, dt);
+                self.act(ctx, action, key, first, hits, down, shift, dt);
             }
         }
     }
@@ -380,10 +432,78 @@ impl App {
                 Some(path) => self.want_load = Some((deck, path)),
                 None => self.say("Elige antes una canción de la lista con las flechas."),
             },
+            PreviewSong if first => match self.selected_path() {
+                Some(path) => self.preview(path),
+                None => self.say("Elige antes una canción de la lista con las flechas."),
+            },
+            SkipAhead if hits > 0 => self.skip_preview(if shift { -15.0 } else { 15.0 } * hits as f64),
             FullScreen if first => self.toggle_fullscreen(ctx),
             Help if first => self.help_open = !self.help_open,
             _ => {}
         }
+    }
+
+    /// Espera la tecla nueva de una acción. Devuelve si el teclado está ocupado en eso.
+    fn choose_key(&mut self, ctx: &egui::Context) -> bool {
+        let Some(action) = self.binding.filter(|_| self.help_open) else {
+            self.binding = None;
+            return false;
+        };
+        let pressed = ctx.input(|i| {
+            i.events.iter().find_map(|e| match e {
+                Event::Key { key, physical_key, pressed: true, repeat: false, .. } => {
+                    Some(physical_key.filter(|k| by_place(*k)).unwrap_or(*key))
+                }
+                _ => None,
+            })
+        });
+        if let Some(id) = ctx.memory(|m| m.focused()) {
+            ctx.memory_mut(|m| m.surrender_focus(id));
+        }
+        use Key::*;
+        match pressed {
+            None | Some(ShiftLeft | ShiftRight | ControlLeft | ControlRight | AltLeft | AltRight) => {}
+            Some(Escape) => self.binding = None,
+            Some(key) => {
+                let key = Some(key).filter(|k| *k != Delete);
+                let other = rebind(&mut self.keys, action, key);
+                self.settings.keys = changes(&self.keys);
+                self.settings.save();
+                self.binding = None;
+                self.swapped = other.map(|other| (action, other));
+            }
+        }
+        true
+    }
+
+    fn help_section(&mut self, ui: &mut egui::Ui, (title, lines): &Section) {
+        ui.label(egui::RichText::new(*title).font(font(15.0)).color(DECK[1]));
+        egui::Grid::new(title).num_columns(2).spacing([12.0, 3.0]).show(ui, |ui| {
+            for (actions, help) in *lines {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    ui.spacing_mut().button_padding = vec2(5.0, 1.0);
+                    for action in *actions {
+                        let Some(i) = self.keys.iter().position(|(a, _)| a == action) else { continue };
+                        let (key, usual) = (self.keys[i].1, BINDINGS[i].0);
+                        let waiting = self.binding == Some(*action);
+                        let swapped = self.swapped.is_some_and(|(a, b)| a == *action || b == *action);
+                        let name = if waiting { "…".into() } else { key.map_or("·".into(), key_name) };
+                        let ink = if waiting { BACKGROUND } else if swapped || key != Some(usual) { YELLOW } else { TEXT };
+                        let mut cap = egui::Button::new(egui::RichText::new(name).monospace().color(ink)).min_size(vec2(20.0, 18.0));
+                        if waiting {
+                            cap = cap.fill(YELLOW);
+                        }
+                        if ui.add(cap).on_hover_text("Cambiar esta tecla").clicked() {
+                            self.binding = Some(*action).filter(|_| !waiting);
+                            self.swapped = None;
+                        }
+                    }
+                });
+                ui.label(*help);
+                ui.end_row();
+            }
+        });
     }
 
     pub(super) fn help_window(&mut self, ctx: &egui::Context) {
@@ -393,18 +513,36 @@ impl App {
             .collapsible(false)
             .resizable(false)
             .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
-            .default_width(900.0)
+            .default_width(940.0)
             .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    let text = match (self.binding, self.swapped) {
+                        (Some(_), _) => "Pulsa la tecla nueva. Esc lo deja como estaba y Supr la quita.",
+                        (None, Some(_)) => "Esa tecla ya estaba ocupada: las dos acciones han intercambiado la suya.",
+                        (None, None) => "Haz clic en una tecla para cambiarla. En amarillo, las que has cambiado.",
+                    };
+                    ui.label(egui::RichText::new(text).color(if self.binding.is_some() { YELLOW } else { DIM }));
+                    let changed = !self.settings.keys.is_empty();
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.add_enabled(changed, egui::Button::new("Volver a las teclas de fábrica")).clicked() {
+                            self.settings.keys.clear();
+                            self.settings.save();
+                            self.keys = keymap(&self.settings.keys);
+                            (self.binding, self.swapped) = (None, None);
+                        }
+                    });
+                });
+                ui.add_space(6.0);
                 // El plato activo tiene más atajos que el resto junto: va en su columna.
                 ui.horizontal_top(|ui| {
                     ui.vertical(|ui| {
-                        help_section(ui, &HELP[1]);
+                        self.help_section(ui, &HELP[1]);
                     });
-                    ui.add_space(24.0);
+                    ui.add_space(20.0);
                     ui.vertical(|ui| {
-                        help_section(ui, &HELP[0]);
+                        self.help_section(ui, &HELP[0]);
                         ui.add_space(10.0);
-                        help_section(ui, &HELP[2]);
+                        self.help_section(ui, &HELP[2]);
                     });
                 });
                 ui.add_space(8.0);
@@ -416,7 +554,16 @@ impl App {
                     .color(DIM),
                 );
             });
-        self.help_open = open;
+        self.help_open = open && self.help_open;
+        if !self.help_open {
+            (self.binding, self.swapped) = (None, None);
+        }
+    }
+
+    /// Nombre de la tecla de una acción, para las ayudas de los botones.
+    pub(super) fn key_of(&self, action: Action) -> String {
+        let key = self.keys.iter().find(|(a, _)| *a == action).and_then(|(_, key)| *key);
+        key.map_or(String::new(), |key| format!(" ({})", key_name(key)))
     }
 }
 
@@ -426,11 +573,44 @@ mod tests {
 
     #[test]
     fn cada_tecla_hace_una_sola_cosa_y_sale_en_la_ayuda() {
-        for (i, (key, action)) in BINDINGS.iter().enumerate() {
-            assert!(!BINDINGS[..i].iter().any(|(k, a)| k == key || a == action), "{key:?} repetida");
+        for (i, (key, action, name)) in BINDINGS.iter().enumerate() {
+            assert!(!BINDINGS[..i].iter().any(|(k, a, n)| k == key || a == action || n == name), "{key:?} repetida");
             let explained =
                 HELP.iter().flat_map(|(_, lines)| *lines).any(|(acts, _)| acts.contains(action));
             assert!(explained, "{key:?} no aparece en la ayuda");
         }
+    }
+
+    fn key(map: &[(Action, Option<Key>)], action: Action) -> Option<Key> {
+        map.iter().find(|(a, _)| *a == action).unwrap().1
+    }
+
+    #[test]
+    fn las_teclas_cambiadas_se_guardan_y_nunca_se_repiten() {
+        let mut map = keymap(&BTreeMap::new());
+        assert!(changes(&map).is_empty());
+        // Una tecla libre.
+        assert!(rebind(&mut map, Load, Some(Key::Tab)).is_none());
+        assert_eq!((key(&map, Load), changes(&map).len()), (Some(Key::Tab), 1));
+        // Una ocupada: se intercambian.
+        assert!(rebind(&mut map, Load, Some(Key::Space)) == Some(PlayHere));
+        assert_eq!((key(&map, Load), key(&map, PlayHere)), (Some(Key::Space), Some(Key::Tab)));
+        // Sin tecla. Otra acción sin tecla no se ve afectada.
+        assert!(rebind(&mut map, Sync, None).is_none() && rebind(&mut map, Flux, None).is_none());
+        let saved = changes(&map);
+        assert_eq!((saved.len(), saved["sync"].as_str()), (4, ""));
+        assert!(keymap(&saved) == map);
+        // Volver a la de siempre deja de contar como cambio.
+        rebind(&mut map, Sync, Some(Key::T));
+        assert_eq!(changes(&map).len(), 3);
+    }
+
+    #[test]
+    fn lo_elegido_a_mano_manda_sobre_lo_de_fabrica() {
+        let changed = [("cargar", "T"), ("ayuda", "T"), ("snap", "Nada")].map(|(a, k)| (a.to_string(), k.to_string()));
+        let map = keymap(&changed.into());
+        assert_eq!((key(&map, Load), key(&map, Sync)), (Some(Key::T), None));
+        assert_eq!((key(&map, Help), key(&map, SnapCue)), (None, None));
+        assert_eq!(map.iter().filter(|(_, k)| *k == Some(Key::T)).count(), 1);
     }
 }

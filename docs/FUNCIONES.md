@@ -46,6 +46,7 @@ Estados: **hecho**, **en parte**, **pendiente** y **fuera por ahora**.
 | Igualar el volumen de las pistas | Hecho | Con la norma ITU-R BS.1770 |
 | Maximizar el volumen sin distorsión | Hecho | BOOST sube la mezcla 3, 6 o 9 dB. Un limitador propio, que mira 2 ms por delante, evita que sature |
 | Grabar la sesión | Hecho | En WAV de 24 bits |
+| Auriculares en otro dispositivo del PC | Hecho | Sin tarjeta externa. Kompas corrige la diferencia entre los relojes de los dos dispositivos |
 | Modo de mesa externa | Pendiente | |
 
 ## Biblioteca y pantalla
@@ -55,8 +56,9 @@ Estados: **hecho**, **en parte**, **pendiente** y **fuera por ahora**.
 | Colección con buscador, carátulas, BPM, tono y valoración | Hecho | Se analiza sola mientras no suena nada, y se recuerda |
 | Ondas en paralelo | Hecho | Botón "Ondas juntas" |
 | Listas propias e historial | Hecho | Las listas se guardan como .m3u8, que también leen otros programas. El historial apunta lo que suena más de 30 segundos |
-| Favoritos y listas inteligentes | Pendiente | Entrega 4 |
-| Plato de escucha previa | Pendiente | Entrega 4. Ya se puede oír cualquier canal en los auriculares |
+| Favoritos | Hecho | Hasta doce accesos directos a listas, carpetas, grabaciones e historial |
+| Listas inteligentes | Pendiente | |
+| Plato de escucha previa | Hecho | Suena mientras se lee, sin esperar. No cuenta como reproducida |
 | Cuatro colores de onda | En parte | Hay uno, por frecuencia |
 | Interfaz personalizable | En parte | Dos o cuatro platos, ondas juntas o separadas. La disposición está en [DISPOSICION.md](DISPOSICION.md) |
 | Beatport | Fuera por ahora | Necesita un acuerdo con ellos. Aleix no lo necesita de momento |
@@ -75,7 +77,7 @@ Estados: **hecho**, **en parte**, **pendiente** y **fuera por ahora**.
 | Función | Estado | Notas |
 | --- | --- | --- |
 | Atajos de teclado | Hecho | |
-| Cambiar los atajos | Pendiente | Entrega 4 |
+| Cambiar los atajos | Hecho | Una tecla por acción, desde la ventana de Teclado |
 | Controladoras MIDI | Pendiente | Hace falta el aparato para probarlas |
 | CDJ y vinilo con código de tiempo | Fuera por ahora | Aleix no tiene ese equipo |
 
@@ -93,5 +95,6 @@ Estados: **hecho**, **en parte**, **pendiente** y **fuera por ahora**.
 1. **BPM, rejilla, sincronía y tono.** Hecha.
 2. **Bucles, saltos, puntos guardados, flux, inversa, KEY y la disposición de la captura.** Hecha.
 3. **Efectos, filtros, maximizador y grabación.** Hecho, salvo elegir entre varios modelos de ecualizador y de filtro.
-4. **Biblioteca con listas, tonalidad y atajos a medida.** Hechas la biblioteca, las listas, el historial y la tonalidad. Faltan favoritos, listas inteligentes, plato de escucha previa y atajos a medida.
-5. **Stems, secuenciador y platos de remezcla.** Hecho el secuenciador.
+4. **Biblioteca con listas, tonalidad, escucha previa y atajos a medida.** Hecha, salvo las listas inteligentes.
+5. **Stems, secuenciador y platos de remezcla.** Hecho el secuenciador. Lo siguiente son los stems y después los platos de remezcla.
+6. **Lo demás:** más modelos de ecualizador y de filtro, más efectos y cuatro unidades, grabadora de bucles, entrada en directo, mesa externa, listas inteligentes, colores de onda, ASIO, CD de audio y MIDI Clock. Es el orden que aceptó Aleix el 27 de diciembre de 2026.

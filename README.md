@@ -20,9 +20,12 @@ Mezclador de DJ de escritorio para Windows 11, nativo y ligero, con hasta cuatro
 - El filtro de cada canal puede llevar un efecto detrás del mismo mando: Reverb, Delay, Noise, Gater, Flanger, Phaser o Lo-Fi.
 - Crossfader, volumen general y limitador para que la suma de platos no sature. BOOST sube la mezcla sin deformarla.
 - Grabación de la mezcla en WAV de 24 bits.
-- Escucha previa por auriculares en las salidas 3 y 4 de la tarjeta, o con un cable en Y si solo tiene una salida.
+- Auriculares aparte de la mezcla: en otro dispositivo del PC, sin tarjeta externa, en las salidas 3 y 4 de la misma tarjeta, o con un cable en Y.
+- Escucha previa: cualquier canción de la lista suena en los auriculares sin cargarla en un plato.
 - Biblioteca con carátula, título, artista, BPM, tono, duración y valoración de cada canción, que se ordena por cualquier columna. Las canciones se analizan solas mientras no suena nada, y lo encontrado se recuerda.
 - Tono de cada canción detectado y escrito del 1 al 12 con m (menor) o d (mayor). Combinan bien el mismo número y los vecinos, que además tienen colores parecidos.
+- Favoritos: hasta doce accesos directos a listas y carpetas, encima de las canciones.
+- Todos los atajos de teclado se pueden cambiar.
 - Listas propias, historial de lo que ha sonado cada día y acceso a las grabaciones. Las canciones se arrastran a un plato o a una lista.
 
 La comparación completa con Traktor Pro 4 está en [docs/FUNCIONES.md](docs/FUNCIONES.md), y la disposición de la pantalla, en [docs/DISPOSICION.md](docs/DISPOSICION.md).
@@ -47,10 +50,21 @@ El programa queda en `target\release\kompas.exe`.
 4. Elige el plato B con F2, cárgale otra canción y pulsa T para sincronizarlo. Pulsa 2 y entrará a tempo.
 5. Pasa de uno a otro con las flechas izquierda y derecha.
 
+## Altavoces y auriculares
+
+1. Pulsa el botón de los kHz, arriba a la izquierda.
+2. En "Altavoces" elige dónde suena la mezcla, y en "Auriculares", tus cascos. Pueden ser dos dispositivos distintos del PC.
+3. Para preparar una canción sin que se oiga fuera, cárgala, baja su volumen o deja el crossfader al otro lado y enciende los cascos de su canal (tecla H).
+4. A los lados del crossfader están los mandos de los auriculares: el izquierdo pasa de lo que has elegido a la mezcla, y el derecho es el volumen.
+
+Los auriculares Bluetooth llegan con retraso, así que para comparar golpes conviene oír en ellos las dos cosas con el mando izquierdo. Sin auriculares, la escucha previa suena por los altavoces, pero solo si no hay nada sonando.
+
 ## Biblioteca
 
 - A la izquierda están las carpetas, tus listas, las grabaciones y el historial. El + crea una lista; doble clic en su nombre la renombra.
 - Arrastra una canción a un plato para cargarla, o al nombre de una lista para guardarla en ella. Dentro de una lista, arrastrar cambia el orden.
+- Para oír una canción sin cargarla, señálala y pulsa los cascos, o elígela con las flechas y pulsa Ñ. Abajo a la izquierda aparece su onda: pulsa en ella para ir a otro punto.
+- Arrastra una lista o una carpeta a la barra de encima de las canciones para tenerla en favoritos. Ahí se pueden ordenar arrastrando, y soltar canciones sobre una lista. Se quitan con el botón derecho.
 - Pulsa el título de una columna para ordenar, otra vez para invertir el orden y una tercera para volver al original.
 - Pulsa una estrella para valorar, y la misma para quitar la valoración. El botón derecho muestra lo demás.
 - La marca verde señala lo que ya ha sonado hoy más de 30 segundos.
@@ -65,6 +79,8 @@ El programa queda en `target\release\kompas.exe`.
 Sigue el tempo del maestro. Si no suena nada, va al último tempo que haya habido, o a 120 BPM.
 
 ## Teclado
+
+Estas son las teclas de fábrica. Para cambiar una, abre la ventana con F12, haz clic en la tecla y pulsa la nueva. Si ya la usaba otra acción, se intercambian. Los números y los signos van por su sitio en el teclado.
 
 | Tecla | Qué hace |
 | --- | --- |
@@ -93,13 +109,15 @@ Sigue el tempo del maestro. Si no suena nada, va al último tempo que haya habid
 | J, K | Saltar golpes atrás o adelante (con Mayús, cambiar cuántos) |
 | Izquierda, derecha | Crossfader (con Mayús, hasta el extremo) |
 | Arriba, abajo, Intro | Recorrer la lista y cargar en el plato activo |
+| Ñ | Escuchar la canción elegida en los auriculares, o parar |
+| La tecla a la derecha de la Ñ | Adelantar la escucha 15 segundos (con Mayús, atrás) |
 | Ctrl+R | Grabar la mezcla o terminar la grabación |
 | Ctrl+F | Buscar en la lista (Esc para salir) |
 | F5, F6, F7 | Encender o apagar los efectos de la unidad 1. Si es una batería: reproducir, sonido siguiente y DUCK |
 | F8, F9, F10 | Lo mismo en la unidad 2 |
 | Las dos teclas a la derecha de la P | Pasar el plato activo por la unidad de efectos 1 o 2 |
 | F11 | Pantalla completa |
-| F12 | Ver los atajos en pantalla |
+| F12 | Ver y cambiar los atajos |
 
 Las grabaciones van a la carpeta `Kompas`, dentro de tu carpeta de música. Se puede cambiar en la ventana de sonido, que se abre con el botón de los kHz. El volumen general no afecta a lo que se graba.
 
@@ -123,12 +141,13 @@ Se compila a código nativo y no tiene recolector de basura, así que nada detie
 | `src/loudness.rs` | Volumen percibido de cada pista, para igualarlas |
 | `src/notes.rs` | Rejilla retocada y puntos guardados de cada pista |
 | `src/controls.rs` | Recorrido de los mandos, de 0 a 1 |
-| `src/audio.rs` | Tarjeta de sonido (WASAPI en Windows) |
+| `src/audio.rs`, `src/phones.rs` | Dispositivos de sonido (WASAPI en Windows), y auriculares en uno distinto |
+| `src/preview.rs` | Escucha previa |
 | `src/track.rs`, `src/waveform.rs` | Descodificación y forma de onda |
 | `src/tonality.rs` | Detección del tono |
 | `src/library.rs`, `src/catalog.rs`, `src/lists.rs` | Biblioteca, lo que se recuerda de cada canción, y listas e historial |
 | `src/settings.rs` | Preferencias |
-| `src/ui/` | Interfaz. `keys.rs` contiene la tabla de atajos |
+| `src/ui/` | Interfaz. `keys.rs` contiene los atajos de fábrica y sus cambios |
 
 Reglas que conviene mantener:
 
@@ -145,7 +164,7 @@ Reglas que conviene mantener:
 
 ## Pruebas
 
-`cargo test --release` carga pistas, las mezcla y mide el resultado: detección del BPM y de la tonalidad, sincronía, tono, biblioteca, listas, bucles, saltos, puntos guardados, inversa, filtro, efectos, batería, reparto del crossfader, cuatro platos a la vez, tempo, ecualizador, CUE, auriculares, limitador, grabación, ausencia de chasquidos y lectura de cada formato.
+`cargo test --release` carga pistas, las mezcla y mide el resultado: detección del BPM y de la tonalidad, sincronía, tono, biblioteca, listas, bucles, saltos, puntos guardados, inversa, filtro, efectos, batería, reparto del crossfader, cuatro platos a la vez, tempo, ecualizador, CUE, auriculares, dos dispositivos con relojes distintos, escucha previa, atajos cambiados, limitador, grabación, ausencia de chasquidos y lectura de cada formato.
 
 `cargo test --release -- --ignored --nocapture` mide cuánto procesador gasta el motor.
 
@@ -154,6 +173,7 @@ Reglas que conviene mantener:
 - La detección del BPM se ha probado sobre todo con ritmos sintéticos. Con música real puede fallar en la mitad o el doble del BPM, o en el principio del compás: se corrige al pulsar el BPM del plato.
 - El tono detectado también se ha probado solo con música sintética. Cuando falla, suele dar un tono vecino. No se puede corregir a mano todavía.
 - Las sesiones de más de 20 minutos y las grabaciones no se analizan solas. Se analizan al cargarlas en un plato.
+- Los auriculares en otro dispositivo se han probado con dispositivos simulados. Van unas centésimas de segundo por detrás de los altavoces, y más si son Bluetooth.
 - La sincronía junta los golpes, pero no los compases ni las frases.
 - Los WAV muestran el nombre del archivo, no sus etiquetas de título y artista.
 - Cada pista ocupa unos 10 MB de memoria por minuto mientras está cargada.

@@ -1,6 +1,6 @@
 //! Preferencias que se recuerdan entre sesiones, en un archivo de texto `clave=valor`.
 
-use std::path::PathBuf;
+use std::{collections::BTreeMap, path::PathBuf};
 
 use crate::{
     engine::DECKS,
@@ -34,6 +34,50 @@ pub struct Settings {
     /// Muestras por bloque; `None` deja el valor de la tarjeta.
     pub buffer: Option<u32>,
     pub split_output: bool,
+    /// Dispositivo de los auriculares; `None` usa la misma tarjeta que la mezcla.
+    pub phones: Option<String>,
+    pub favorites: Vec<Favorite>,
+    /// Teclas cambiadas: nombre de la acción y de la tecla, vacío si no tiene ninguna.
+    pub keys: BTreeMap<String, String>,
+}
+
+/// Favoritos que caben: dos filas de seis.
+pub const FAVORITES: usize = 12;
+
+/// Acceso directo a algo de la biblioteca.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Favorite {
+    Music,
+    /// Subcarpeta, relativa a la de música.
+    Folder(String),
+    /// Lista propia, por su nombre.
+    List(String),
+    Recordings,
+    /// Lo último que ha sonado.
+    History,
+}
+
+impl Favorite {
+    fn parse(text: &str) -> Option<Self> {
+        Some(match text.split_once(':') {
+            None if text == "musica" => Self::Music,
+            None if text == "grabaciones" => Self::Recordings,
+            None if text == "historial" => Self::History,
+            Some(("carpeta", name)) => Self::Folder(name.into()),
+            Some(("lista", name)) => Self::List(name.into()),
+            _ => return None,
+        })
+    }
+
+    fn to_text(&self) -> String {
+        match self {
+            Self::Music => "musica".into(),
+            Self::Folder(name) => format!("carpeta:{name}"),
+            Self::List(name) => format!("lista:{name}"),
+            Self::Recordings => "grabaciones".into(),
+            Self::History => "historial".into(),
+        }
+    }
 }
 
 impl Default for Settings {
@@ -53,6 +97,9 @@ impl Default for Settings {
             device: None,
             buffer: None,
             split_output: false,
+            phones: None,
+            favorites: vec![Favorite::Music, Favorite::Recordings, Favorite::History],
+            keys: BTreeMap::new(),
         }
     }
 }
@@ -88,6 +135,7 @@ impl Settings {
 
     pub fn parse(text: &str) -> Self {
         let mut s = Self::default();
+        let mut favorites = None;
         for (key, value) in text.lines().filter_map(|l| l.split_once('=')) {
             match key {
                 "cuatro_platos" => s.four_decks = value == "si",
@@ -113,9 +161,18 @@ impl Settings {
                 "tarjeta" => s.device = Some(value.into()),
                 "bufer" => s.buffer = value.parse().ok(),
                 "salida_dividida" => s.split_output = value == "si",
-                _ => {}
+                "auriculares" => s.phones = Some(value.into()),
+                // Una línea por favorito; vacía si se han quitado todos.
+                "favorito" => favorites.get_or_insert_with(Vec::new).extend(Favorite::parse(value)),
+                _ => {
+                    if let Some(action) = key.strip_prefix("tecla_") {
+                        s.keys.insert(action.into(), value.into());
+                    }
+                }
             }
         }
+        s.favorites = favorites.unwrap_or(s.favorites);
+        s.favorites.truncate(FAVORITES);
         s
     }
 
@@ -146,6 +203,18 @@ impl Settings {
         }
         if let Some(buffer) = self.buffer {
             text += &format!("bufer={buffer}\n");
+        }
+        if let Some(device) = &self.phones {
+            text += &format!("auriculares={device}\n");
+        }
+        if self.favorites.is_empty() {
+            text += "favorito=\n";
+        }
+        for favorite in &self.favorites {
+            text += &format!("favorito={}\n", favorite.to_text());
+        }
+        for (action, key) in &self.keys {
+            text += &format!("tecla_{action}={key}\n");
         }
         text
     }
@@ -182,8 +251,19 @@ mod tests {
             device: Some("wasapi:{0.0.0}".into()),
             buffer: Some(256),
             split_output: true,
+            phones: Some("wasapi:{1.0.0}".into()),
+            favorites: vec![
+                Favorite::List("Viernes: 1=2".into()),
+                Favorite::History,
+                Favorite::Folder("House\\Deep".into()),
+                Favorite::Music,
+                Favorite::Recordings,
+            ],
+            keys: [("cargar", "Tab"), ("play_a", "")].map(|(a, k)| (a.into(), k.into())).into(),
         };
         assert_eq!(Settings::parse(&settings.to_text()), settings);
+        let none = Settings { favorites: Vec::new(), ..Settings::default() };
+        assert_eq!(Settings::parse(&none.to_text()), none);
         assert_eq!(Settings::parse("roto\n=\n"), Settings::default());
     }
 }
