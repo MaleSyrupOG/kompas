@@ -166,6 +166,16 @@ impl Smooth {
         self.value
     }
 
+    /// Llega de golpe. Para cuando no suena nada.
+    pub fn snap(&mut self) {
+        self.value = self.target;
+    }
+
+    /// Ha llegado a donde iba.
+    pub fn settled(&self) -> bool {
+        self.value == self.target
+    }
+
     /// Ha llegado al silencio y no va a salir de él.
     pub fn is_off(&self) -> bool {
         self.value == 0.0 && self.target == 0.0

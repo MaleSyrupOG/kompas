@@ -170,8 +170,8 @@ const HELP: [Section; 3] = [
         "Mezcla y biblioteca",
         &[
             (&[FadeLeft, FadeRight], "Mover el crossfader. Con Mayús, de golpe hasta el extremo"),
-            (&[Effect(0, 0), Effect(0, 1), Effect(0, 2)], "Efectos de la unidad 1"),
-            (&[Effect(1, 0), Effect(1, 1), Effect(1, 2)], "Efectos de la unidad 2"),
+            (&[Effect(0, 0), Effect(0, 1), Effect(0, 2)], "Efectos de la unidad 1, o PLAY, NEXT y DUCK de su batería"),
+            (&[Effect(1, 0), Effect(1, 1), Effect(1, 2)], "Lo mismo en la unidad 2"),
             (&[Previous, Next], "Recorrer la lista de canciones"),
             (&[Load], "Cargar la canción elegida en el plato activo"),
             (&[SnapCue], "SNAP: fijar puntos y bucles en el golpe más cercano"),

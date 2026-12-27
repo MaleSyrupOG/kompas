@@ -1,11 +1,12 @@
-//! Las dos unidades de efectos, encima de los platos.
+//! Las dos unidades de efectos, encima de los platos. Cada una puede ser también una caja
+//! de ritmos: ver `drums.rs`.
 
-use eframe::egui::{self, Align2, ComboBox, Rect, pos2, vec2};
+use eframe::egui::{self, Align2, Color32, ComboBox, Rect, Response, pos2, vec2};
 
 use super::{App, inside, theme::*, widgets::*};
 use crate::{
     engine::Command,
-    fx::{Kind, SLOTS},
+    fx::{Kind, Mode, SLOTS},
 };
 
 pub(super) const HEIGHT: f32 = 64.0;
@@ -29,6 +30,65 @@ pub(super) fn short(kind: Kind) -> &'static str {
     }
 }
 
+/// Sitio de cada cosa dentro de una unidad. Es el mismo con efectos y con batería.
+pub(super) struct Columns {
+    pub area: Rect,
+    left: f32,
+    menu: f32,
+    color: Color32,
+}
+
+const LEAD: f32 = 26.0;
+const CELL: f32 = 58.0;
+
+impl Columns {
+    /// Ancho fijo: la unidad 1 pegada a la izquierda y la 2, a la derecha.
+    fn new(rect: Rect, unit: usize) -> Self {
+        let area = rect.shrink2(vec2(8.0, 5.0));
+        let menu = (area.width() - LEAD - CELL * 4.0).clamp(96.0, 150.0);
+        let left = if unit == 0 { area.left() } else { area.right() - LEAD - CELL * 4.0 - menu };
+        Self { area, left, menu, color: UNIT[unit] }
+    }
+
+    fn at(&self, x: f32, width: f32) -> Rect {
+        Rect::from_min_size(pos2(self.left + x, self.area.top()), vec2(width, self.area.height()))
+    }
+
+    /// Número de la unidad y su modo.
+    fn mode(&self) -> Rect {
+        self.at(0.0, LEAD - 4.0).with_max_y(self.area.top() + 24.0)
+    }
+
+    /// Primer mando, antes de los menús.
+    pub fn lead(&self) -> Rect {
+        self.at(LEAD, CELL)
+    }
+
+    pub fn menus(&self) -> Rect {
+        self.at(LEAD + CELL, self.menu - 8.0)
+    }
+
+    /// Uno de los tres mandos que hay después de los menús.
+    pub fn slot(&self, i: usize) -> Rect {
+        self.at(LEAD + CELL + self.menu + i as f32 * CELL, CELL)
+    }
+
+    /// Botón de debajo de un mando.
+    pub fn button(&self, cell: Rect) -> Rect {
+        let bottom = self.area.bottom();
+        Rect::from_min_max(pos2(cell.left() + 8.0, bottom - 11.0), pos2(cell.right() - 8.0, bottom + 1.0))
+    }
+
+    /// `rest` es adonde vuelve con doble clic, y `from`, donde empieza el arco de color.
+    pub fn knob(&self, ui: &mut egui::Ui, cell: Rect, v: &mut f32, rest: f32, from: f32, name: &str) -> (bool, Response) {
+        let dial = Rect::from_center_size(pos2(cell.center().x, cell.top() + 15.0), vec2(31.0, 31.0));
+        let result = knob_from(ui, dial, v, rest, from, self.color);
+        let at = pos2(cell.center().x, cell.top() + 35.0);
+        ui.painter().text(at, Align2::CENTER_CENTER, name, font(9.5), DIM);
+        result
+    }
+}
+
 impl App {
     pub(super) fn send_unit(&mut self, unit: usize) {
         self.send(Command::Fx { unit, controls: self.units[unit] });
@@ -41,7 +101,11 @@ impl App {
     }
 
     pub(super) fn toggle_effect(&mut self, unit: usize, slot: usize) {
-        let slot = if self.units[unit].single { 0 } else { slot };
+        let slot = match self.units[unit].mode {
+            Mode::Three => slot,
+            Mode::One => 0,
+            Mode::Drums => return self.drum_key(unit, slot),
+        };
         self.units[unit].slots[slot].on ^= true;
         self.send_unit(unit);
     }
@@ -56,47 +120,55 @@ impl App {
         self.send_unit(unit);
     }
 
+    /// El número de la unidad abre el menú de lo que hace.
+    fn choose_unit_mode(&mut self, ui: &mut egui::Ui, unit: usize, columns: &Columns) {
+        let (rect, color, mode) = (columns.mode(), UNIT[unit], self.units[unit].mode);
+        let response = ui.allocate_rect(rect, egui::Sense::click());
+        if response.hovered() {
+            ui.painter().rect_filled(rect, 2.0, LINE);
+        }
+        ui.painter().text(rect.left_center() + vec2(2.0, 0.0), Align2::LEFT_CENTER, (unit + 1).to_string(), font(15.0), color);
+        // Tres rayas si lleva tres efectos, una si lleva uno, y pasos si es una batería.
+        let marks: &[(f32, f32, f32)] = match mode {
+            Mode::Three => &[(0.0, -4.0, 6.0), (0.0, 0.0, 6.0), (0.0, 4.0, 6.0)],
+            Mode::One => &[(0.0, 0.0, 6.0)],
+            Mode::Drums => &[(-2.0, -3.0, 3.0), (3.0, -3.0, 3.0), (-2.0, 3.0, 3.0), (3.0, 3.0, 3.0)],
+        };
+        for (x, y, width) in marks {
+            let height = if mode == Mode::Drums { 3.0 } else { 2.0 };
+            let mark = Rect::from_center_size(rect.center() + vec2(5.0 + x, *y), vec2(*width, height));
+            ui.painter().rect_filled(mark, 0.0, color);
+        }
+        let mut chosen = mode;
+        egui::Popup::menu(&response).show(|ui| {
+            for (option, name) in [(Mode::Three, "Tres efectos"), (Mode::One, "Un efecto con tres mandos"), (Mode::Drums, "Batería")] {
+                ui.selectable_value(&mut chosen, option, name);
+            }
+        });
+        response.on_hover_text("Elegir qué hace esta unidad: efectos o batería");
+        if chosen != mode {
+            self.choose_mode(unit, chosen);
+        }
+    }
+
     pub(super) fn fx_unit(&mut self, ui: &mut egui::Ui, rect: Rect, unit: usize) {
         ui.painter().rect_filled(rect, 2.0, PANEL);
         let color = UNIT[unit];
-        let area = rect.shrink2(vec2(8.0, 5.0));
+        let columns = Columns::new(rect, unit);
+        self.choose_unit_mode(ui, unit, &columns);
+        if self.units[unit].mode == Mode::Drums {
+            self.drum_unit(ui, unit, &columns);
+            return;
+        }
         let before = self.units[unit];
         let mut now = before;
+        let single = now.mode == Mode::One;
 
-        // Ancho fijo: la unidad 1 pegada a la izquierda y la 2, a la derecha.
-        const LEAD: f32 = 26.0;
-        let menu = (area.width() - LEAD - 58.0 * 4.0).clamp(96.0, 150.0);
-        let total = LEAD + 58.0 * 4.0 + menu;
-        let left = if unit == 0 { area.left() } else { area.right() - total };
-        let column = |x: f32, w: f32| Rect::from_min_size(pos2(left + x, area.top()), vec2(w, area.height()));
-
-        // Número de la unidad y modo: tres rayas si lleva tres efectos, una si lleva uno.
-        let mode = column(0.0, LEAD - 4.0).with_max_y(area.top() + 24.0);
-        let help = if now.single { "Un efecto con tres mandos. Pulsa para usar tres efectos" } else { "Tres efectos. Pulsa para usar uno solo con tres mandos" };
-        let response = ui.allocate_rect(mode, egui::Sense::click()).on_hover_text(help);
-        if response.hovered() {
-            ui.painter().rect_filled(mode, 2.0, LINE);
-        }
-        ui.painter().text(mode.left_center() + vec2(2.0, 0.0), Align2::LEFT_CENTER, (unit + 1).to_string(), font(15.0), color);
-        let bars = if now.single { &[0.0][..] } else { &[-4.0, 0.0, 4.0] };
-        for y in bars {
-            let bar = Rect::from_center_size(mode.center() + vec2(5.0, *y), vec2(6.0, 2.0));
-            ui.painter().rect_filled(bar, 0.0, color);
-        }
-        now.single ^= response.clicked();
-
-        let dial = |cell: Rect| Rect::from_center_size(pos2(cell.center().x, cell.top() + 15.0), vec2(31.0, 31.0));
-        let name = |ui: &egui::Ui, cell: Rect, text: &str| {
-            let at = pos2(cell.center().x, cell.top() + 35.0);
-            ui.painter().text(at, Align2::CENTER_CENTER, text, font(9.5), DIM);
-        };
-        let cell = column(LEAD, 58.0);
-        let (_, response) = knob(ui, dial(cell), &mut now.mix, 0.0, color);
+        let (_, response) = columns.knob(ui, columns.lead(), &mut now.mix, 0.0, 0.0, "D/W");
         response.on_hover_text("Cuánto efecto se añade al sonido");
-        name(ui, cell, "D/W");
 
-        let menus = column(LEAD + 58.0, menu - 8.0);
-        let slots = if now.single { 1 } else { SLOTS };
+        let menus = columns.menus();
+        let slots = if single { 1 } else { SLOTS };
         for slot in 0..slots {
             let row = Rect::from_min_size(menus.min + vec2(0.0, slot as f32 * 18.0), vec2(menus.width(), 17.0));
             let mut kind = now.slots[slot].kind;
@@ -122,28 +194,29 @@ impl App {
         }
 
         for i in 0..SLOTS {
-            let cell = column(LEAD + 58.0 + menu + i as f32 * 58.0, 58.0);
-            let button_area = Rect::from_min_max(pos2(cell.left() + 8.0, area.bottom() - 11.0), pos2(cell.right() - 8.0, area.bottom() + 1.0));
-            if now.single {
-                let (_, response) = knob(ui, dial(cell), &mut now.params[i], now.slots[0].kind.defaults()[i], color);
+            let cell = columns.slot(i);
+            let place = columns.button(cell);
+            if single {
+                let kind = now.slots[0].kind;
+                let rest = kind.defaults()[i];
+                let (_, response) = columns.knob(ui, cell, &mut now.params[i], rest, rest, kind.labels()[i]);
                 response.on_hover_text("Doble clic: valor inicial");
-                name(ui, cell, now.slots[0].kind.labels()[i]);
                 if i == 1 {
-                    let reset = button(ui, button_area, "RST", false, color).on_hover_text("Devolver los tres mandos a su sitio");
+                    let reset = button(ui, place, "RST", false, color).on_hover_text("Devolver los tres mandos a su sitio");
                     if reset.clicked() {
-                        now.params = now.slots[0].kind.defaults();
+                        now.params = kind.defaults();
                     }
                 }
                 if i != 0 {
                     continue;
                 }
             } else {
-                let (_, response) = knob(ui, dial(cell), &mut now.slots[i].amount, 0.0, color);
-                response.on_hover_text(now.slots[i].kind.name());
-                name(ui, cell, short(now.slots[i].kind));
+                let kind = now.slots[i].kind;
+                let (_, response) = columns.knob(ui, cell, &mut now.slots[i].amount, 0.0, 0.0, short(kind));
+                response.on_hover_text(kind.name());
             }
             let on = now.slots[i].on;
-            if pressed(&button(ui, button_area, if on { "ON" } else { "OFF" }, on, color)) {
+            if pressed(&button(ui, place, if on { "ON" } else { "OFF" }, on, color)) {
                 now.slots[i].on = !on;
             }
         }

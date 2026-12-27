@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use crate::{
     engine::DECKS,
     fx::{self, Kind, SLOTS, UNITS, channel_name},
+    kits::{self, KITS},
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -20,6 +21,8 @@ pub struct Settings {
     pub show_fx: bool,
     /// Efectos elegidos en cada unidad.
     pub fx: [[Kind; SLOTS]; UNITS],
+    /// Kit de batería de cada unidad.
+    pub kits: [usize; UNITS],
     /// Efecto que acompaña al filtro de cada canal.
     pub channels: [Option<Kind>; DECKS],
     /// Decibelios que sube BOOST.
@@ -42,6 +45,7 @@ impl Default for Settings {
             quantize: true,
             show_fx: true,
             fx: fx::FIRST,
+            kits: [0; UNITS],
             channels: [None; DECKS],
             boost: 6,
             folder: None,
@@ -93,6 +97,11 @@ impl Settings {
                 "ver_efectos" => s.show_fx = value == "si",
                 "efectos_1" => read_kinds(&mut s.fx[0], value),
                 "efectos_2" => read_kinds(&mut s.fx[1], value),
+                "baterias" => {
+                    for (kit, name) in s.kits.iter_mut().zip(value.split(',')) {
+                        *kit = (0..KITS).find(|i| kits::name(*i) == name).unwrap_or(*kit);
+                    }
+                }
                 "efectos_de_canal" => {
                     for (channel, name) in s.channels.iter_mut().zip(value.split(',')) {
                         *channel = fx::CHANNEL.into_iter().find(|k| channel_name(*k) == name).flatten();
@@ -124,6 +133,7 @@ impl Settings {
         for (i, kinds) in self.fx.iter().enumerate() {
             text += &format!("efectos_{}={}\n", i + 1, kinds.map(Kind::name).join(","));
         }
+        text += &format!("baterias={}\n", self.kits.map(kits::name).join(","));
         text += &format!("efectos_de_canal={}\nboost={}\n", self.channels.map(channel_name).join(","), self.boost);
         if let Some(folder) = &self.recordings {
             text += &format!("grabaciones={}\n", folder.display());
@@ -164,6 +174,7 @@ mod tests {
             quantize: false,
             show_fx: false,
             fx: [[Kind::Drive, Kind::LoFi, Kind::PingPong], [Kind::RingMod; SLOTS]],
+            kits: [3, 1],
             channels: [None, Some(Kind::Noise), Some(Kind::Reverb), None],
             boost: 3,
             recordings: Some("D:\\Sesiones".into()),

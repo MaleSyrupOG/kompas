@@ -161,13 +161,23 @@ pub struct SlotControls {
     pub amount: f32,
 }
 
+/// Lo que hace una unidad.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mode {
+    /// Tres efectos, cada uno con un mando.
+    Three,
+    /// Solo el primer efecto, con sus tres mandos.
+    One,
+    /// Caja de ritmos: los efectos se apagan.
+    Drums,
+}
+
 /// Mandos de una unidad. Es lo mismo que se ve en pantalla.
 #[derive(Clone, Copy, PartialEq)]
 pub struct UnitControls {
     /// De 0, sin efecto, a 1.
     pub mix: f32,
-    /// Un solo efecto, el primero, con sus tres mandos.
-    pub single: bool,
+    pub mode: Mode,
     pub slots: [SlotControls; SLOTS],
     pub params: [f32; 3],
 }
@@ -176,7 +186,7 @@ impl UnitControls {
     pub fn new(kinds: [Kind; SLOTS]) -> Self {
         Self {
             mix: 0.5,
-            single: false,
+            mode: Mode::Three,
             slots: kinds.map(|kind| SlotControls { kind, on: false, amount: 0.5 }),
             params: kinds[0].defaults(),
         }
@@ -675,11 +685,11 @@ impl Unit {
     pub fn set(&mut self, controls: &UnitControls) {
         self.mix.target = controls.mix;
         for (i, (slot, c)) in self.slots.iter_mut().zip(&controls.slots).enumerate() {
-            if controls.single {
+            if controls.mode == Mode::One {
                 slot.set(c.kind, c.on && i == 0, if i == 0 { controls.params } else { c.kind.defaults() }, 1.0);
             } else {
                 let (params, wet) = c.kind.spread(c.amount);
-                slot.set(c.kind, c.on, params, wet);
+                slot.set(c.kind, c.on && controls.mode == Mode::Three, params, wet);
             }
         }
     }

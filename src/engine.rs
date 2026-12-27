@@ -12,6 +12,7 @@ use std::sync::{
 use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::{
+    drums::{DrumControls, Player, STEPS},
     dsp::{Eq3, Frame, Interpolator, Limiter, Maximizer, Smooth},
     fx::{self, Beat, Channel, Kind, UNITS, Unit, UnitControls},
     grid::Grid,
@@ -107,6 +108,8 @@ pub enum Command {
     FxAssign { deck: usize, unit: usize, on: bool },
     /// Mandos de una unidad de efectos, todos a la vez.
     Fx { unit: usize, controls: UnitControls },
+    /// Mandos de la caja de ritmos de una unidad. Suena si algún plato pasa por ella.
+    Drums { unit: usize, controls: DrumControls },
     Volume { deck: usize, gain: f32 },
     Assign { deck: usize, side: Side },
     Monitor { deck: usize, on: bool },
@@ -177,6 +180,8 @@ pub struct Shared {
     pub master: AtomicUsize,
     /// Tempo del reloj propio; 0 si no marca el ritmo.
     pub clock: AtomicF64,
+    /// Paso por el que va cada caja de ritmos; `STEPS` si está parada.
+    pub steps: [AtomicUsize; UNITS],
     pub master_level: [AtomicF32; 2],
     /// Ganancia del limitador: por debajo de 1 está actuando.
     pub limiter: AtomicF32,
@@ -449,6 +454,8 @@ struct Deck {
     bands: [Smooth; 3],
     channel: Channel,
     units: [Unit; UNITS],
+    /// Cuánto le afecta el DUCK de cada unidad.
+    ducked: [Smooth; UNITS],
     /// Golpes para los efectos: siguen contando con el plato parado y no saltan.
     pulse: f64,
     gain: Smooth,
@@ -497,6 +504,7 @@ impl Deck {
             bands: [Smooth::new(1.0, rate); 3],
             channel: Channel::new(rate),
             units: std::array::from_fn(|_| Unit::new(rate)),
+            ducked: [Smooth::new(0.0, rate); UNITS],
             pulse: 0.0,
             gain: Smooth::new(1.0, rate),
             volume: Smooth::new(1.0, rate),
@@ -891,6 +899,11 @@ pub struct Engine {
     tape: Option<Tape>,
     monitor_limiter: Limiter,
     units: [UnitControls; UNITS],
+    drums: [Player; UNITS],
+    /// Golpe por el que van las cajas de ritmos, y golpes por segundo. Si no suena
+    /// nada, siguen al último tempo.
+    drum_beat: f64,
+    drum_pace: f64,
     output: Output,
     tempo_master: Option<usize>,
     auto_master: bool,
@@ -912,6 +925,7 @@ impl Engine {
         let shared = Arc::new(Shared::default());
         shared.limiter.set(1.0);
         shared.master.store(DECKS, Relaxed);
+        shared.steps.iter().for_each(|s| s.store(STEPS, Relaxed));
         let rate = sample_rate as f32;
         // Como en una mesa de cuatro canales: A y C a la izquierda, B y D a la derecha.
         let sides = [Side::Left, Side::Right, Side::Left, Side::Right];
@@ -927,6 +941,9 @@ impl Engine {
             tape: None,
             monitor_limiter: Limiter::new(rate),
             units: fx::FIRST.map(UnitControls::new),
+            drums: std::array::from_fn(|_| Player::new(rate)),
+            drum_beat: 0.0,
+            drum_pace: 2.0,
             output: Output::Stereo,
             tempo_master: None,
             auto_master: true,
@@ -974,6 +991,7 @@ impl Engine {
                 unit
             });
             deck.bands.iter_mut().for_each(renew);
+            deck.ducked.iter_mut().for_each(renew);
             [&mut deck.gain, &mut deck.volume, &mut deck.fader, &mut deck.monitor]
                 .into_iter()
                 .for_each(renew);
@@ -981,6 +999,7 @@ impl Engine {
         [&mut self.master, &mut self.monitor_mix, &mut self.monitor_volume]
             .into_iter()
             .for_each(renew);
+        self.drums = self.drums.each_ref().map(|player| player.at_rate(rate));
         let boost = self.limiter.drive.target;
         self.limiter = Maximizer::new(rate);
         self.limiter.drive = Smooth::new(boost, rate);
@@ -1120,6 +1139,29 @@ impl Engine {
                 d.speed *= 1.0 + fix.clamp(-0.03, 0.03);
             }
         }
+    }
+
+    /// Golpe y golpes por segundo de quien marca el tempo.
+    fn time_source(&self) -> Option<(f64, f64)> {
+        if let Some(bpm) = self.clock {
+            return Some((self.pulse, bpm / 60.0));
+        }
+        let m = self.tempo_master?;
+        let d = &self.decks[m];
+        let sounding = d.playing && !d.previewing;
+        Some((d.beat().filter(|_| sounding)?, self.beats_per_second(m)? * d.speed / d.tempo))
+    }
+
+    /// Golpes del siguiente tramo para las cajas de ritmos. Los saltos del maestro no les
+    /// hacen perder el compás.
+    fn keep_beat(&mut self, count: usize) -> Beat {
+        if let Some((beat, pace)) = self.time_source() {
+            self.drum_pace = pace;
+            self.drum_beat += wrap(beat - self.drum_beat);
+        }
+        let now = Beat { at: self.drum_beat, step: self.drum_pace / self.rate };
+        self.drum_beat += now.step * count as f64;
+        now
     }
 
     fn apply(&mut self, command: Command) {
@@ -1290,7 +1332,24 @@ impl Engine {
             Command::Filter { deck, amount } => self.decks[deck].channel.turn(amount),
             Command::FilterOn { deck, on } => self.decks[deck].channel.switch(on),
             Command::ChannelFx { deck, kind } => self.decks[deck].channel.choose(kind),
-            Command::FxAssign { deck, unit, on } => self.decks[deck].units[unit].assign(on),
+            Command::FxAssign { deck, unit, on } => {
+                let d = &mut self.decks[deck];
+                d.units[unit].assign(on);
+                d.ducked[unit].target = if on { 1.0 } else { 0.0 };
+            }
+            Command::Drums { unit, controls } => {
+                if controls.on && self.drums[unit].origin().is_none() {
+                    // Si la otra ya suena, comparten compás.
+                    let other = self.drums.iter().find_map(Player::origin);
+                    if other.is_none() && self.time_source().is_none() {
+                        // Nadie marca el tempo: empieza ahora mismo.
+                        self.drum_beat = self.drum_beat.round();
+                    }
+                    let origin = other.unwrap_or(self.drum_beat.round());
+                    self.drums[unit].start(origin, self.drum_beat);
+                }
+                self.drums[unit].set(controls);
+            }
             Command::Fx { unit, controls } => {
                 self.units[unit] = controls;
                 self.update_units();
@@ -1332,8 +1391,9 @@ impl Engine {
         for slice in out.chunks_mut(SLICE * channels) {
             let count = slice.len().div_ceil(channels);
             self.follow();
+            let beat = self.keep_beat(count);
             let audible = self.decks.each_mut().map(|d| d.render(&self.interp, count));
-            self.mix(slice, channels, audible, &mut levels, &mut master_level);
+            self.mix(slice, channels, audible, beat, &mut levels, &mut master_level);
             self.pulse += self.clock.unwrap_or(0.0) / 60.0 * count as f64 / self.rate;
         }
 
@@ -1354,6 +1414,9 @@ impl Engine {
             state.ghost.set(deck.ghost.unwrap_or(-1.0));
             state.level.set(level);
         }
+        for (shown, player) in self.shared.steps.iter().zip(&self.drums) {
+            shown.store(player.step().unwrap_or(STEPS), Relaxed);
+        }
         self.shared.clock.set(self.clock.unwrap_or(0.0));
         self.shared.master.store(self.tempo_master.unwrap_or(DECKS), Relaxed);
         self.shared.master_level[0].set(master_level[0]);
@@ -1367,13 +1430,22 @@ impl Engine {
         out: &mut [f32],
         channels: usize,
         audible: [bool; DECKS],
+        beat: Beat,
         levels: &mut [f32; DECKS],
         master_level: &mut [f32; 2],
     ) {
         let count = out.len().div_ceil(channels);
         let mut main = [[0.0f32; 2]; SLICE];
         let mut cued = [[0.0f32; 2]; SLICE];
-        for ((deck, level), audible) in self.decks.iter_mut().zip(levels.iter_mut()).zip(audible) {
+        let mut hits = [[[0.0f32; 2]; SLICE]; UNITS];
+        let mut dips = [[1.0f32; SLICE]; UNITS];
+        let mut drumming = [false; UNITS];
+        for (u, player) in self.drums.iter_mut().enumerate() {
+            // Suena una sola vez, junto al primer plato que tenga asignado.
+            player.route(self.decks.iter().position(|d| d.units[u].assigned()));
+            drumming[u] = player.render(beat, &self.interp, &mut hits[u][..count], &mut dips[u][..count]);
+        }
+        for (i, ((deck, level), audible)) in self.decks.iter_mut().zip(levels.iter_mut()).zip(audible).enumerate() {
             let mut sound = [[0.0f32; 2]; SLICE];
             for (n, sound) in sound[..count].iter_mut().enumerate() {
                 let gain = deck.gain.next();
@@ -1388,13 +1460,26 @@ impl Engine {
             }
             let beat = deck.fx_beat(count, self.rate);
             let mut heard = deck.channel.process(&mut sound[..count], beat, audible);
-            for (sound, cued) in sound[..count].iter_mut().zip(&mut cued) {
-                let volume = deck.volume.next() * deck.fader.next();
+            for (n, (sound, cued)) in sound[..count].iter_mut().zip(&mut cued).enumerate() {
+                let mut volume = deck.volume.next() * deck.fader.next();
+                for (ducked, dip) in deck.ducked.iter_mut().zip(&dips) {
+                    volume *= 1.0 - ducked.next() * (1.0 - dip[n]);
+                }
                 let monitor = deck.monitor.next();
                 for ch in 0..2 {
                     *level = level.max(sound[ch].abs());
                     cued[ch] += sound[ch] * monitor;
                     sound[ch] *= volume;
+                }
+            }
+            // La batería entra aquí: el volumen del canal no la baja, y la otra unidad puede
+            // ponerle efectos.
+            for (u, player) in self.drums.iter().enumerate() {
+                if drumming[u] && player.host() == i {
+                    heard = true;
+                    for (slot, hit) in sound[..count].iter_mut().zip(&hits[u]) {
+                        *slot = [slot[0] + hit[0], slot[1] + hit[1]];
+                    }
                 }
             }
             // Las unidades van después del volumen: al bajarlo, los ecos siguen sonando.

@@ -27,6 +27,11 @@ fn arc(painter: &Painter, center: Pos2, radius: f32, from: f32, to: f32, stroke:
 
 /// Mando giratorio de 0 a 1. Doble clic lo devuelve a `rest`.
 pub fn knob(ui: &mut Ui, rect: Rect, v: &mut f32, rest: f32, color: Color32) -> (bool, Response) {
+    knob_from(ui, rect, v, rest, rest, color)
+}
+
+/// Como [`knob`], con el arco de color desde `from`.
+pub fn knob_from(ui: &mut Ui, rect: Rect, v: &mut f32, rest: f32, from: f32, color: Color32) -> (bool, Response) {
     let response = ui.allocate_rect(rect, Sense::click_and_drag());
     let before = *v;
     if response.dragged() {
@@ -42,8 +47,8 @@ pub fn knob(ui: &mut Ui, rect: Rect, v: &mut f32, rest: f32, color: Color32) -> 
     const SWEEP: f32 = PI * 0.75;
     let angle = |v: f32| (v * 2.0 - 1.0) * SWEEP;
     arc(painter, center, radius, -SWEEP, SWEEP, Stroke::new(2.5, LINE));
-    if (*v - rest).abs() > 0.004 {
-        arc(painter, center, radius, angle(rest), angle(*v), Stroke::new(2.5, color));
+    if (*v - from).abs() > 0.004 {
+        arc(painter, center, radius, angle(from), angle(*v), Stroke::new(2.5, color));
     }
     let hot = response.hovered() || response.dragged();
     painter.circle_filled(center, radius - 3.5, if hot { LINE } else { RAISED });
@@ -236,7 +241,9 @@ pub fn arrow(painter: &Painter, center: Pos2, direction: f32, color: Color32) {
 
 /// Pulsado con el ratón: actúa al apretar, no al soltar, como un botón físico.
 pub fn pressed(response: &Response) -> bool {
-    response.is_pointer_button_down_on() && response.ctx.input(|i| i.pointer.primary_pressed())
+    // En un panel táctil, pulsar y soltar pueden llegar en el mismo fotograma.
+    let on = response.is_pointer_button_down_on() || response.clicked();
+    on && response.ctx.input(|i| i.pointer.primary_pressed())
 }
 
 pub fn play_icon(painter: &Painter, center: Pos2, size: f32, playing: bool, color: Color32) {

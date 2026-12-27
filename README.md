@@ -16,6 +16,7 @@ Mezclador de DJ de escritorio para Windows 11, nativo y ligero, con hasta cuatro
 - Formas de onda coloreadas por frecuencia: dentro de cada plato, o juntas una sobre otra para comparar los golpes.
 - Por canal: ganancia, que puede igualar sola el volumen de todas las pistas, filtro de un mando, ecualizador de tres bandas que puede eliminarlas del todo, volumen, medidor y lado del crossfader.
 - Dos unidades de efectos que se asignan a cada canal, con 13 efectos al compás de la mezcla. Cada unidad lleva tres efectos a la vez, o uno con tres mandos.
+- Cada unidad puede ser también una batería de 16 pasos, a tiempo con la mezcla, con seis kits propios. DUCK baja la pista en cada golpe.
 - El filtro de cada canal puede llevar un efecto detrás del mismo mando: Reverb, Delay, Noise, Gater, Flanger, Phaser o Lo-Fi.
 - Crossfader, volumen general y limitador para que la suma de platos no sature. BOOST sube la mezcla sin deformarla.
 - Grabación de la mezcla en WAV de 24 bits.
@@ -54,6 +55,15 @@ El programa queda en `target\release\kompas.exe`.
 - Pulsa una estrella para valorar, y la misma para quitar la valoración. El botón derecho muestra lo demás.
 - La marca verde señala lo que ya ha sonado hoy más de 30 segundos.
 
+## Batería
+
+1. Pulsa el número de una unidad, arriba a la izquierda o a la derecha, y elige "Batería".
+2. Pulsa el botón de reproducir. Suena si algún canal tiene encendido el 1 o el 2 de esa unidad, junto a FX. Si no hay ninguno, se enciende el del plato activo.
+3. PREV y NEXT cambian de sonido: bombo, caja, palmas, platillo cerrado y abierto, percusión, shaker y ride. El mando de al lado elige uno de sus ocho patrones, de menos a más golpes.
+4. Pulsa los pasos para cambiar el patrón, o arrastra para pintar varios. Doble clic en el mando del patrón los deja como estaban.
+
+Sigue el tempo del maestro. Si no suena nada, va al último tempo que haya habido, o a 120 BPM.
+
 ## Teclado
 
 | Tecla | Qué hace |
@@ -85,8 +95,8 @@ El programa queda en `target\release\kompas.exe`.
 | Arriba, abajo, Intro | Recorrer la lista y cargar en el plato activo |
 | Ctrl+R | Grabar la mezcla o terminar la grabación |
 | Ctrl+F | Buscar en la lista (Esc para salir) |
-| F5, F6, F7 | Encender o apagar los efectos de la unidad 1 |
-| F8, F9, F10 | Encender o apagar los efectos de la unidad 2 |
+| F5, F6, F7 | Encender o apagar los efectos de la unidad 1. Si es una batería: reproducir, sonido siguiente y DUCK |
+| F8, F9, F10 | Lo mismo en la unidad 2 |
 | Las dos teclas a la derecha de la P | Pasar el plato activo por la unidad de efectos 1 o 2 |
 | F11 | Pantalla completa |
 | F12 | Ver los atajos en pantalla |
@@ -109,6 +119,7 @@ Se compila a código nativo y no tiene recolector de basura, así que nada detie
 | `src/recorder.rs` | Grabación de la mezcla |
 | `src/stretch.rs`, `vendor/signalsmith/` | Cambio de tempo sin cambio de tono |
 | `src/analysis.rs`, `src/grid.rs` | Detección del BPM y rejilla de tiempos |
+| `src/drums.rs`, `src/kits.rs` | Batería: patrones, reproducción y sonidos |
 | `src/loudness.rs` | Volumen percibido de cada pista, para igualarlas |
 | `src/notes.rs` | Rejilla retocada y puntos guardados de cada pista |
 | `src/controls.rs` | Recorrido de los mandos, de 0 a 1 |
@@ -134,7 +145,7 @@ Reglas que conviene mantener:
 
 ## Pruebas
 
-`cargo test --release` carga pistas, las mezcla y mide el resultado: detección del BPM y de la tonalidad, sincronía, tono, biblioteca, listas, bucles, saltos, puntos guardados, inversa, filtro, efectos, reparto del crossfader, cuatro platos a la vez, tempo, ecualizador, CUE, auriculares, limitador, grabación, ausencia de chasquidos y lectura de cada formato.
+`cargo test --release` carga pistas, las mezcla y mide el resultado: detección del BPM y de la tonalidad, sincronía, tono, biblioteca, listas, bucles, saltos, puntos guardados, inversa, filtro, efectos, batería, reparto del crossfader, cuatro platos a la vez, tempo, ecualizador, CUE, auriculares, limitador, grabación, ausencia de chasquidos y lectura de cada formato.
 
 `cargo test --release -- --ignored --nocapture` mide cuánto procesador gasta el motor.
 

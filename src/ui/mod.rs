@@ -3,6 +3,7 @@
 mod browser;
 mod covers;
 mod deck;
+mod drums;
 mod fx;
 mod grid;
 mod keys;
@@ -160,6 +161,7 @@ pub struct App {
     settings: Settings,
     decks: [Deck; DECKS],
     units: [UnitControls; UNITS],
+    drums: [drums::DrumBox; UNITS],
     crossfader: f32,
     master: f32,
     boost: bool,
@@ -209,6 +211,7 @@ impl App {
             library: Library::new(waker(&cc.egui_ctx)),
             decks: [Side::Left, Side::Right, Side::Left, Side::Right].map(Deck::new),
             units: settings.fx.map(UnitControls::new),
+            drums: settings.kits.map(drums::DrumBox::new),
             crossfader: 0.5,
             master: 1.0,
             boost: false,
@@ -806,7 +809,9 @@ impl App {
                 }
             }
         }
-        let busy = (0..DECKS).any(|d| self.playing(d) || self.decks[d].loading.is_some());
+        let drumming = self.drums.iter().any(|d| d.on);
+        moving |= drumming;
+        let busy = drumming || (0..DECKS).any(|d| self.playing(d) || self.decks[d].loading.is_some());
         self.library.busy.store(busy, Relaxed);
         if !busy {
             self.library.save_sometimes();
