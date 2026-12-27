@@ -1,0 +1,36 @@
+name: Windows
+
+on:
+  push:
+    branches: [main]
+    paths: ["src/**", "tests/**", "Cargo.*", ".github/workflows/windows.yml"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compilar:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      # Incluye las bibliotecas de C++ en el .exe, para no tener que instalarlas aparte.
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup update stable --no-self-update
+      - run: rustup default stable
+      - run: cargo test --release --locked
+      - run: cargo build --release --locked
+      - uses: actions/upload-artifact@v7
+        with:
+          name: kompas-windows
+          path: |
+            target/release/kompas.exe
+            LICENCIAS-TERCEROS.txt
+          retention-days: 14

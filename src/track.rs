@@ -1,0 +1,128 @@
+//! Carga de archivos de audio. Se hace siempre fuera del hilo de audio.
+
+use std::{fs::File, path::Path, sync::Arc};
+
+use symphonia::core::{
+    codecs::audio::AudioDecoderOptions,
+    errors::Error,
+    formats::{FormatOptions, TrackType, probe::Hint},
+    io::MediaSourceStream,
+    meta::{MetadataOptions, MetadataRevision, StandardTag},
+};
+
+use crate::waveform::Waveform;
+
+/// Extensiones que se muestran en el explorador.
+pub const EXTENSIONS: &[&str] =
+    &["mp3", "wav", "flac", "m4a", "aac", "mp4", "ogg", "oga", "aif", "aiff"];
+
+/// Tope de duración: la pista entera vive en memoria (unos 10 MB por minuto).
+const MAX_SECONDS: usize = 3 * 60 * 60;
+
+/// Pista descodificada, lista para sonar.
+pub struct Track {
+    pub samples: Vec<[i16; 2]>,
+    pub sample_rate: u32,
+    pub title: String,
+    pub artist: String,
+    pub waveform: Waveform,
+}
+
+impl Track {
+    pub fn from_samples(title: &str, samples: Vec<[i16; 2]>, sample_rate: u32) -> Self {
+        let waveform = Waveform::analyze(&samples, sample_rate);
+        Self { samples, sample_rate, title: title.into(), artist: String::new(), waveform }
+    }
+
+    pub fn seconds(&self) -> f64 {
+        self.samples.len() as f64 / self.sample_rate as f64
+    }
+
+    /// Lee y descodifica un archivo completo.
+    pub fn load(path: &Path) -> Result<Arc<Self>, String> {
+        let file = File::open(path).map_err(|e| format!("No se puede abrir el archivo: {e}"))?;
+        let stream = MediaSourceStream::new(Box::new(file), Default::default());
+        let mut hint = Hint::new();
+        if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+            hint.with_extension(ext);
+        }
+        let mut format = symphonia::default::get_probe()
+            .probe(&hint, stream, FormatOptions::default(), MetadataOptions::default())
+            .map_err(|_| "Formato de audio no reconocido".to_string())?;
+
+        let (mut title, mut artist) = (None, None);
+        let mut metadata = format.metadata();
+        while let Some(rev) = metadata.pop() {
+            read_tags(&rev, &mut title, &mut artist);
+        }
+        if let Some(rev) = metadata.current() {
+            read_tags(rev, &mut title, &mut artist);
+        }
+
+        let source = format.default_track(TrackType::Audio).ok_or("El archivo no tiene audio")?;
+        let track_id = source.id;
+        let expected = source.num_frames.unwrap_or(0) as usize;
+        let params = source
+            .codec_params
+            .as_ref()
+            .and_then(|p| p.audio())
+            .ok_or("El archivo no tiene audio")?;
+        let mut decoder = symphonia::default::get_codecs()
+            .make_audio_decoder(params, &AudioDecoderOptions::default())
+            .map_err(|_| "Códec de audio no compatible".to_string())?;
+
+        let mut samples: Vec<[i16; 2]> = Vec::with_capacity(expected.min(MAX_SECONDS * 48_000));
+        let mut sample_rate = 0;
+        let mut buffer: Vec<f32> = Vec::new();
+        // Un archivo cortado o dañado se aprovecha hasta donde se pueda leer.
+        while let Ok(Some(packet)) = format.next_packet() {
+            if packet.track_id != track_id {
+                continue;
+            }
+            let decoded = match decoder.decode(&packet) {
+                Ok(decoded) => decoded,
+                Err(Error::DecodeError(_) | Error::IoError(_)) => continue,
+                Err(_) => break,
+            };
+            if sample_rate == 0 {
+                sample_rate = decoded.spec().rate();
+            }
+            let channels = decoded.num_planes();
+            if channels == 0 {
+                continue;
+            }
+            buffer.resize(decoded.samples_interleaved(), 0.0);
+            decoded.copy_to_slice_interleaved(&mut buffer);
+            let to_i16 = |v: f32| (v * 32768.0).round().clamp(-32768.0, 32767.0) as i16;
+            samples.extend(buffer.chunks_exact(channels).map(|f| {
+                let left = to_i16(f[0]);
+                [left, if channels > 1 { to_i16(f[1]) } else { left }]
+            }));
+            if samples.len() > MAX_SECONDS * sample_rate as usize {
+                return Err("El archivo dura más de 3 horas".into());
+            }
+        }
+        if samples.is_empty() || sample_rate == 0 {
+            return Err("No se ha podido descodificar el audio".into());
+        }
+        samples.shrink_to_fit();
+
+        let file_name = path.file_stem().unwrap_or_default().to_string_lossy();
+        let mut track = Self::from_samples(&title.unwrap_or(file_name.into()), samples, sample_rate);
+        track.artist = artist.unwrap_or_default();
+        Ok(Arc::new(track))
+    }
+}
+
+fn read_tags(rev: &MetadataRevision, title: &mut Option<String>, artist: &mut Option<String>) {
+    for tag in &rev.media.tags {
+        let (slot, value) = match &tag.std {
+            Some(StandardTag::TrackTitle(v)) => (&mut *title, v),
+            Some(StandardTag::Artist(v)) => (&mut *artist, v),
+            _ => continue,
+        };
+        if !value.trim().is_empty() {
+            *slot = Some(value.trim().to_string());
+        }
+    }
+}
