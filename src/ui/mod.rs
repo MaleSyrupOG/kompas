@@ -11,6 +11,7 @@ mod keys;
 mod listen;
 mod live;
 mod looper;
+mod midi;
 mod mixer;
 mod remix;
 mod screen;
@@ -225,6 +226,7 @@ pub struct App {
     swapped: Option<(keys::Action, keys::Action)>,
     help_open: bool,
     grid_open: bool,
+    midi: midi::Ports,
     /// Nombre que se está escribiendo para guardar la disposición.
     layout_name: String,
     /// Lista inteligente cuyas condiciones se están cambiando.
@@ -283,6 +285,7 @@ impl App {
             swapped: None,
             help_open: false,
             grid_open: false,
+            midi: Default::default(),
             layout_name: String::new(),
             smart: None,
             grid_deck: 0,
@@ -309,6 +312,7 @@ impl App {
             app.send(Command::ChannelFx { deck, kind });
         }
         app.remote.send(Command::MonitorVolume(controls::fader(app.monitor_volume)));
+        app.open_midi();
         if let Some(folder) = app.settings.folder.clone().filter(|f| f.is_dir()) {
             app.library.open_folder(folder);
         }
@@ -888,6 +892,7 @@ impl App {
         }
         self.check_preview();
         self.check_input();
+        self.check_midi();
         if self.notice.as_ref().is_some_and(|(_, at)| at.elapsed() > NOTICE) {
             self.notice = None;
         }
@@ -966,7 +971,7 @@ impl App {
             ctx.request_repaint_after(Duration::from_millis(500));
         } else if moving || Instant::now() < self.awake_until {
             ctx.request_repaint();
-        } else if self.library.is_stale() || self.shop.working() || self.sets_pending() {
+        } else if self.library.is_stale() || self.midi_waits() || self.shop.working() || self.sets_pending() {
             ctx.request_repaint_after(Duration::from_millis(400));
         } else if self.notice.is_some() || self.recorder.is_some() {
             ctx.request_repaint_after(Duration::from_secs(1));
@@ -1085,6 +1090,7 @@ impl eframe::App for App {
         let edge = Rect::from_x_y_ranges(area.x_range(), main.bottom() - 2.0..=browser.top() + 2.0);
         self.divider(ui, edge, y + main.height() - height, free);
         self.sound_window(&ctx);
+        self.midi_window(&ctx);
         self.help_window(&ctx);
         self.grid_window(&ctx);
         self.smart_window(&ctx);

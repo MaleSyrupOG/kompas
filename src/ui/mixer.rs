@@ -1,5 +1,7 @@
 //! Columna central: reloj de la mezcla, un canal por plato y el crossfader.
 
+use std::sync::atomic::Ordering::Relaxed;
+
 use eframe::egui::{self, Align2, Rect, pos2, vec2};
 
 use super::{App, deck::key_label, theme::*, widgets::*};
@@ -64,7 +66,7 @@ impl App {
         let text = bpm.map_or("--".into(), |b| format!("{b:.2}"));
         let ink = master.map_or(TEXT, |m| DECK[m]);
         ui.painter().text(number.center(), Align2::CENTER_CENTER, text, digits(21.0), ink);
-        if own > 0.0 {
+        if own > 0.0 && !self.remote.shared.guided.load(Relaxed) {
             let shift = ui.input(|i| i.modifiers.shift);
             let change = -response.drag_delta().y as f64 * if shift { 0.01 } else { 0.1 };
             if change != 0.0 {
@@ -73,6 +75,9 @@ impl App {
             response.on_hover_text("Arrastra hacia arriba o hacia abajo para cambiar el tempo").on_hover_cursor(egui::CursorIcon::ResizeVertical);
         }
 
+        self.midi_button(ui, number);
+
+        let guided = self.remote.shared.guided.load(Relaxed);
         let buttons = middle.with_min_y(middle.bottom() - 18.0);
         let (left, right) = buttons.split_left_right_at_fraction(0.44);
         let auto = button(ui, left.with_max_x(left.right() - 2.0), "AUTO", self.auto_master && own == 0.0, TEXT)
@@ -83,10 +88,17 @@ impl App {
             self.send(Command::Clock(false));
             self.send(Command::AutoMaster(self.auto_master));
         }
-        let clocked = button(ui, right, "MASTER", own > 0.0, TEXT)
-            .on_hover_text("El tempo lo marca un reloj propio, y no cambia aunque paren los platos");
-        if clocked.clicked() {
-            self.send(Command::Clock(own == 0.0));
+        let (name, on, help) = if self.hears_clock() {
+            ("EXT", guided, "El tempo lo marca el aparato MIDI que has elegido en la ventana de MIDI")
+        } else {
+            ("MASTER", own > 0.0, "El tempo lo marca un reloj propio, y no cambia aunque paren los platos")
+        };
+        if button(ui, right, name, on, TEXT).on_hover_text(help).clicked() {
+            self.send(match (on, self.hears_clock()) {
+                (true, _) => Command::Clock(false),
+                (false, true) => Command::ClockGuide,
+                (false, false) => Command::Clock(true),
+            });
         }
     }
 

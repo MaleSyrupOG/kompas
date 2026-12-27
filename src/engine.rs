@@ -12,6 +12,7 @@ use std::sync::{
 use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::{
+    clock::{self, Moment, Timeline},
     drums::{DrumControls, Player, STEPS},
     dsp::{Frame, Interpolator, Limiter, Maximizer, Smooth},
     eq::{BANDS, Eq, EqModel},
@@ -104,6 +105,8 @@ pub enum Command {
     AutoMaster(bool),
     /// El tempo lo marca un reloj propio en vez de un plato.
     Clock(bool),
+    /// Lo marca un reloj que copia al de otro aparato, el que llega a [`Shared::outside`].
+    ClockGuide,
     /// Tempo del reloj, en golpes por minuto.
     ClockTempo(f64),
     /// Avanza o retrocede ese número de golpes. Con un bucle activo, lo mueve entero.
@@ -254,6 +257,8 @@ pub struct Shared {
     pub master: AtomicUsize,
     /// Tempo del reloj propio; 0 si no marca el ritmo.
     pub clock: AtomicF64,
+    /// Ese reloj sigue al de otro aparato.
+    pub guided: AtomicBool,
     /// Paso por el que va cada caja de ritmos; `STEPS` si está parada.
     pub steps: [AtomicUsize; UNITS],
     /// Escucha previa: por qué muestra va y si está en marcha.
@@ -263,6 +268,10 @@ pub struct Shared {
     pub looper: LooperState,
     /// Tempo al que van las baterías y la grabadora de bucles, haya o no un plato sonando.
     pub pace: AtomicF32,
+    /// Por qué golpe va la mezcla y a qué hora se oye: lo que sigue el reloj MIDI.
+    pub song: Timeline,
+    /// Lo mismo del aparato al que se sigue, si llega su reloj.
+    pub outside: Timeline,
     pub master_level: [AtomicF32; 2],
     /// Ganancia del limitador: por debajo de 1 está actuando.
     pub limiter: AtomicF32,
@@ -942,6 +951,14 @@ pub struct Engine {
     clock: Option<f64>,
     /// Golpe en el que va el reloj.
     pulse: f64,
+    /// El reloj copia el de otro aparato. Lo de dentro es si ya se ha colocado con él.
+    guided: Option<bool>,
+    /// Cuánto acelera el reloj para alcanzarlo.
+    pull: f64,
+    /// Golpes enteros que separan a `drum_beat` de los compases de quien marca el tempo.
+    bar: f64,
+    /// Hora a la que se oirá lo siguiente.
+    now: f64,
     snap: bool,
     quantize: bool,
     commands: Consumer<Command>,
@@ -990,6 +1007,10 @@ impl Engine {
             auto_master: true,
             clock: None,
             pulse: 0.0,
+            guided: None,
+            pull: 0.0,
+            bar: 0.0,
+            now: 0.0,
             snap: false,
             quantize: false,
             commands,
@@ -1207,10 +1228,36 @@ impl Engine {
         if let Some((beat, pace)) = self.time_source() {
             self.drum_pace = pace;
             self.drum_beat += wrap(beat - self.drum_beat);
+            self.bar = (beat - self.drum_beat).round();
         }
         let now = Beat { at: self.drum_beat, step: self.drum_pace / self.rate };
         self.drum_beat += now.step * count as f64;
         now
+    }
+
+    /// Hora a la que se oirá el próximo bloque. La pone quien lleva la tarjeta de sonido.
+    pub fn set_time(&mut self, now: f64) {
+        self.now = now;
+    }
+
+    /// Acerca el reloj propio al del aparato que se sigue.
+    fn guide(&mut self) {
+        self.pull = 0.0;
+        let Some(placed) = self.guided else { return };
+        let fresh = |m: &Moment| self.now - m.at < clock::LOST + 0.1;
+        // Sin señal, sigue al último tempo que tuvo.
+        let Some(outside) = self.shared.outside.read().filter(fresh) else { return };
+        self.clock = Some((outside.pace * 60.0).clamp(40.0, 250.0));
+        let error = outside.beat_at(self.now) - self.pulse;
+        // Los golpes enteros no se oyen, pero hacen que coincidan los compases.
+        self.pulse += error.round();
+        let near = wrap(error);
+        if placed && near.abs() < 0.25 {
+            self.pull = (near * 0.5).clamp(-0.02, 0.02);
+        } else {
+            self.pulse += near;
+            self.guided = Some(true);
+        }
     }
 
     /// Vacía un plato para lo que venga.
@@ -1436,7 +1483,7 @@ impl Engine {
             Command::Master { deck } => {
                 if self.decks[deck].grid.is_some() {
                     self.tempo_master = Some(deck);
-                    self.clock = None;
+                    (self.clock, self.guided) = (None, None);
                 }
             }
             Command::AutoMaster(on) => self.auto_master = on,
@@ -1450,7 +1497,11 @@ impl Engine {
                 }
                 self.clock.get_or_insert(120.0);
             }
-            Command::Clock(false) => self.clock = None,
+            Command::Clock(false) => (self.clock, self.guided) = (None, None),
+            Command::ClockGuide => {
+                self.apply(Command::Clock(true));
+                self.guided = Some(false);
+            }
             Command::ClockTempo(bpm) => {
                 if let Some(clock) = &mut self.clock {
                     *clock = bpm.clamp(40.0, 250.0);
@@ -1569,6 +1620,8 @@ impl Engine {
             self.apply(command);
         }
 
+        self.guide();
+
         let mut levels = [0.0f32; DECKS];
         let mut master_level = [0.0f32; 2];
         let channels = channels.max(1);
@@ -1593,8 +1646,10 @@ impl Engine {
             let live = self.live.get(i * SLICE..i * SLICE + count).unwrap_or(&[[0.0; 2]; SLICE][..count]);
             let audible = self.decks.each_mut().map(|d| d.render(&self.interp, live));
             self.mix(slice, channels, audible, beat, &mut levels, &mut master_level);
-            self.pulse += self.clock.unwrap_or(0.0) / 60.0 * count as f64 / self.rate;
+            self.pulse += self.clock.unwrap_or(0.0) / 60.0 * (1.0 + self.pull) * count as f64 / self.rate;
         }
+        self.now += (out.len() / channels) as f64 / self.rate;
+        self.shared.song.write(Moment { beat: self.drum_beat + self.bar, at: self.now, pace: self.drum_pace });
 
         for ((deck, state), level) in self.decks.iter_mut().zip(&self.shared.decks).zip(levels) {
             deck.eq.flush();
@@ -1628,6 +1683,7 @@ impl Engine {
         self.shared.preview.0.set(self.preview.position());
         self.shared.preview.1.store(self.preview.playing(), Relaxed);
         self.shared.clock.set(self.clock.unwrap_or(0.0));
+        self.shared.guided.store(self.guided.is_some(), Relaxed);
         self.shared.master.store(self.tempo_master.unwrap_or(DECKS), Relaxed);
         self.shared.master_level[0].set(master_level[0]);
         self.shared.master_level[1].set(master_level[1]);

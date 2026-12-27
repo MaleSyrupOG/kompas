@@ -137,6 +137,11 @@ pub struct Settings {
     pub input: Option<String>,
     /// Sus canales, desde 0. Iguales si es uno solo.
     pub input_pair: Pair,
+    /// Puertos MIDI a los que se manda el tempo y de los que se recibe.
+    pub midi_out: Option<String>,
+    pub midi_in: Option<String>,
+    /// Milisegundos que se retrasa lo que se manda.
+    pub midi_delay: i32,
     pub favorites: Vec<Favorite>,
     /// Teclas cambiadas: nombre de la acción y de la tecla, vacío si no tiene ninguna.
     pub keys: BTreeMap<String, String>,
@@ -209,6 +214,9 @@ impl Default for Settings {
             phones: None,
             input: None,
             input_pair: (0, 1),
+            midi_out: None,
+            midi_in: None,
+            midi_delay: 0,
             favorites: vec![Favorite::Music, Favorite::Recordings, Favorite::History],
             keys: BTreeMap::new(),
         }
@@ -289,6 +297,9 @@ impl Settings {
                     let pair = value.split_once('-').and_then(|(l, r)| Some((channel(l)?, channel(r)?)));
                     s.input_pair = pair.unwrap_or(s.input_pair);
                 }
+                "midi_para" => s.midi_out = Some(value.into()),
+                "midi_de" => s.midi_in = Some(value.into()),
+                "midi_retraso" => s.midi_delay = value.parse().unwrap_or(0).clamp(-200, 200),
                 // Una línea por favorito; vacía si se han quitado todos.
                 "favorito" => favorites.get_or_insert_with(Vec::new).extend(Favorite::parse(value)),
                 _ => {
@@ -348,6 +359,10 @@ impl Settings {
             text += &format!("entrada={device}\n");
         }
         text += &format!("canales_de_entrada={}-{}\n", self.input_pair.0 + 1, self.input_pair.1 + 1);
+        for (key, port) in [("midi_para", &self.midi_out), ("midi_de", &self.midi_in)] {
+            text += &port.as_ref().map_or(String::new(), |port| format!("{key}={port}\n"));
+        }
+        text += &format!("midi_retraso={}\n", self.midi_delay);
         if self.favorites.is_empty() {
             text += "favorito=\n";
         }
@@ -408,6 +423,9 @@ mod tests {
             phones: Some("wasapi:{1.0.0}".into()),
             input: Some("wasapi:{2.0.0}".into()),
             input_pair: (2, 2),
+            midi_out: Some("loopMIDI = 1".into()),
+            midi_in: Some("Batería 2".into()),
+            midi_delay: -15,
             favorites: vec![
                 Favorite::List("Viernes: 1=2".into()),
                 Favorite::History,
