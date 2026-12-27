@@ -10,7 +10,7 @@ use std::{
 };
 
 use cpal::{
-    BufferSize, Device, ErrorKind, FromSample, I24, SampleFormat, SizedSample, StreamConfig,
+    BufferSize, Device, ErrorKind, FromSample, I24, Sample, SampleFormat, SizedSample, StreamConfig,
     SupportedBufferSize, U24,
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
@@ -82,6 +82,16 @@ impl Source for Receiver {
     }
 }
 
+/// Canales de la entrada que se usan, desde 0. Iguales si es uno solo, como un micrófono.
+pub type Pair = (usize, usize);
+
+/// Entrada en directo.
+struct Input {
+    _stream: cpal::Stream,
+    failed: Arc<AtomicBool>,
+    opened: Opened,
+}
+
 /// Auriculares en otro dispositivo.
 struct Phones {
     _stream: cpal::Stream,
@@ -97,6 +107,7 @@ pub struct Audio {
     shared: Arc<Shared>,
     pub opened: Option<Opened>,
     phones: Option<Phones>,
+    input: Option<Input>,
 }
 
 impl Audio {
@@ -109,12 +120,20 @@ impl Audio {
             failed: Arc::default(),
             opened: None,
             phones: None,
+            input: None,
         };
         (audio, remote)
     }
 
     pub fn devices() -> Vec<DeviceInfo> {
         let Ok(devices) = cpal::default_host().output_devices() else { return Vec::new() };
+        devices
+            .filter_map(|d| Some(DeviceInfo { id: d.id().ok()?.to_string(), name: name(&d) }))
+            .collect()
+    }
+
+    pub fn inputs() -> Vec<DeviceInfo> {
+        let Ok(devices) = cpal::default_host().input_devices() else { return Vec::new() };
         devices
             .filter_map(|d| Some(DeviceInfo { id: d.id().ok()?.to_string(), name: name(&d) }))
             .collect()
@@ -176,6 +195,33 @@ impl Audio {
         Ok(line)
     }
 
+    /// Abre la entrada en directo (`None` = la predeterminada). Lo que devuelve va al motor.
+    pub fn open_input(&mut self, id: Option<&str>, pair: Pair, frames: Option<u32>) -> Result<Receiver, String> {
+        self.input = None;
+        let host = cpal::default_host();
+        let device = match id {
+            None => host.default_input_device(),
+            Some(id) => id.parse().ok().and_then(|id| host.device_by_id(&id)),
+        }
+        .ok_or("No hay ningún micrófono ni otra entrada de sonido")?;
+        let failed = Arc::new(AtomicBool::new(false));
+        let (stream, opened, receiver) = open_input_stream(&failed, &device, pair, frames)?;
+        self.input = Some(Input { _stream: stream, failed, opened });
+        Ok(receiver)
+    }
+
+    pub fn close_input(&mut self) {
+        self.input = None;
+    }
+
+    pub fn input(&self) -> Option<&Opened> {
+        self.input.as_ref().map(|i| &i.opened)
+    }
+
+    pub fn take_input_failure(&self) -> bool {
+        self.input.as_ref().is_some_and(|i| i.failed.swap(false, Relaxed))
+    }
+
     pub fn close_phones(&mut self) {
         self.phones = None;
     }
@@ -221,6 +267,106 @@ fn find(id: Option<&str>) -> Result<Device, String> {
     .ok_or("No se encuentra el dispositivo de sonido".into())
 }
 
+fn buffer_size(frames: Option<u32>, supported: &SupportedBufferSize) -> BufferSize {
+    match (frames, supported) {
+        (Some(n), SupportedBufferSize::Range { min, max }) if *min <= *max => BufferSize::Fixed(n.clamp(*min, *max)),
+        (Some(n), _) => BufferSize::Fixed(n),
+        (None, _) => BufferSize::Default,
+    }
+}
+
+/// Repite una expresión con el tipo que corresponde al formato de la tarjeta.
+macro_rules! by_format {
+    ($format:expr, $t:ident => $body:expr) => {
+        match $format {
+            SampleFormat::F32 => { type $t = f32; $body }
+            SampleFormat::F64 => { type $t = f64; $body }
+            SampleFormat::I8 => { type $t = i8; $body }
+            SampleFormat::I16 => { type $t = i16; $body }
+            SampleFormat::I24 => { type $t = I24; $body }
+            SampleFormat::I32 => { type $t = i32; $body }
+            SampleFormat::U8 => { type $t = u8; $body }
+            SampleFormat::U16 => { type $t = u16; $body }
+            SampleFormat::U24 => { type $t = U24; $body }
+            SampleFormat::U32 => { type $t = u32; $body }
+            other => Err(format!("Formato de sonido no compatible: {other}")),
+        }
+    };
+}
+
+fn fatal(error: &cpal::Error) -> bool {
+    matches!(error.kind(), ErrorKind::DeviceNotAvailable | ErrorKind::StreamInvalidated | ErrorKind::HostUnavailable)
+}
+
+/// Empieza a escuchar una entrada. Devuelve por dónde llega el sonido.
+fn open_input_stream(
+    failed: &Arc<AtomicBool>,
+    device: &Device,
+    pair: Pair,
+    frames: Option<u32>,
+) -> Result<(cpal::Stream, Opened, Receiver), String> {
+    let supported =
+        device.default_input_config().map_err(|e| format!("La entrada de sonido no responde: {}", reason(e)))?;
+    let mut config: StreamConfig = supported.config();
+    config.buffer_size = buffer_size(frames, supported.buffer_size());
+    let format = supported.sample_format();
+    let build = |config: StreamConfig| {
+        let (line, receiver) = phones::line(config.sample_rate);
+        let stream = by_format!(format, T => listen::<T>(line, failed, device, config, pair))?;
+        Ok((stream, receiver))
+    };
+    let (stream, receiver) = build(config).or_else(|error: String| {
+        if config.buffer_size == BufferSize::Default {
+            return Err(error);
+        }
+        build(StreamConfig { buffer_size: BufferSize::Default, ..config })
+    })?;
+    stream.play().map_err(|e| format!("No se puede abrir la entrada: {}", reason(e)))?;
+    Ok((stream, describe(device, &config), receiver))
+}
+
+fn listen<T: SizedSample>(
+    mut line: Line,
+    failed: &Arc<AtomicBool>,
+    device: &Device,
+    config: StreamConfig,
+    pair: Pair,
+) -> Result<cpal::Stream, String>
+where
+    f32: FromSample<T>,
+{
+    let failed = failed.clone();
+    let channels = config.channels.max(1) as usize;
+    // Si la entrada tiene menos canales de los pedidos, se usan los que haya.
+    let (left, right) = (pair.0.min(channels - 1), pair.1.min(channels - 1));
+    device
+        .build_input_stream(
+            config,
+            move |data: &[T], _| {
+                line.set_burst(data.len() / channels);
+                for frame in data.chunks_exact(channels) {
+                    line.push([f32::from_sample(frame[left]), f32::from_sample(frame[right])]);
+                }
+            },
+            move |error| {
+                if fatal(&error) {
+                    failed.store(true, Relaxed);
+                }
+            },
+            None,
+        )
+        .map_err(|e| format!("No se puede abrir la entrada: {}", reason(e)))
+}
+
+fn describe(device: &Device, config: &StreamConfig) -> Opened {
+    Opened {
+        id: device.id().map_or_else(|_| String::new(), |id| id.to_string()),
+        name: name(device),
+        sample_rate: config.sample_rate,
+        channels: config.channels as usize,
+    }
+}
+
 /// Pone a sonar `source` en un dispositivo. `used` recibe qué parte del tiempo disponible gasta.
 fn open_stream<S: Source>(
     source: &Arc<Mutex<S>>,
@@ -232,29 +378,13 @@ fn open_stream<S: Source>(
     let supported =
         device.default_output_config().map_err(|e| format!("El dispositivo de sonido no responde: {}", reason(e)))?;
     let mut config: StreamConfig = supported.config();
-    config.buffer_size = match (frames, supported.buffer_size()) {
-        (Some(n), SupportedBufferSize::Range { min, max }) if *min <= *max => BufferSize::Fixed(n.clamp(*min, *max)),
-        (Some(n), _) => BufferSize::Fixed(n),
-        (None, _) => BufferSize::Default,
-    };
+    config.buffer_size = buffer_size(frames, supported.buffer_size());
     source.lock().map_err(|_| "El motor de audio se ha detenido")?.set_rate(config.sample_rate);
 
     let format = supported.sample_format();
     let build = |config: StreamConfig| {
         let used = used.clone();
-        match format {
-            SampleFormat::F32 => build::<f32, S>(source, failed, device, config, used),
-            SampleFormat::F64 => build::<f64, S>(source, failed, device, config, used),
-            SampleFormat::I8 => build::<i8, S>(source, failed, device, config, used),
-            SampleFormat::I16 => build::<i16, S>(source, failed, device, config, used),
-            SampleFormat::I24 => build::<I24, S>(source, failed, device, config, used),
-            SampleFormat::I32 => build::<i32, S>(source, failed, device, config, used),
-            SampleFormat::U8 => build::<u8, S>(source, failed, device, config, used),
-            SampleFormat::U16 => build::<u16, S>(source, failed, device, config, used),
-            SampleFormat::U24 => build::<U24, S>(source, failed, device, config, used),
-            SampleFormat::U32 => build::<u32, S>(source, failed, device, config, used),
-            other => Err(format!("Formato de salida no compatible: {other}")),
-        }
+        by_format!(format, T => build::<T, S>(source, failed, device, config, used))
     };
     // Si la tarjeta rechaza el búfer pedido, se usa el suyo.
     let stream = build(config).or_else(|error| {
@@ -264,13 +394,7 @@ fn open_stream<S: Source>(
         build(StreamConfig { buffer_size: BufferSize::Default, ..config })
     })?;
     stream.play().map_err(|e| format!("No se puede iniciar el sonido: {}", reason(e)))?;
-    let opened = Opened {
-        id: device.id().map_or_else(|_| String::new(), |id| id.to_string()),
-        name: name(device),
-        sample_rate: config.sample_rate,
-        channels: config.channels as usize,
-    };
-    Ok((stream, opened))
+    Ok((stream, describe(device, &config)))
 }
 
 fn build<T: SizedSample + FromSample<f32>, S: Source>(
@@ -304,10 +428,7 @@ fn build<T: SizedSample + FromSample<f32>, S: Source>(
                 used(started.elapsed().as_secs_f32() / available.max(1e-6));
             },
             move |error| {
-                if matches!(
-                    error.kind(),
-                    ErrorKind::DeviceNotAvailable | ErrorKind::StreamInvalidated | ErrorKind::HostUnavailable
-                ) {
+                if fatal(&error) {
                     failed.store(true, Relaxed);
                 }
             },

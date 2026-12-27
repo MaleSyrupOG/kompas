@@ -3,6 +3,7 @@
 use std::{collections::BTreeMap, path::PathBuf};
 
 use crate::{
+    audio::Pair,
     engine::DECKS,
     eq::EqModel,
     filter::FilterModel,
@@ -45,8 +46,14 @@ pub struct Settings {
     /// Muestras por bloque; `None` deja el valor de la tarjeta.
     pub buffer: Option<u32>,
     pub split_output: bool,
+    /// Cada plato por su par de salidas, para una mesa de verdad.
+    pub external: bool,
     /// Dispositivo de los auriculares; `None` usa la misma tarjeta que la mezcla.
     pub phones: Option<String>,
+    /// Entrada en directo; `None` usa la predeterminada.
+    pub input: Option<String>,
+    /// Sus canales, desde 0. Iguales si es uno solo.
+    pub input_pair: Pair,
     pub favorites: Vec<Favorite>,
     /// Teclas cambiadas: nombre de la acción y de la tecla, vacío si no tiene ninguna.
     pub keys: BTreeMap<String, String>,
@@ -113,7 +120,10 @@ impl Default for Settings {
             device: None,
             buffer: None,
             split_output: false,
+            external: false,
             phones: None,
+            input: None,
+            input_pair: (0, 1),
             favorites: vec![Favorite::Music, Favorite::Recordings, Favorite::History],
             keys: BTreeMap::new(),
         }
@@ -181,8 +191,15 @@ impl Settings {
                 "carpeta" => s.folder = Some(value.into()),
                 "tarjeta" => s.device = Some(value.into()),
                 "bufer" => s.buffer = value.parse().ok(),
+                "mesa_externa" => s.external = value == "si",
                 "salida_dividida" => s.split_output = value == "si",
                 "auriculares" => s.phones = Some(value.into()),
+                "entrada" => s.input = Some(value.into()),
+                "canales_de_entrada" => {
+                    let channel = |text: &str| text.parse::<usize>().ok()?.checked_sub(1);
+                    let pair = value.split_once('-').and_then(|(l, r)| Some((channel(l)?, channel(r)?)));
+                    s.input_pair = pair.unwrap_or(s.input_pair);
+                }
                 // Una línea por favorito; vacía si se han quitado todos.
                 "favorito" => favorites.get_or_insert_with(Vec::new).extend(Favorite::parse(value)),
                 _ => {
@@ -204,14 +221,15 @@ impl Settings {
     pub fn to_text(&self) -> String {
         let yes = |v: bool| if v { "si" } else { "no" };
         let mut text = format!(
-            "cuatro_platos={}\nondas_juntas={}\najustar_cue={}\nsaltos_a_tiempo={}\nver_efectos={}\ncuatro_unidades={}\nsalida_dividida={}\n",
+            "cuatro_platos={}\nondas_juntas={}\najustar_cue={}\nsaltos_a_tiempo={}\nver_efectos={}\ncuatro_unidades={}\nsalida_dividida={}\nmesa_externa={}\n",
             yes(self.four_decks),
             yes(self.waves_together),
             yes(self.snap),
             yes(self.quantize),
             yes(self.show_fx),
             yes(self.four_units),
-            yes(self.split_output)
+            yes(self.split_output),
+            yes(self.external)
         );
         for (i, kinds) in self.fx.iter().enumerate() {
             text += &format!("efectos_{}={}\n", i + 1, kinds.map(Kind::name).join(","));
@@ -235,6 +253,10 @@ impl Settings {
         if let Some(device) = &self.phones {
             text += &format!("auriculares={device}\n");
         }
+        if let Some(device) = &self.input {
+            text += &format!("entrada={device}\n");
+        }
+        text += &format!("canales_de_entrada={}-{}\n", self.input_pair.0 + 1, self.input_pair.1 + 1);
         if self.favorites.is_empty() {
             text += "favorito=\n";
         }
@@ -289,7 +311,10 @@ mod tests {
             device: Some("wasapi:{0.0.0}".into()),
             buffer: Some(256),
             split_output: true,
+            external: true,
             phones: Some("wasapi:{1.0.0}".into()),
+            input: Some("wasapi:{2.0.0}".into()),
+            input_pair: (2, 2),
             favorites: vec![
                 Favorite::List("Viernes: 1=2".into()),
                 Favorite::History,

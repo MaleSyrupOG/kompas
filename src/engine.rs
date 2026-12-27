@@ -20,7 +20,7 @@ use crate::{
     grid::Grid,
     looper::{Looper, LooperState, Reel, Source, Spent},
     parts::{Lanes, PartControls, Parts},
-    phones::Line,
+    phones::{Line, Receiver},
     preview::{self, Sound},
     reader::{Mode, PLAIN, Reader, Region, SHORTEST, STRETCH_RANGE, Song, Start},
     remix::{self, CELLS, COLUMNS, ColumnControls, Play, Remix, Shot},
@@ -44,6 +44,9 @@ pub enum Side {
 pub enum Output {
     /// Mezcla en 1-2 y, si la tarjeta tiene más salidas, auriculares en 3-4.
     Stereo,
+    /// Para mezclar en una mesa de verdad: el plato A sale por 1-2, el B por 3-4 y así. Su
+    /// volumen y el crossfader no actúan. Necesita cuatro salidas; con menos es como `Stereo`.
+    External,
     /// Con un cable en Y: mezcla en mono a la izquierda, auriculares a la derecha.
     Split,
 }
@@ -60,6 +63,11 @@ pub enum Command {
     /// Convierte el plato en uno de remezcla, vacío. `grid` marca su tempo, en muestras de
     /// [`remix::RATE`].
     Remix { deck: usize, grid: Arc<Grid> },
+    /// Lo convierte en un plato de entrada: suena lo que llega de [`Command::LiveInput`] mientras
+    /// está en marcha.
+    Live { deck: usize },
+    /// De dónde llega el sonido de los platos de entrada.
+    LiveInput(Option<Box<Receiver>>),
     /// Deja el plato vacío, listo para una pista.
     Eject { deck: usize },
     /// Lanza un sonido en una columna. Si el plato está parado, arranca.
@@ -250,6 +258,8 @@ pub struct Shared {
     pub steps: [AtomicUsize; UNITS],
     /// Escucha previa: por qué muestra va y si está en marcha.
     pub preview: (AtomicF64, AtomicBool),
+    /// Pico de lo que llega por la entrada, esté o no abierta en algún plato.
+    pub live_level: AtomicF32,
     pub looper: LooperState,
     /// Tempo al que van las baterías y la grabadora de bucles, haya o no un plato sonando.
     pub pace: AtomicF32,
@@ -276,6 +286,7 @@ enum Retired {
     Sound(#[allow(dead_code)] Arc<Sound>),
     Stems(#[allow(dead_code)] Arc<Stems>),
     Loop(#[allow(dead_code)] Spent),
+    Live(#[allow(dead_code)] Box<Receiver>),
 }
 
 /// Lado de la interfaz: envía órdenes y lee el estado.
@@ -321,6 +332,9 @@ struct Deck {
     /// cuenta el tiempo.
     remixing: bool,
     remix: Remix,
+    /// Es un plato de entrada, y cuánto está abierta.
+    live: bool,
+    open: Smooth,
     stems: Option<Arc<Stems>>,
     parts: Parts,
     grid: Option<Arc<Grid>>,
@@ -382,6 +396,8 @@ struct Deck {
     sent_eq: Eq,
 }
 
+/// Muestras de la entrada que caben en un bloque.
+const LIVE: usize = 8192;
 /// Lo que tarda de sobra en apagarse el ecualizador.
 const SETTLE: u32 = 1 << 15;
 
@@ -391,6 +407,8 @@ impl Deck {
             track: None,
             remixing: false,
             remix: Remix::new(rate),
+            live: false,
+            open: Smooth::new(0.0, rate),
             stems: None,
             parts: Parts::new(rate),
             grid: None,
@@ -807,13 +825,33 @@ impl Deck {
         self.silent < SETTLE
     }
 
+    /// Siguiente tramo de un plato de entrada.
+    fn render_live(&mut self, live: &[Frame]) -> bool {
+        self.open.target = if self.playing { 1.0 } else { 0.0 };
+        if self.open.is_off() {
+            self.buffer.fill([0.0; 2]);
+            self.silent = self.silent.saturating_add(live.len() as u32);
+            return self.silent < SETTLE;
+        }
+        for (out, x) in self.buffer.iter_mut().zip(live) {
+            let gain = self.open.next();
+            *out = x.map(|v| v * gain);
+        }
+        self.silent = 0;
+        true
+    }
+
     /// A los efectos no les llega lo mismo que suena.
     fn apart(&self) -> bool {
         if self.remixing { self.remix.apart() } else { self.parts.apart() }
     }
 
     /// Llena `buffer` con el siguiente tramo, sin ecualizar. Devuelve si hay algo que oír.
-    fn render(&mut self, interp: &Interpolator, count: usize) -> bool {
+    fn render(&mut self, interp: &Interpolator, live: &[Frame]) -> bool {
+        let count = live.len();
+        if self.live {
+            return self.render_live(live);
+        }
         if self.remixing {
             return self.render_remix(interp, count);
         }
@@ -880,7 +918,12 @@ pub struct Engine {
     limiter: Maximizer,
     tape: Option<Tape>,
     looper: Looper,
+    /// Entrada en directo, y lo que ha llegado para este bloque.
+    input: Option<Box<Receiver>>,
+    live: Box<[Frame]>,
     monitor_limiter: Limiter,
+    /// Uno por plato, para la mesa externa.
+    outer: [Limiter; DECKS],
     eq_model: EqModel,
     units: [UnitControls; UNITS],
     drums: [Player; UNITS],
@@ -930,7 +973,10 @@ impl Engine {
             limiter: Maximizer::new(rate),
             tape: None,
             looper: Looper::new(sample_rate as f64),
+            input: None,
+            live: vec![[0.0; 2]; LIVE].into(),
             monitor_limiter: Limiter::new(rate),
+            outer: [Limiter::new(rate); DECKS],
             eq_model: EqModel::default(),
             units: fx::FIRST.map(UnitControls::new),
             drums: std::array::from_fn(|_| Player::new(rate)),
@@ -990,12 +1036,15 @@ impl Engine {
             });
             deck.bands.iter_mut().for_each(renew);
             deck.ducked.iter_mut().for_each(renew);
-            [&mut deck.gain, &mut deck.volume, &mut deck.fader, &mut deck.monitor]
+            [&mut deck.open, &mut deck.gain, &mut deck.volume, &mut deck.fader, &mut deck.monitor]
                 .into_iter()
                 .for_each(renew);
         }
         self.preview.set_rate(rate);
         self.looper.set_rate(self.rate);
+        if let Some(input) = &mut self.input {
+            input.set_rate(sample_rate);
+        }
         [&mut self.master, &mut self.monitor_mix, &mut self.monitor_volume, &mut self.aloud]
             .into_iter()
             .for_each(renew);
@@ -1004,6 +1053,7 @@ impl Engine {
         self.limiter = Maximizer::new(rate);
         self.limiter.drive = Smooth::new(boost, rate);
         self.monitor_limiter = Limiter::new(rate);
+        self.outer = [Limiter::new(rate); DECKS];
         self.update_units();
     }
 
@@ -1173,6 +1223,7 @@ impl Engine {
         (d.region, d.loop_in, d.ghost) = (None, None, None);
         d.quiet();
         d.remix.clear();
+        d.live = false;
         d.set_position(0.0);
         d.cue = 0.0;
         d.ratio = ratio;
@@ -1206,6 +1257,18 @@ impl Engine {
             Command::Remix { deck, grid } => {
                 self.vacate(deck, remix::RATE as f64 / self.rate, Some(grid));
                 self.decks[deck].remixing = true;
+            }
+            Command::Live { deck } => {
+                self.vacate(deck, 1.0, None);
+                self.decks[deck].remixing = false;
+                self.decks[deck].live = true;
+            }
+            Command::LiveInput(input) => {
+                let old = std::mem::replace(&mut self.input, input);
+                if let Some(input) = &mut self.input {
+                    input.set_rate(self.rate as u32);
+                }
+                self.retire(old.map(Retired::Live));
             }
             Command::Eject { deck } => {
                 self.vacate(deck, 1.0, None);
@@ -1267,7 +1330,9 @@ impl Engine {
             }
             Command::Play { deck, on } => {
                 let d = &mut self.decks[deck];
-                if !on {
+                if d.live {
+                    d.playing = on;
+                } else if !on {
                     d.stop(&self.interp);
                 } else if d.previewing {
                     d.previewing = false;
@@ -1510,11 +1575,23 @@ impl Engine {
         if let Some(line) = &self.phones {
             line.set_burst(out.len() / channels);
         }
-        for slice in out.chunks_mut(SLICE * channels) {
+        let frames = out.len().div_ceil(channels).min(LIVE);
+        let mut live_level = 0.0;
+        if let Some(input) = &mut self.input {
+            let live = &mut self.live[..frames];
+            input.render(live.as_flattened_mut(), 2);
+            live_level = live.iter().flatten().fold(0.0f32, |a, b| a.max(b.abs()));
+        } else {
+            self.live[..frames].fill([0.0; 2]);
+        }
+        self.shared.live_level.set(live_level);
+        for (i, slice) in out.chunks_mut(SLICE * channels).enumerate() {
             let count = slice.len().div_ceil(channels);
             self.follow();
             let beat = self.keep_beat(count);
-            let audible = self.decks.each_mut().map(|d| d.render(&self.interp, count));
+            // Un bloque más largo de lo que cabe no lo pide ninguna tarjeta: el resto iría en silencio.
+            let live = self.live.get(i * SLICE..i * SLICE + count).unwrap_or(&[[0.0; 2]; SLICE][..count]);
+            let audible = self.decks.each_mut().map(|d| d.render(&self.interp, live));
             self.mix(slice, channels, audible, beat, &mut levels, &mut master_level);
             self.pulse += self.clock.unwrap_or(0.0) / 60.0 * count as f64 / self.rate;
         }
@@ -1575,6 +1652,8 @@ impl Engine {
         let mut drumming = [false; UNITS];
         // Lo que graba la grabadora de bucles, si es de un solo canal.
         let mut taken = [[0.0f32; 2]; SLICE];
+        let external = self.output == Output::External && channels >= 4;
+        let mut apart_out = [[[0.0f32; 2]; SLICE]; DECKS];
         for (u, player) in self.drums.iter_mut().enumerate() {
             // Suena una sola vez, junto al primer plato que tenga asignado.
             player.route(self.decks.iter().position(|d| d.units[u].assigned()));
@@ -1603,14 +1682,16 @@ impl Engine {
                     deck.cued[n] = deck.cued[n].map(|v| v * gain);
                 }
             }
-            let fx_beat = deck.fx_beat(count, self.rate);
+            // Un plato de entrada no tiene golpes propios: sus efectos van al tempo de la mezcla.
+            let fx_beat = if deck.live { beat } else { deck.fx_beat(count, self.rate) };
             deck.channel.follow(&mut sent[..count], apart);
             let mut heard = deck.channel.process(&mut sound[..count], fx_beat, audible);
             if self.looper.source == Source::Deck(i) {
                 taken = sound;
             }
             for (n, (sound, cued)) in sound[..count].iter_mut().zip(&mut cued).enumerate() {
-                let mut volume = deck.volume.next() * deck.fader.next();
+                let faders = deck.volume.next() * deck.fader.next();
+                let mut volume = if external { 1.0 } else { faders };
                 for (ducked, dip) in deck.ducked.iter_mut().zip(&dips) {
                     volume *= 1.0 - ducked.next() * (1.0 - dip[n]);
                 }
@@ -1646,6 +1727,9 @@ impl Engine {
                     unit.process(&mut sound[..count], fx_beat, heard)
                 };
             }
+            if external {
+                apart_out[i] = sound;
+            }
             if heard {
                 for (slot, v) in main.iter_mut().zip(sound) {
                     *slot = [slot[0] + v[0], slot[1] + v[1]];
@@ -1658,7 +1742,14 @@ impl Engine {
             Source::Phones => taken = cued,
             Source::Deck(_) => {}
         }
-        let old = self.looper.process(&self.interp, beat, &taken[..count], &mut main[..count]);
+        // Con una mesa externa, el bucle sale por el canal del que se graba o, si no es de uno
+        // solo, por el primero.
+        let into = match (external, self.looper.source) {
+            (false, _) => &mut main,
+            (true, Source::Deck(deck)) => &mut apart_out[deck],
+            (true, _) => &mut apart_out[0],
+        };
+        let old = self.looper.process(&self.interp, beat, &taken[..count], &mut into[..count]);
         self.retire(old.map(Retired::Loop));
 
         let mut sample = [[0.0f32; 2]; SLICE];
@@ -1669,7 +1760,7 @@ impl Engine {
         let alone = quiet && !self.has_phones(channels) && !self.decks.iter().any(|d| d.playing) && !drumming.contains(&true);
         self.aloud.target = if alone { 1.0 } else { 0.0 };
 
-        for (((frame, mix), phones), sample) in out.chunks_mut(channels).zip(main).zip(cued).zip(sample) {
+        for (n, (((frame, mix), phones), sample)) in out.chunks_mut(channels).zip(main).zip(cued).zip(sample).enumerate() {
             let master = self.master.next();
             let (mix, phones) = self.limiter.process(mix, phones);
             // Se graba antes del volumen general, que es solo para la sala.
@@ -1696,11 +1787,18 @@ impl Engine {
                 }
                 None => Some(self.output),
             };
+            if external {
+                let decks = self.outer.iter_mut().zip(&apart_out);
+                for (pair, (limiter, sound)) in frame.chunks_exact_mut(2).zip(decks) {
+                    pair.copy_from_slice(&limiter.process(sound[n]));
+                }
+                continue;
+            }
             match (output, frame) {
                 (_, [only]) => *only = mono(mix),
                 (None, [l, r, ..]) => (*l, *r) = (mix[0], mix[1]),
                 (Some(Output::Split), [l, r, ..]) => (*l, *r) = (mono(mix), mono(phones)),
-                (Some(Output::Stereo), [l, r, rest @ ..]) => {
+                (Some(Output::Stereo | Output::External), [l, r, rest @ ..]) => {
                     (*l, *r) = (mix[0], mix[1]);
                     if let [l, r, ..] = rest {
                         (*l, *r) = (phones[0], phones[1]);
@@ -1713,7 +1811,13 @@ impl Engine {
 
     /// Los auriculares tienen por dónde salir en una tarjeta de `channels` canales.
     fn has_phones(&self, channels: usize) -> bool {
-        self.phones.is_some() || channels >= if self.output == Output::Split { 2 } else { 4 }
+        let needed = match self.output {
+            Output::Split => 2,
+            Output::Stereo => 4,
+            // Las salidas son para los platos.
+            Output::External => if channels >= 4 { usize::MAX } else { 4 },
+        };
+        self.phones.is_some() || channels >= needed
     }
 
     pub fn shared(&self) -> &Arc<Shared> {

@@ -20,9 +20,12 @@ Mezclador de DJ de escritorio para Windows 11, nativo y ligero, con hasta cuatro
 - Dos o cuatro unidades de efectos que se asignan a cada canal, con 34 efectos propios, muchos al compás de la mezcla. Cada unidad lleva tres efectos a la vez, o uno con tres mandos.
 - Cada unidad puede ser también una batería de 16 pasos, a tiempo con la mezcla, con seis kits propios. DUCK baja la pista en cada golpe.
 - El filtro de cada canal puede llevar un efecto detrás del mismo mando: Reverb, Delay, Tape Echo, Noise, Gater, Flanger, Phaser, Shifter o Lo-Fi.
+- Grabadora de bucles: graba a tiempo unos golpes de la mezcla o de un canal, los repite y suma capas encima. El resultado se puede llevar a un plato de remezcla.
+- Entrada en directo: un micrófono, un instrumento u otro reproductor ocupa un plato, con su canal y sus efectos.
 - Crossfader, volumen general y limitador para que la suma de platos no sature. BOOST sube la mezcla sin deformarla.
 - Grabación de la mezcla en WAV de 24 bits.
 - Auriculares aparte de la mezcla: en otro dispositivo del PC, sin tarjeta externa, en las salidas 3 y 4 de la misma tarjeta, o con un cable en Y.
+- Con una tarjeta de cuatro salidas o más, cada plato puede salir por su par para mezclar en una mesa de verdad.
 - Escucha previa: cualquier canción de la lista suena en los auriculares sin cargarla en un plato.
 - Biblioteca con carátula, título, artista, BPM, tono, duración y valoración de cada canción, que se ordena por cualquier columna. Las canciones se analizan solas mientras no suena nada, y lo encontrado se recuerda.
 - Tono de cada canción detectado y escrito del 1 al 12 con m (menor) o d (mayor). Combinan bien el mismo número y los vecinos, que además tienen colores parecidos.
@@ -129,6 +132,26 @@ El modelo de ecualizador y el de filtro se eligen en la ventana de sonido, que s
 
 Sigue el tempo del maestro. Si no suena nada, va al último tempo que haya habido, o a 120 BPM.
 
+## Grabadora de bucles
+
+1. En el borde izquierdo de los efectos hay dos botones: FX y una flecha circular. Pulsa la flecha para cambiar los efectos por la grabadora. Los efectos siguen sonando, y el bucle también cuando vuelves a ellos.
+2. Elige qué se graba y cuántos golpes dura. Un canal se graba antes de su volumen, así que puedes preparar un bucle con el canal bajado.
+3. Pulsa REC (la tecla `<`). Graba desde el golpe más cercano, aunque pulses un poco tarde, y al terminar se queda repitiendo a tiempo con la mezcla.
+4. Pulsa REC otra vez para sumar una capa durante una vuelta. DESHACER quita la última y la vuelve a poner.
+5. D/W va de la mezcla sola, a la izquierda, al bucle solo, a la derecha.
+6. Arrastra la onda del bucle a una celda de un plato de remezcla para quedártelo.
+
+## Entrada en directo
+
+1. Pulsa la letra de un plato y elige "Entrada en directo". Debajo se eligen el dispositivo y sus canales. Kompas solo escucha el micrófono mientras hay un plato así.
+2. La onda enseña lo que llega, aunque esté cerrada. Pulsa PLAY para que suene.
+
+Lo que entra se oye con un pequeño retraso, el del búfer de la tarjeta más unas milésimas. Si el micrófono oye los altavoces, pitará: usa auriculares o baja el volumen de ese canal. Si Windows no deja usar el micrófono, se permite en Configuración, Privacidad y seguridad, Micrófono.
+
+## Mesa externa
+
+Si tu tarjeta tiene cuatro salidas o más, en la ventana de sonido aparece "Mesa externa". El plato A sale por 1-2, el B por 3-4, el C por 5-6 y el D por 7-8, sin pasar por los volúmenes ni el crossfader de Kompas. Los auriculares de Kompas necesitan entonces otro dispositivo. La grabación recoge la suma de los platos, no lo que haces en la mesa.
+
 ## Teclado
 
 Estas son las teclas de fábrica. Para cambiar una, abre la ventana con F12, haz clic en la tecla y pulsa la nueva. Si ya la usaba otra acción, se intercambian. Los números y los signos van por su sitio en el teclado.
@@ -175,6 +198,9 @@ Estas son las teclas de fábrica. Para cambiar una, abre la ventana con F12, haz
 | F8, F9, F10 | Lo mismo en la unidad 2 |
 | F5 a F10, con Mayús | Lo mismo en las unidades 3 y 4, si están a la vista |
 | Las dos teclas a la derecha de la P | Pasar el plato activo por la unidad de efectos 1 o 2 (con Mayús, 3 o 4) |
+| La tecla a la derecha de Mayús (`<`) | Grabadora de bucles: grabar o sumar una capa |
+| La tecla a la izquierda del 1 (`º`) | Oír o callar su bucle (con Mayús, borrarlo) |
+| Ç | Quitar su última capa o volver a ponerla |
 | F11 | Pantalla completa |
 | F12 | Ver y cambiar los atajos |
 
@@ -199,6 +225,7 @@ Se compila a código nativo y no tiene recolector de basura, así que nada detie
 | `modelo/` | Lo que ha aprendido la red, de dónde sale y su licencia |
 | `src/remix.rs`, `src/sets.rs` | Platos de remezcla: las columnas, y los conjuntos con sus sonidos |
 | `src/recorder.rs` | Grabación de la mezcla |
+| `src/looper.rs` | Grabadora de bucles |
 | `src/reader.rs` | Lectura de una pista: velocidad, sentido, bucles y tono |
 | `src/stretch.rs`, `vendor/signalsmith/` | Cambio de tempo sin cambio de tono |
 | `src/analysis.rs`, `src/grid.rs` | Detección del BPM y rejilla de tiempos |
@@ -206,7 +233,7 @@ Se compila a código nativo y no tiene recolector de basura, así que nada detie
 | `src/loudness.rs` | Volumen percibido de cada pista, para igualarlas |
 | `src/notes.rs` | Rejilla retocada y puntos guardados de cada pista |
 | `src/controls.rs` | Recorrido de los mandos, de 0 a 1 |
-| `src/audio.rs`, `src/phones.rs` | Dispositivos de sonido (WASAPI en Windows), y auriculares en uno distinto |
+| `src/audio.rs`, `src/phones.rs` | Dispositivos de sonido (WASAPI en Windows), y paso de sonido entre dos con relojes distintos: auriculares y entrada |
 | `src/preview.rs` | Escucha previa |
 | `src/track.rs`, `src/waveform.rs` | Descodificación y forma de onda |
 | `src/tonality.rs` | Detección del tono |
@@ -228,7 +255,7 @@ Reglas que conviene mantener:
 
 ## Pruebas
 
-`cargo test --release` carga pistas, las mezcla y mide el resultado: detección del BPM y de la tonalidad, sincronía, tono, biblioteca, listas, bucles, saltos, puntos guardados, inversa, filtro, efectos, stems, platos de remezcla, batería, reparto del crossfader, cuatro platos a la vez, tempo, ecualizador, CUE, auriculares, dos dispositivos con relojes distintos, escucha previa, atajos cambiados, limitador, grabación, ausencia de chasquidos y lectura de cada formato.
+`cargo test --release` carga pistas, las mezcla y mide el resultado: detección del BPM y de la tonalidad, sincronía, tono, biblioteca, listas, bucles, saltos, puntos guardados, inversa, filtro, efectos, stems, platos de remezcla, batería, reparto del crossfader, cuatro platos a la vez, tempo, ecualizador, CUE, auriculares, dos dispositivos con relojes distintos, escucha previa, grabadora de bucles, entrada en directo, mesa externa, atajos cambiados, limitador, grabación, ausencia de chasquidos y lectura de cada formato.
 
 `cargo test --release -- --ignored --nocapture` mide cuánto procesador gasta el motor.
 
@@ -239,6 +266,8 @@ Reglas que conviene mantener:
 - Las sesiones de más de 20 minutos y las grabaciones no se analizan solas. Se analizan al cargarlas en un plato.
 - Los efectos nuevos se han comprobado midiendo su sonido, no escuchándolos. Puede que alguno pida retoques al oírlo con música.
 - Los auriculares en otro dispositivo se han probado con dispositivos simulados. Van unas centésimas de segundo por detrás de los altavoces, y más si son Bluetooth.
+- La entrada en directo y la mesa externa se han probado con dispositivos simulados, no con un micrófono ni con una tarjeta de varias salidas.
+- Todos los platos de entrada comparten el mismo dispositivo y los mismos canales.
 - La sincronía junta los golpes, pero no los compases ni las frases.
 - Los WAV muestran el nombre del archivo, no sus etiquetas de título y artista.
 - Cada pista ocupa unos 10 MB de memoria por minuto mientras está cargada.

@@ -22,7 +22,7 @@ pub(super) struct Listening {
 impl App {
     /// Los auriculares tienen por dónde sonar aparte de la mezcla.
     pub(super) fn has_phones(&self) -> bool {
-        let needed = if self.settings.split_output { 2 } else { 4 };
+        let needed = if self.external() { usize::MAX } else if self.settings.split_output { 2 } else { 4 };
         self.audio.has_phones() || self.audio.opened.as_ref().is_some_and(|o| o.channels >= needed)
     }
 

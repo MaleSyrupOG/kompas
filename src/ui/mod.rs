@@ -9,6 +9,7 @@ mod fx;
 mod grid;
 mod keys;
 mod listen;
+mod live;
 mod looper;
 mod mixer;
 mod remix;
@@ -75,6 +76,8 @@ struct Deck {
     stems: Option<Arc<Stems>>,
     /// Con esto es un plato de remezcla, y sin ello de pista.
     remix: Option<Box<remix::Slots>>,
+    /// Es un plato de entrada en directo.
+    live: bool,
     /// Se ven las cuatro partes en vez de la onda entera.
     stems_open: bool,
     parts: [stems::Part; PARTS],
@@ -123,6 +126,7 @@ impl Deck {
             grid: None,
             stems: None,
             remix: None,
+            live: false,
             stems_open: false,
             parts: Default::default(),
             notes: Notes::default(),
@@ -190,6 +194,7 @@ pub struct App {
     units: [UnitControls; UNITS],
     drums: [drums::DrumBox; UNITS],
     looper: looper::LoopBox,
+    input: live::LiveInput,
     crossfader: f32,
     master: f32,
     boost: bool,
@@ -249,6 +254,7 @@ impl App {
             units: settings.fx.map(UnitControls::new),
             drums: settings.kits.map(drums::DrumBox::new),
             looper: Default::default(),
+            input: Default::default(),
             crossfader: 0.5,
             master: 1.0,
             boost: false,
@@ -346,12 +352,27 @@ impl App {
         if let Err(error) = result {
             self.say(format!("Sin sonido. {error}"));
         }
-        let output = if self.settings.split_output { Output::Split } else { Output::Stereo };
-        self.send(Command::Output(output));
+        self.send_output();
         self.open_phones();
         if recording {
             self.start_recording();
         }
+    }
+
+    /// Mezcla en una mesa de verdad: aquí no actúan los volúmenes ni el crossfader.
+    fn external(&self) -> bool {
+        self.settings.external && self.audio.opened.as_ref().is_some_and(|o| o.channels >= 4)
+    }
+
+    fn send_output(&mut self) {
+        let output = if self.external() {
+            Output::External
+        } else if self.settings.split_output {
+            Output::Split
+        } else {
+            Output::Stereo
+        };
+        self.send(Command::Output(output));
     }
 
     /// Lleva los auriculares al dispositivo elegido, o los deja en la tarjeta de la mezcla.
@@ -436,7 +457,7 @@ impl App {
 
     /// Carga en el primer plato libre: antes uno vacío que uno parado.
     fn load_anywhere(&mut self, path: PathBuf) {
-        let free = |app: &Self, d: usize| !app.playing(d) && app.decks[d].loading.is_none() && !app.is_remix(d);
+        let free = |app: &Self, d: usize| !app.playing(d) && app.decks[d].loading.is_none() && !app.is_remix(d) && !app.decks[d].live;
         let decks = self.visible_decks();
         let empty = decks.iter().find(|d| free(self, **d) && self.decks[**d].track.is_none());
         match empty.or_else(|| decks.iter().find(|d| free(self, **d))) {
@@ -458,6 +479,7 @@ impl App {
             Ok(loaded) => {
                 let Loaded { track, path, grid, loudness, notes, id, .. } = *loaded;
                 let d = &mut self.decks[deck];
+                d.live = false;
                 d.track = Some(track.clone());
                 d.path = Some(path.clone());
                 (d.stems, d.stems_open) = (None, false);
@@ -471,6 +493,7 @@ impl App {
                 self.send(Command::Load { deck, track, grid });
                 self.reset_parts(deck);
                 self.recall_stems(deck, &path);
+                self.keep_input();
             }
         }
     }
@@ -866,6 +889,7 @@ impl App {
             }
         }
         self.check_preview();
+        self.check_input();
         if self.notice.as_ref().is_some_and(|(_, at)| at.elapsed() > NOTICE) {
             self.notice = None;
         }
@@ -887,7 +911,7 @@ impl App {
             if synced && d.synced && master != Some(i) {
                 d.ratio = tempo;
             }
-            if d.remix.is_some() {
+            if d.remix.is_some() || d.live {
                 d.position = target;
                 d.level = level.max(d.level * fall);
                 moving |= playing || d.level > 0.003;
@@ -925,6 +949,7 @@ impl App {
         }
         let drumming = self.drums.iter().any(|d| d.on);
         let previewing = self.previewing();
+        moving |= self.watch_input(dt);
         moving |= drumming || previewing || self.looping();
         let busy = drumming || previewing || self.looping() || (0..DECKS).any(|d| self.playing(d) || self.decks[d].loading.is_some());
         self.library.busy.store(busy, Relaxed);
@@ -995,7 +1020,7 @@ impl eframe::App for App {
             let order: &[usize] = if four { &[2, 0, 1, 3] } else { &[0, 1] };
             for deck in order {
                 // Un plato de remezcla no tiene una onda, sino cuatro, y van en sus columnas.
-                if self.is_remix(*deck) {
+                if self.is_remix(*deck) || self.decks[*deck].live {
                     continue;
                 }
                 let rect = row(y, height);

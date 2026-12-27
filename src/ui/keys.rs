@@ -414,6 +414,9 @@ impl App {
         if hits > 0 && visible(self, own) && self.remix_key(own, action, Holder::Key(key), hits, first, shift) {
             return;
         }
+        if self.live_ignores(own, action) {
+            return;
+        }
         match action {
             Play(d) if first && visible(self, d) => self.toggle_play(d),
             Cue(d) if first && visible(self, d) => self.hold(d, Held::Cue, Holder::Key(key)),
