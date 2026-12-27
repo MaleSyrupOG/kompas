@@ -5,8 +5,9 @@
 use std::f32::consts::{PI, TAU};
 
 use crate::{
-    dsp::{Frame, Smooth, Svf, Sweep},
+    dsp::{Frame, Smooth, Svf},
     engine::SLICE,
+    filter::{FilterModel, Sweep},
 };
 
 pub const UNITS: usize = 2;
@@ -787,6 +788,7 @@ impl Channel {
     pub fn at_rate(&self, rate: f32) -> Self {
         let mut other = Self::new(rate);
         (other.kind, other.amount, other.on) = (self.kind, self.amount, self.on);
+        (other.filter, other.sent) = (self.filter.at_rate(rate), self.sent.at_rate(rate));
         other.update();
         other
     }
@@ -794,6 +796,11 @@ impl Channel {
     pub fn choose(&mut self, kind: Option<Kind>) {
         self.kind = kind;
         self.update();
+    }
+
+    pub fn choose_filter(&mut self, model: FilterModel) {
+        self.filter.choose(model);
+        self.sent.choose(model);
     }
 
     pub fn turn(&mut self, amount: f32) {

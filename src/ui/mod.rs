@@ -33,6 +33,7 @@ use crate::{
     audio::{Audio, DeviceInfo},
     controls,
     engine::{Band, Command, DECKS, Output, Remote, Side},
+    eq::{BANDS, EqModel},
     fx::{Kind, UNITS, UnitControls},
     grid::Grid,
     library::{Event, Library, Loaded, is_audio},
@@ -97,8 +98,8 @@ struct Deck {
     filter_on: bool,
     /// Unidades de efectos por las que pasa.
     fx: [bool; UNITS],
-    eq: [f32; 3],
-    kill: [bool; 3],
+    eq: [f32; BANDS],
+    kill: [bool; BANDS],
     volume: f32,
     side: Side,
     monitor: bool,
@@ -139,8 +140,8 @@ impl Deck {
             filter: 0.5,
             filter_on: false,
             fx: [false; UNITS],
-            eq: [0.5; 3],
-            kill: [false; 3],
+            eq: [0.5; BANDS],
+            kill: [false; BANDS],
             volume: 1.0,
             side,
             monitor: false,
@@ -282,6 +283,8 @@ impl App {
         app.open_audio();
         app.remote.send(Command::Snap(app.settings.snap));
         app.remote.send(Command::Quantize(app.settings.quantize));
+        app.send_eq_model();
+        app.send(Command::FilterModel(app.settings.filter));
         for unit in 0..UNITS {
             app.send_unit(unit);
         }
@@ -724,8 +727,29 @@ impl App {
 
     fn send_eq(&mut self, deck: usize, band: Band) {
         let d = &self.decks[deck];
-        let gain = if d.kill[band as usize] { 0.0 } else { controls::eq(d.eq[band as usize]) };
+        let gain = if d.kill[band as usize] { 0.0 } else { controls::eq(self.settings.eq, d.eq[band as usize]) };
         self.send(Command::Eq { deck, band, gain });
+    }
+
+    /// El modelo de ecualizador, con las ganancias que le tocan.
+    fn send_eq_model(&mut self) {
+        self.send(Command::EqModel(self.settings.eq));
+        for deck in 0..DECKS {
+            for band in [Band::Low, Band::LowMid, Band::Mid, Band::High] {
+                self.send_eq(deck, band);
+            }
+        }
+    }
+
+    /// La tecla de los medios quita los dos, si el ecualizador los tiene separados.
+    fn kill_key(&mut self, deck: usize, band: Band) {
+        self.toggle_kill(deck, band);
+        if band == Band::Mid && self.settings.eq == EqModel::Four {
+            let on = self.decks[deck].kill[band as usize];
+            if self.decks[deck].kill[Band::LowMid as usize] != on {
+                self.toggle_kill(deck, Band::LowMid);
+            }
+        }
     }
 
     fn toggle_kill(&mut self, deck: usize, band: Band) {

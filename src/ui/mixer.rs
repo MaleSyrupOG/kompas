@@ -6,6 +6,7 @@ use super::{App, deck::key_label, fx::short, theme::*, widgets::*};
 use crate::{
     controls,
     engine::{Band, Command, Side},
+    eq::EqModel,
     fx,
     loudness,
 };
@@ -186,12 +187,20 @@ impl App {
         }
         headphones(ui.painter(), listen.center(), if on { BACKGROUND } else { TEXT });
 
-        let bands = [("HI", Band::High), ("MID", Band::Mid), ("LO", Band::Low)];
-        for (i, (label, band)) in bands.into_iter().enumerate() {
+        let bands: &[(&str, Band)] = match self.settings.eq {
+            EqModel::Four => &[("HI", Band::High), ("MID +", Band::Mid), ("MID −", Band::LowMid), ("LO", Band::Low)],
+            _ => &[("HI", Band::High), ("MID", Band::Mid), ("LO", Band::Low)],
+        };
+        // Cuatro mandos ocupan casi lo mismo que tres: el volumen necesita su sitio.
+        let room = if bands.len() == 4 { ((area.height() - 54.0) / 4.0).min(step) } else { step };
+        let place = |i: usize| {
+            Rect::from_min_size(pos2(inner.left(), inner.top() + i as f32 * room), vec2(inner.width(), room - 3.0))
+        };
+        for (i, &(label, band)) in bands.iter().enumerate() {
             let killed = self.decks[deck].kill[band as usize];
             let light = Lit { label, help: "Quitar o devolver esta banda", lit: killed, color: ACCENT };
             let mut v = self.decks[deck].eq[band as usize];
-            let (moved, toggled) = lit_knob(ui, cell(inner, i), &mut v, light);
+            let (moved, toggled) = lit_knob(ui, place(i), &mut v, light);
             self.decks[deck].eq[band as usize] = v;
             if moved {
                 self.send_eq(deck, band);
@@ -199,7 +208,7 @@ impl App {
                 self.toggle_kill(deck, band);
             }
         }
-        let low = cell(inner, 2);
+        let low = place(bands.len() - 1);
         let lights = Rect::from_min_max(pos2(area.center().x - 2.0, area.top() + 2.0), pos2(area.center().x + 2.0, low.bottom()));
         meter(ui.painter(), lights, Axis::Vertical, self.decks[deck].level);
 

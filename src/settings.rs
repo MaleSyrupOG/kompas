@@ -4,6 +4,8 @@ use std::{collections::BTreeMap, path::PathBuf};
 
 use crate::{
     engine::DECKS,
+    eq::EqModel,
+    filter::FilterModel,
     fx::{self, Kind, SLOTS, UNITS, channel_name},
     kits::{self, KITS},
 };
@@ -25,6 +27,8 @@ pub struct Settings {
     pub kits: [usize; UNITS],
     /// Efecto que acompaña al filtro de cada canal.
     pub channels: [Option<Kind>; DECKS],
+    pub eq: EqModel,
+    pub filter: FilterModel,
     /// Decibelios que sube BOOST.
     pub boost: u32,
     pub folder: Option<PathBuf>,
@@ -91,6 +95,8 @@ impl Default for Settings {
             fx: fx::FIRST,
             kits: [0; UNITS],
             channels: [None; DECKS],
+            eq: EqModel::default(),
+            filter: FilterModel::default(),
             boost: 6,
             folder: None,
             recordings: None,
@@ -155,6 +161,8 @@ impl Settings {
                         *channel = fx::CHANNEL.into_iter().find(|k| channel_name(*k) == name).flatten();
                     }
                 }
+                "ecualizador" => s.eq = EqModel::ALL.into_iter().find(|m| m.name() == value).unwrap_or_default(),
+                "filtro" => s.filter = FilterModel::ALL.into_iter().find(|m| m.name() == value).unwrap_or_default(),
                 "boost" => s.boost = value.parse().unwrap_or(s.boost).min(12),
                 "grabaciones" => s.recordings = Some(value.into()),
                 "carpeta" => s.folder = Some(value.into()),
@@ -192,6 +200,7 @@ impl Settings {
         }
         text += &format!("baterias={}\n", self.kits.map(kits::name).join(","));
         text += &format!("efectos_de_canal={}\nboost={}\n", self.channels.map(channel_name).join(","), self.boost);
+        text += &format!("ecualizador={}\nfiltro={}\n", self.eq.name(), self.filter.name());
         if let Some(folder) = &self.recordings {
             text += &format!("grabaciones={}\n", folder.display());
         }
@@ -245,6 +254,8 @@ mod tests {
             fx: [[Kind::Drive, Kind::LoFi, Kind::PingPong], [Kind::RingMod; SLOTS]],
             kits: [3, 1],
             channels: [None, Some(Kind::Noise), Some(Kind::Reverb), None],
+            eq: EqModel::Four,
+            filter: FilterModel::Ladder,
             boost: 3,
             recordings: Some("D:\\Sesiones".into()),
             folder: Some("C:\\Música\\a=b".into()),

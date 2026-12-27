@@ -13,6 +13,7 @@ use kompas::{
     controls,
     drums::{DrumControls, pattern},
     fx::{CHANNEL, Kind, Mode, SlotControls, UnitControls},
+    eq::EqModel,
     engine::{Band, Command, DECKS, Engine, Output, Remote, Side, Tape},
     grid::{Grid, Marker},
     kits::{self, KITS, Role},
@@ -226,12 +227,12 @@ fn el_ecualizador_es_plano_en_el_centro_y_elimina_cada_banda() {
     for (band, hz) in bands {
         rig.load(0, tone(hz, 6.0, RATE, 0.5));
         rig.play(0);
-        rig.remote.send(Command::Eq { deck: 0, band, gain: controls::eq(0.0) });
+        rig.remote.send(Command::Eq { deck: 0, band, gain: controls::eq(EqModel::Total, 0.0) });
         let cut = amplitude(&rig.settled(), hz);
         assert!(cut < 0.01, "{band:?} deja pasar {cut}");
-        rig.remote.send(Command::Eq { deck: 0, band, gain: controls::eq(1.0) });
+        rig.remote.send(Command::Eq { deck: 0, band, gain: controls::eq(EqModel::Total, 1.0) });
         near(amplitude(&rig.settled(), hz), 0.5 * controls::db(6.0) as f64, 0.03);
-        rig.remote.send(Command::Eq { deck: 0, band, gain: controls::eq(0.5) });
+        rig.remote.send(Command::Eq { deck: 0, band, gain: controls::eq(EqModel::Total, 0.5) });
         near(amplitude(&rig.settled(), hz), 0.5, 0.01);
     }
 }

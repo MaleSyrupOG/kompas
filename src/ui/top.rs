@@ -6,6 +6,8 @@ use super::{App, Pick, keys::Action, theme::*, widgets::*};
 use crate::{
     audio::Audio,
     engine::{Command, Output},
+    eq::EqModel,
+    filter::FilterModel,
 };
 
 impl App {
@@ -190,6 +192,24 @@ impl App {
                         }
                     });
                 ui.add_space(8.0);
+                ui.columns(2, |columns| {
+                    let (eq, filter) = (&mut self.settings.eq, &mut self.settings.filter);
+                    columns[0].label("Ecualizador");
+                    ComboBox::from_id_salt("ecualizador").width(190.0).selected_text(eq.name()).show_ui(&mut columns[0], |ui| {
+                        for option in EqModel::ALL {
+                            ui.selectable_value(eq, option, option.name()).on_hover_text(option.help());
+                        }
+                    });
+                    columns[0].label(egui::RichText::new(eq.help()).color(DIM).small());
+                    columns[1].label("Filtro");
+                    ComboBox::from_id_salt("filtro").width(190.0).selected_text(filter.name()).show_ui(&mut columns[1], |ui| {
+                        for option in FilterModel::ALL {
+                            ui.selectable_value(filter, option, option.name()).on_hover_text(option.help());
+                        }
+                    });
+                    columns[1].label(egui::RichText::new(filter.help()).color(DIM).small());
+                });
+                ui.add_space(8.0);
                 ui.label("BOOST: cuánto sube la mezcla");
                 ComboBox::from_id_salt("boost").width(400.0).selected_text(format!("{} dB", self.settings.boost)).show_ui(ui, |ui| {
                     for option in [3, 6, 9] {
@@ -232,6 +252,12 @@ impl App {
             }
             self.settings.save();
             self.send_boost();
+            if self.settings.eq != before.eq {
+                self.send_eq_model();
+            }
+            if self.settings.filter != before.filter {
+                self.send(Command::FilterModel(self.settings.filter));
+            }
             if self.settings.device != before.device || self.settings.buffer != before.buffer {
                 self.open_audio();
             } else {
