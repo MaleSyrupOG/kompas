@@ -70,10 +70,10 @@ Estados: **hecho**, **en parte**, **pendiente** y **fuera por ahora**.
 | Ondas en paralelo | Hecho | Botón "Ondas juntas" |
 | Listas propias e historial | Hecho | Las listas se guardan como .m3u8, que también leen otros programas. El historial apunta lo que suena más de 30 segundos |
 | Favoritos | Hecho | Hasta doce accesos directos a listas, carpetas, grabaciones e historial |
-| Listas inteligentes | Pendiente | |
+| Listas inteligentes | Hecho | Once campos: BPM, tono (también "combina con"), género, valoración, título, artista, carpeta, duración, veces que ha sonado, última vez y fecha del archivo |
 | Plato de escucha previa | Hecho | Suena mientras se lee, sin esperar. No cuenta como reproducida |
-| Cuatro colores de onda | En parte | Hay uno, por frecuencia |
-| Interfaz personalizable | En parte | Dos o cuatro platos, ondas juntas o separadas. La disposición está en [DISPOSICION.md](DISPOSICION.md) |
+| Cuatro colores de onda | Hecho | Brasa, Hielo, Espectro y Gris, con colores propios |
+| Interfaz personalizable | Hecho | Dos o cuatro platos, ondas juntas o separadas, efectos, mesa oculta, biblioteca grande con platos pequeños, alto a repartir y hasta ocho disposiciones guardadas. La disposición está en [DISPOSICION.md](DISPOSICION.md) |
 | Beatport | Fuera por ahora | Necesita un acuerdo con ellos. Aleix no lo necesita de momento |
 
 ## Sincronización
@@ -110,4 +110,4 @@ Estados: **hecho**, **en parte**, **pendiente** y **fuera por ahora**.
 3. **Efectos, filtros, maximizador y grabación.** Hecho.
 4. **Biblioteca con listas, tonalidad, escucha previa y atajos a medida.** Hecha, salvo las listas inteligentes.
 5. **Stems, secuenciador y platos de remezcla.** Hechos, salvo abrir archivos .stem.mp4 y grabar secuencias de remezcla.
-6. **Lo demás**, que es lo siguiente. Hechos los modelos de ecualizador y de filtro, los efectos, las cuatro unidades, la grabadora de bucles, la entrada en directo y la mesa externa. Faltan: listas inteligentes, colores de onda, ASIO, CD de audio y MIDI Clock. Es el orden que aceptó Aleix el 27 de diciembre de 2026.
+6. **Lo demás**, que es lo siguiente. Hechos los modelos de ecualizador y de filtro, los efectos, las cuatro unidades, la grabadora de bucles, la entrada en directo, la mesa externa, las listas inteligentes, los colores de onda y las disposiciones. Faltan: ASIO, CD de audio y MIDI Clock. Es el orden que aceptó Aleix el 27 de diciembre de 2026.

@@ -125,7 +125,7 @@ impl App {
             let Some(column) = sound.columns(at(i), at(i + 1)) else { continue };
             let dim = if (at(i) as f64) < played { 0.35 } else { 1.0 };
             let x = [at(i), at(i + 1)].map(|v| lerp(whole.x_range(), v));
-            wave::bar(&mut mesh, whole, x, column.peak as f32 / 255.0 * 0.92, wave::shade(column, dim));
+            wave::bar(&mut mesh, whole, x, column.peak as f32 / 255.0 * 0.92, wave::shade(self.settings.look, column, dim));
         }
         ui.painter().add(Shape::mesh(mesh));
         ui.painter().vline(lerp(whole.x_range(), played as f32), whole.y_range(), Stroke::new(1.5, TEXT));

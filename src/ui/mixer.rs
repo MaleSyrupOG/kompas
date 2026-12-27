@@ -213,7 +213,7 @@ impl App {
     fn crossfade(&mut self, ui: &mut egui::Ui, rect: Rect) {
         ui.painter().rect_filled(rect.with_min_y(rect.top() + 2.0), 2.0, PANEL);
         let area = rect.with_min_y(rect.top() + 2.0).shrink(5.0);
-        let order: &[usize] = if self.settings.four_decks { &[2, 0, 1, 3] } else { &[0, 1] };
+        let order: &[usize] = if self.settings.layout.four_decks { &[2, 0, 1, 3] } else { &[0, 1] };
         let width = area.width() / order.len() as f32;
         let external = self.external();
         if external {

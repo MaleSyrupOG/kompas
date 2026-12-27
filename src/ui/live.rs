@@ -151,12 +151,7 @@ impl App {
 
         ui.painter().rect_filled(bar, 0.0, BAR);
         let mut row = Row { rect: bar.shrink2(vec2(8.0, 3.0)), gap: 8.0 };
-        let cell = row.left(56.0);
-        let play = button(ui, cell, "", on, GREEN).on_hover_text("Abrir o cerrar la entrada");
-        play_icon(ui.painter(), cell.center(), 14.0, on, if on { BACKGROUND } else { TEXT });
-        if pressed(&play) {
-            self.toggle_play(deck);
-        }
+        self.play_button(ui, row.left(56.0), deck);
         ui.painter().text(row.rect.left_center(), Align2::LEFT_CENTER, if on { "Abierta" } else { "Cerrada" }, font(12.5), DIM);
 
         let mut row = Row { rect: foot, gap: 6.0 };

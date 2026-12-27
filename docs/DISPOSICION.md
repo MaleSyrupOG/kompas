@@ -11,7 +11,8 @@ Regla: un control no aparece hasta que funciona. La columna "Desde" dice en qué
 | Carga del motor y estado del sonido | Ver si el PC va sobrado y si la tarjeta responde | 0.3 |
 | Medidor horizontal, en el centro | Nivel de la mezcla | 0.3 |
 | Hora | | 0.3 |
-| Menú de disposición | Dos o cuatro platos, ondas juntas, dos o cuatro unidades de efectos | 0.3 |
+| Menú de disposición | Platos, ondas, efectos, mesa, biblioteca grande, color de onda y disposiciones guardadas | 0.3, completo en la 0.13 |
+| Biblioteca grande | Encoge los platos y deja el resto para la lista. También con Tab | 0.13 |
 | Ajustes, teclado y pantalla completa | En ajustes se eligen los altavoces y los auriculares; en teclado se cambian los atajos | 0.3 |
 | Punto de grabación | Grabar la sesión, con el tiempo grabado al lado | 0.5 |
 
@@ -110,9 +111,10 @@ No sale en la captura.
 | Control | Función | Desde |
 | --- | --- | --- |
 | Buscador | | 0.1 |
-| Árbol, a la izquierda | Colección por carpetas, listas, remezclas, grabaciones e historial | 0.6 |
+| Árbol, a la izquierda | Colección por carpetas, listas corrientes e inteligentes, remezclas, grabaciones e historial | 0.6 |
 | Favoritos, encima de las canciones | Abrir una lista, una carpeta, las grabaciones o el historial. Seis por fila. La segunda fila aparece cuando hace falta | 0.8 |
+| Borde de arriba | Arrastrarlo reparte el alto entre los platos y la lista | 0.13 |
 | Reproductor de escucha previa, debajo del árbol | Oír una canción en los auriculares sin cargarla. Solo se ve mientras hay una. No sale en la captura | 0.8 |
-| Columnas | Plato en el que está, ya pinchada, número, carátula, título, artista, BPM, tono, duración, valoración y archivo | 0.6 |
+| Columnas | Plato en el que está, ya pinchada, número, carátula, título, artista, género (desde la 0.13), BPM, tono, duración, valoración y archivo | 0.6 |
 | Columnas de color y candado | | pendiente |
 | Tono en colores | Los colores vecinos combinan bien | 0.6 |

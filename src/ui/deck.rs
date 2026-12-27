@@ -16,6 +16,9 @@ use super::{
 };
 use crate::{controls, engine::Command, notes::SLOTS};
 
+pub(super) const CUE_HELP: &str =
+    "Parado: fija el punto. En el punto: suena mientras lo mantienes. Sonando: vuelve y para.";
+
 /// Pista arrastrada desde la lista.
 pub(super) struct Dragged {
     pub path: std::path::PathBuf,
@@ -62,13 +65,7 @@ impl Row {
 
 impl App {
     pub(super) fn deck(&mut self, ui: &mut egui::Ui, rect: Rect, deck: usize) {
-        // El fondo recibe las pistas que se sueltan encima.
-        let back = ui.interact(rect, ui.scope_id().with(("plato", deck)), egui::Sense::hover());
-        ui.painter().rect_filled(rect, 2.0, PANEL);
-        let pointed = ui.rect_contains_pointer(rect) && ui.input(|i| i.pointer.primary_pressed());
-        if pointed {
-            self.focus = deck;
-        }
+        let back = self.deck_back(ui, rect, deck);
 
         // De abajo arriba: fila avanzada, transporte, onda completa. Lo que sobra es para la onda.
         let area = rect.shrink2(vec2(8.0, 5.0));
@@ -110,8 +107,18 @@ impl App {
         self.deck_edges(ui, rect, &back, deck);
     }
 
+    /// El fondo, que recibe las pistas que se sueltan encima.
+    pub(super) fn deck_back(&mut self, ui: &mut egui::Ui, rect: Rect, deck: usize) -> Response {
+        let back = ui.interact(rect, ui.scope_id().with(("plato", deck)), egui::Sense::hover());
+        ui.painter().rect_filled(rect, 2.0, PANEL);
+        if ui.rect_contains_pointer(rect) && ui.input(|i| i.pointer.primary_pressed()) {
+            self.focus = deck;
+        }
+        back
+    }
+
     /// El borde del plato activo, y lo que se suelta encima.
-    fn deck_edges(&mut self, ui: &mut egui::Ui, rect: Rect, back: &Response, deck: usize) {
+    pub(super) fn deck_edges(&mut self, ui: &mut egui::Ui, rect: Rect, back: &Response, deck: usize) {
         let color = DECK[deck];
         if self.focus == deck {
             let stroke = Stroke::new(1.0, color.gamma_multiply(0.7));
@@ -132,7 +139,7 @@ impl App {
     /// Onda ampliada, con las partes si se están viendo, y onda completa.
     fn waves(&mut self, ui: &mut egui::Ui, mut waves: Rect, deck: usize) {
         let stems = self.shown_stems(deck).is_some();
-        if stems || !self.settings.waves_together {
+        if stems || !self.settings.layout.waves_together {
             let height = (waves.height() * 0.26).clamp(24.0, 40.0);
             let (zoomed, rest) = waves.split_top_bottom_at_y(waves.bottom() - height);
             let mut zoomed = zoomed.with_max_y(zoomed.bottom() - 4.0);
@@ -147,7 +154,7 @@ impl App {
     }
 
     /// Título a la izquierda; tiempo y BPM a la derecha.
-    fn header(&mut self, ui: &mut egui::Ui, rect: Rect, deck: usize) {
+    pub(super) fn header(&mut self, ui: &mut egui::Ui, rect: Rect, deck: usize) {
         let mut row = Row { rect, gap: 6.0 };
         let track = self.decks[deck].track.clone();
         if let Some(track) = &track {
@@ -215,14 +222,28 @@ impl App {
         }
     }
 
-    /// SYNC, MASTER, STEMS, distancia al golpe del maestro y empujones.
-    fn phase_row(&mut self, ui: &mut egui::Ui, rect: Rect, deck: usize) {
-        let mut row = Row { rect, gap: 2.0 };
-        let sync = button(ui, row.left(48.0), "SYNC", self.decks[deck].synced, DECK[deck])
+    pub(super) fn sync_button(&mut self, ui: &mut egui::Ui, cell: Rect, deck: usize) {
+        let sync = button(ui, cell, "SYNC", self.decks[deck].synced, DECK[deck])
             .on_hover_text("Sigue el tempo y los golpes del maestro");
         if sync.clicked() {
             self.toggle_sync(deck);
         }
+    }
+
+    pub(super) fn play_button(&mut self, ui: &mut egui::Ui, cell: Rect, deck: usize) {
+        // Con CUE mantenido suena, pero PLAY sigue sin estar dado.
+        let on = self.playing(deck) && !self.remote.shared.decks[deck].previewing.load(Relaxed);
+        let play = button(ui, cell, "", on, GREEN);
+        play_icon(ui.painter(), cell.center(), 14.0, on, if on { BACKGROUND } else { TEXT });
+        if pressed(&play) {
+            self.toggle_play(deck);
+        }
+    }
+
+    /// SYNC, MASTER, STEMS, distancia al golpe del maestro y empujones.
+    fn phase_row(&mut self, ui: &mut egui::Ui, rect: Rect, deck: usize) {
+        let mut row = Row { rect, gap: 2.0 };
+        self.sync_button(ui, row.left(48.0), deck);
         let master = self.master();
         let lead = button(ui, row.left(60.0), "MASTER", master == Some(deck), TEXT)
             .on_hover_text("Este plato marca el tempo de los demás");
@@ -262,7 +283,7 @@ impl App {
     }
 
     /// Vuelta al principio, onda completa y tono.
-    fn whole_track(&mut self, ui: &mut egui::Ui, rect: Rect, deck: usize) {
+    pub(super) fn whole_track(&mut self, ui: &mut egui::Ui, rect: Rect, deck: usize) {
         let mut row = Row { rect, gap: 3.0 };
         let home = row.left(20.0);
         let response = button(ui, home, "", false, TEXT).on_hover_text("Volver al principio de la pista");
@@ -311,19 +332,12 @@ impl App {
         let color = DECK[deck];
         let mut row = Row { rect: bar.shrink2(vec2(8.0, 3.0)), gap: 4.0 };
         let state = &self.remote.shared.decks[deck];
-        let on = self.playing(deck) && !state.previewing.load(Relaxed);
         let (flux, reverse) = (state.flux.load(Relaxed), state.reverse.load(Relaxed));
 
-        let cell = row.left(56.0);
-        let play = button(ui, cell, "", on, GREEN);
-        play_icon(ui.painter(), cell.center(), 14.0, on, if on { BACKGROUND } else { TEXT });
-        if pressed(&play) {
-            self.toggle_play(deck);
-        }
+        self.play_button(ui, row.left(56.0), deck);
         let holds = |held: Held| self.decks[deck].held.is_some_and(|(h, _)| h == held);
         let (cue, cup) = (holds(Held::Cue), holds(Held::CuePlay));
-        let help = "Parado: fija el punto. En el punto: suena mientras lo mantienes. Sonando: vuelve y para.";
-        if pressed(&plain(ui, row.left(38.0), "CUE", cue, YELLOW).on_hover_text(help)) {
+        if pressed(&plain(ui, row.left(38.0), "CUE", cue, YELLOW).on_hover_text(CUE_HELP)) {
             self.hold(deck, Held::Cue, Holder::Mouse);
         }
         let help = "Vuelve al punto CUE y suena al soltar";
@@ -408,7 +422,7 @@ impl App {
     }
 
     /// Letra del plato. Pulsarla abre el menú de lo que es.
-    fn letter(&mut self, ui: &mut egui::Ui, rect: Rect, deck: usize) {
+    pub(super) fn letter(&mut self, ui: &mut egui::Ui, rect: Rect, deck: usize) {
         let letter = Rect::from_center_size(pos2(rect.center().x, rect.top() + 11.0), vec2(30.0, 22.0));
         let menu = ui.allocate_rect(letter, egui::Sense::click());
         if menu.hovered() || menu.has_focus() {

@@ -9,24 +9,33 @@ use super::theme::*;
 use crate::{
     grid::Grid,
     notes::{Hotcue, SLOTS},
+    settings::Look,
     track::Track,
     waveform::{BIN, Column, Waveform},
 };
 
-/// Graves cálidos, medios dorados y agudos casi blancos.
-fn tint(c: Column) -> Rgba {
-    const LOW: Color32 = Color32::from_rgb(0xD8, 0x4A, 0x32);
-    const MID: Color32 = Color32::from_rgb(0xE5, 0xB2, 0x4F);
-    const HIGH: Color32 = Color32::from_rgb(0xD9, 0xEC, 0xF2);
+/// Colores de los graves, los medios y los agudos.
+fn inks(look: Look) -> [Color32; 3] {
+    let [low, mid, high] = match look {
+        Look::Ember => [0xD84A32, 0xE5B24F, 0xD9ECF2],
+        Look::Ice => [0x3A55D9, 0x35B8E8, 0xEAFBFF],
+        Look::Spectrum => [0xE8413C, 0x3CCB6B, 0x4A8CFF],
+        Look::Grey => [0x6A727C, 0xA9B1BA, 0xFFFFFF],
+    };
+    [low, mid, high].map(|v: u32| Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8))
+}
+
+fn tint(look: Look, c: Column) -> Rgba {
     // Los agudos llevan menos energía; se compensan para que se vean.
     let w = [c.low as f32, c.mid as f32 * 1.3, c.high as f32 * 2.2].map(|v| v * v + 0.01);
     let total: f32 = w.iter().sum();
-    Rgba::from(LOW) * (w[0] / total) + Rgba::from(MID) * (w[1] / total) + Rgba::from(HIGH) * (w[2] / total)
+    let [low, mid, high] = inks(look).map(Rgba::from);
+    low * (w[0] / total) + mid * (w[1] / total) + high * (w[2] / total)
 }
 
 /// El color de una columna, con menos luz si no está sonando o ya ha sonado.
-pub fn shade(c: Column, light: f32) -> Color32 {
-    let [r, g, b, _] = (tint(c) * light).to_array();
+pub fn shade(look: Look, c: Column, light: f32) -> Color32 {
+    let [r, g, b, _] = (tint(look, c) * light).to_array();
     Rgba::from_rgb(r, g, b).into()
 }
 
@@ -42,6 +51,7 @@ pub fn bar(mesh: &mut Mesh, rect: Rect, x: [f32; 2], height: f32, color: Color32
 }
 
 pub struct View {
+    pub look: Look,
     pub position: f64,
     pub tempo: f64,
     pub cue: f64,
@@ -126,7 +136,7 @@ pub fn scrolling(
             for (i, columns) in waveform.detail.chunks(group).enumerate().take(last + 1).skip(first) {
                 let c = columns.iter().fold(Column::default(), |a, b| a.max(*b));
                 let x = [x_of(i as f64 * span), x_of((i + 1) as f64 * span)];
-                bar(&mut mesh, lane, x, c.peak as f32 / 255.0 * 0.94 * scale, shade(c, light));
+                bar(&mut mesh, lane, x, c.peak as f32 / 255.0 * 0.94 * scale, shade(view.look, c, light));
             }
             if row > 0 {
                 painter.hline(rect.x_range(), min.y, Stroke::new(1.0, LINE));
@@ -196,7 +206,7 @@ pub fn overview(ui: &mut Ui, rect: Rect, deck: usize, track: &Track, view: &View
         let c = columns[range].iter().fold(Column::default(), |a, b| a.max(*b));
         let at = |i: usize| lerp(rect.x_range(), i as f32 / count as f32);
         let dim = if (i as f32 / count as f32) < played { 0.3 } else { 1.0 };
-        bar(&mut mesh, rect, [at(i), at(i + 1)], c.peak as f32 / 255.0 * 0.9, shade(c, dim));
+        bar(&mut mesh, rect, [at(i), at(i + 1)], c.peak as f32 / 255.0 * 0.9, shade(view.look, c, dim));
     }
     painter.add(Shape::mesh(mesh));
     let x_of = |frame: f64| lerp(rect.x_range(), (frame / total) as f32);

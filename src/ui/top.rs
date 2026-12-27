@@ -75,38 +75,14 @@ impl App {
         if button(ui, place(64.0), "Teclado", self.help_open, TEXT).clicked() {
             self.help_open = !self.help_open;
         }
-        let shown = self.settings.show_fx;
+        let layout = &mut self.settings.layout;
+        let shown = layout.show_fx && !layout.big_library;
         if button(ui, place(34.0), "FX", shown, TEXT).on_hover_text("Mostrar u ocultar las unidades de efectos").clicked() {
-            self.settings.show_fx = !shown;
+            (layout.show_fx, layout.big_library) = (!shown, false);
             self.settings.save();
         }
-        let layouts = [
-            ((false, false), "2 platos"),
-            ((false, true), "2 platos, ondas juntas"),
-            ((true, false), "4 platos"),
-            ((true, true), "4 platos, ondas juntas"),
-        ];
-        let current = (self.settings.four_decks, self.settings.waves_together);
-        let mut chosen = current;
-        let mut four_units = self.settings.four_units;
-        let shown = layouts.iter().find(|(l, _)| *l == current).map_or("", |(_, name)| *name);
-        super::inside(ui, place(196.0), "disposicion", |ui| {
-            ComboBox::from_id_salt("disposicion").width(190.0).selected_text(shown).show_ui(ui, |ui| {
-                for (layout, name) in layouts {
-                    ui.selectable_value(&mut chosen, layout, name);
-                }
-                ui.separator();
-                for (option, name) in [(false, "2 unidades de efectos"), (true, "4 unidades de efectos")] {
-                    ui.selectable_value(&mut four_units, option, name);
-                }
-            });
-        });
-        if four_units != self.settings.four_units {
-            self.set_four_units(four_units);
-        }
-        if chosen != current {
-            self.set_layout(chosen);
-        }
+        self.library_button(ui, place(30.0));
+        self.screen_menu(ui, place(150.0));
         // Grabar: un punto que se enciende, con el tiempo grabado al lado.
         let recorded = self.recorder.as_ref().map(|r| r.seconds() as u64);
         let cell = place(if recorded.is_some() { 76.0 } else { 26.0 });
