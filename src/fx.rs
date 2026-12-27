@@ -1,4 +1,4 @@
-//! Efectos. Cada plato tiene su propia copia de las dos unidades, así que asignar una
+//! Efectos. Cada plato tiene su propia copia de las cuatro unidades, así que asignar una
 //! unidad a varios platos no los mezcla entre sí. Nada de aquí reserva memoria
 //! mientras suena.
 
@@ -16,12 +16,17 @@ use crate::{
 };
 use tone::Quadrature;
 
-pub const UNITS: usize = 2;
+pub const UNITS: usize = 4;
 pub const SLOTS: usize = 3;
 
 /// Efectos de cada unidad la primera vez que se abre la aplicación.
 pub const FIRST: [[Kind; SLOTS]; UNITS] =
-    [[Kind::Roll, Kind::Flanger, Kind::LoFi], [Kind::Delay, Kind::Reverb, Kind::Gater]];
+    [
+        [Kind::Roll, Kind::Flanger, Kind::LoFi],
+        [Kind::Delay, Kind::Reverb, Kind::Gater],
+        [Kind::Slicer, Kind::Formant, Kind::Brake],
+        [Kind::TapeEcho, Kind::Shimmer, Kind::Filter],
+    ];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {

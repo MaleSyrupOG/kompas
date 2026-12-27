@@ -88,14 +88,22 @@ impl App {
         ];
         let current = (self.settings.four_decks, self.settings.waves_together);
         let mut chosen = current;
+        let mut four_units = self.settings.four_units;
         let shown = layouts.iter().find(|(l, _)| *l == current).map_or("", |(_, name)| *name);
         super::inside(ui, place(196.0), "disposicion", |ui| {
             ComboBox::from_id_salt("disposicion").width(190.0).selected_text(shown).show_ui(ui, |ui| {
                 for (layout, name) in layouts {
                     ui.selectable_value(&mut chosen, layout, name);
                 }
+                ui.separator();
+                for (option, name) in [(false, "2 unidades de efectos"), (true, "4 unidades de efectos")] {
+                    ui.selectable_value(&mut four_units, option, name);
+                }
             });
         });
+        if four_units != self.settings.four_units {
+            self.set_four_units(four_units);
+        }
         if chosen != current {
             self.set_layout(chosen);
         }

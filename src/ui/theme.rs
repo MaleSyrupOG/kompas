@@ -26,7 +26,12 @@ pub const DECK: [Color32; 4] = [
     Color32::from_rgb(0xF0, 0x7A, 0x93),
 ];
 /// Un color por unidad de efectos.
-pub const UNIT: [Color32; 2] = [Color32::from_rgb(0x5B, 0xD8, 0x9C), Color32::from_rgb(0xF5, 0x86, 0x3D)];
+pub const UNIT: [Color32; 4] = [
+    Color32::from_rgb(0x5B, 0xD8, 0x9C),
+    Color32::from_rgb(0xF5, 0x86, 0x3D),
+    Color32::from_rgb(0x5A, 0xB4, 0xF0),
+    Color32::from_rgb(0xE0, 0xC3, 0x41),
+];
 pub const LETTER: [&str; 4] = ["A", "B", "C", "D"];
 
 /// Color de un tono: los que combinan bien tienen colores vecinos.

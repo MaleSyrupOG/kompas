@@ -153,8 +153,12 @@ impl App {
         }
 
         let row = Rect::from_min_size(pos2(outer.left(), outer.top() + step * 2.0 + 1.0), vec2(outer.width(), 32.0));
-        for (unit, side) in [(0, -1.0), (1, 1.0)] {
-            let chip = Rect::from_center_size(pos2(row.center().x + side * 11.0, row.top() + 9.0), vec2(20.0, 18.0));
+        let units = self.visible_units();
+        let apart = if units == 2 { 22.0 } else { (row.width() / 4.0).min(15.0) };
+        let width = if units == 2 { 20.0 } else { apart - 1.5 };
+        for unit in 0..units {
+            let x = row.center().x + (unit as f32 - (units - 1) as f32 / 2.0) * apart;
+            let chip = Rect::from_center_size(pos2(x, row.top() + 9.0), vec2(width, 18.0));
             let on = self.decks[deck].fx[unit];
             let response = button(ui, chip, &(unit + 1).to_string(), on, UNIT[unit])
                 .on_hover_text(format!("Pasar este canal por la unidad de efectos {}", unit + 1));

@@ -14,12 +14,12 @@ Mezclador de DJ de escritorio para Windows 11, nativo y ligero, con hasta cuatro
 - Sincronía: un plato sigue el tempo y los golpes del maestro. El maestro es un plato, que cambia solo cuando el actual para, o un reloj propio.
 - El tono se conserva al cambiar el tempo, y se puede subir o bajar hasta 12 semitonos.
 - Formas de onda coloreadas por frecuencia: dentro de cada plato, o juntas una sobre otra para comparar los golpes.
-- Por canal: ganancia, que puede igualar sola el volumen de todas las pistas, filtro de un mando, ecualizador de tres bandas que puede eliminarlas del todo, volumen, medidor y lado del crossfader.
+- Por canal: ganancia, que puede igualar sola el volumen de todas las pistas, filtro de un mando, con tres modelos, ecualizador de tres o cuatro bandas, con cuatro modelos, volumen, medidor y lado del crossfader.
 - Stems: separa cualquier canción en batería, bajo, voz y lo demás, sin conexión y sin preparar nada antes. Cada parte tiene su onda, volumen, filtro y envío a efectos, y se puede callar o dejar sola.
 - Platos de remezcla: cualquier plato puede lanzar bucles y sonidos cortos en lugar de una pista, 64 repartidos en cuatro columnas, siempre a tiempo con la mezcla. Se capturan de otro plato con un clic o se traen de un archivo.
-- Dos unidades de efectos que se asignan a cada canal, con 13 efectos al compás de la mezcla. Cada unidad lleva tres efectos a la vez, o uno con tres mandos.
+- Dos o cuatro unidades de efectos que se asignan a cada canal, con 34 efectos propios, muchos al compás de la mezcla. Cada unidad lleva tres efectos a la vez, o uno con tres mandos.
 - Cada unidad puede ser también una batería de 16 pasos, a tiempo con la mezcla, con seis kits propios. DUCK baja la pista en cada golpe.
-- El filtro de cada canal puede llevar un efecto detrás del mismo mando: Reverb, Delay, Noise, Gater, Flanger, Phaser o Lo-Fi.
+- El filtro de cada canal puede llevar un efecto detrás del mismo mando: Reverb, Delay, Tape Echo, Noise, Gater, Flanger, Phaser, Shifter o Lo-Fi.
 - Crossfader, volumen general y limitador para que la suma de platos no sature. BOOST sube la mezcla sin deformarla.
 - Grabación de la mezcla en WAV de 24 bits.
 - Auriculares aparte de la mezcla: en otro dispositivo del PC, sin tarjeta externa, en las salidas 3 y 4 de la misma tarjeta, o con un cable en Y.
@@ -96,6 +96,30 @@ La fila de abajo es para la celda elegida: repetirse o sonar una vez, sonar solo
 
 El conjunto se guarda solo en la carpeta `Kompas\Remezclas`, dentro de tu carpeta de música, con sus sonidos en FLAC. Aparece en "Remezclas", a la izquierda de las canciones: arrástralo a un plato para abrirlo.
 
+## Efectos
+
+1. Enciende el 1 o el 2 de un canal, junto a FX, para pasarlo por esa unidad (las dos teclas a la derecha de la P).
+2. En la unidad, elige los efectos en los tres menús. Están ordenados por familias: ecos, ritmo, modulación, filtros y color.
+3. Cada mando dice cuánto hace su efecto, y el botón de debajo lo enciende. D/W es cuánto se oye el conjunto.
+4. El número de la unidad cambia lo que hace: tres efectos, uno solo con tres mandos, o una batería.
+
+Para tener cuatro unidades, elige "4 unidades de efectos" en el menú de la disposición, arriba a la derecha. Las teclas de las unidades 1 y 2, con Mayús, manejan la 3 y la 4.
+
+El modelo de ecualizador y el de filtro se eligen en la ventana de sonido, que se abre con el botón de los kHz:
+
+| Ecualizador | Cómo es |
+| --- | --- |
+| Corte total | Tres bandas que desaparecen del todo, con cortes en 220 y 2600 Hz |
+| Suave | Las bandas se mezclan entre sí, y a cero queda un poco de cada una |
+| Extremos | HI y LO solo tocan lo más agudo y lo más grave: cortes en 110 y 6500 Hz |
+| Cuatro bandas | Dos mandos para los medios: cortes en 120, 650 y 3500 Hz |
+
+| Filtro | Cómo es |
+| --- | --- |
+| Limpio | Corte rápido, con algo de resonancia |
+| Escalera | Más resonancia y un poco de saturación, como en los sintetizadores antiguos |
+| Suave | Corte lento y sin resonancia |
+
 ## Batería
 
 1. Pulsa el número de una unidad, arriba a la izquierda o a la derecha, y elige "Batería".
@@ -149,7 +173,8 @@ Estas son las teclas de fábrica. Para cambiar una, abre la ventana con F12, haz
 | Ctrl+F | Buscar en la lista (Esc para salir) |
 | F5, F6, F7 | Encender o apagar los efectos de la unidad 1. Si es una batería: reproducir, sonido siguiente y DUCK |
 | F8, F9, F10 | Lo mismo en la unidad 2 |
-| Las dos teclas a la derecha de la P | Pasar el plato activo por la unidad de efectos 1 o 2 |
+| F5 a F10, con Mayús | Lo mismo en las unidades 3 y 4, si están a la vista |
+| Las dos teclas a la derecha de la P | Pasar el plato activo por la unidad de efectos 1 o 2 (con Mayús, 3 o 4) |
 | F11 | Pantalla completa |
 | F12 | Ver y cambiar los atajos |
 
@@ -166,8 +191,9 @@ Se compila a código nativo y no tiene recolector de basura, así que nada detie
 | Archivo | Qué contiene |
 | --- | --- |
 | `src/engine.rs` | Motor de mezcla. Recibe órdenes (`Command`) y publica su estado (`Shared`) |
-| `src/dsp.rs` | Ecualizador, filtro, lectura a velocidad variable, limitador y maximizador |
-| `src/fx.rs` | Efectos, sus dos unidades y los de canal |
+| `src/eq.rs`, `src/filter.rs` | Modelos de ecualizador y de filtro |
+| `src/dsp.rs` | Lectura a velocidad variable, limitador y maximizador |
+| `src/fx.rs`, `src/fx/` | Efectos, sus unidades y los de canal |
 | `src/stems.rs`, `src/parts.rs` | Las cuatro partes de una canción y sus mandos |
 | `src/stems/` | Separación: la red neuronal, el taller que trabaja en segundo plano y el guardado en FLAC |
 | `modelo/` | Lo que ha aprendido la red, de dónde sale y su licencia |
@@ -196,7 +222,7 @@ Reglas que conviene mantener:
 
 ### Dónde encaja lo siguiente
 
-- **Más efectos:** una variante nueva de `fx::Kind`.
+- **Más efectos:** una variante nueva de `fx::Kind`, con sus mandos en `face` y `spread`.
 - **Más platos:** la constante `DECKS` dimensiona el motor; la interfaz necesita sitio para dibujarlos.
 - **Controladoras MIDI:** traducir cada mensaje a un `Command` con las curvas de `controls.rs`.
 
@@ -211,6 +237,7 @@ Reglas que conviene mantener:
 - La detección del BPM se ha probado sobre todo con ritmos sintéticos. Con música real puede fallar en la mitad o el doble del BPM, o en el principio del compás: se corrige al pulsar el BPM del plato.
 - El tono detectado también se ha probado solo con música sintética. Cuando falla, suele dar un tono vecino. No se puede corregir a mano todavía.
 - Las sesiones de más de 20 minutos y las grabaciones no se analizan solas. Se analizan al cargarlas en un plato.
+- Los efectos nuevos se han comprobado midiendo su sonido, no escuchándolos. Puede que alguno pida retoques al oírlo con música.
 - Los auriculares en otro dispositivo se han probado con dispositivos simulados. Van unas centésimas de segundo por detrás de los altavoces, y más si son Bluetooth.
 - La sincronía junta los golpes, pero no los compases ni las frases.
 - Los WAV muestran el nombre del archivo, no sus etiquetas de título y artista.

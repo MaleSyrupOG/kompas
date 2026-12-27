@@ -1013,18 +1013,21 @@ impl eframe::App for App {
             (false, true) => 340.0,
         };
         const GAP: f32 = 3.0;
-        let main = row(y, height);
+        // Con cuatro unidades hay otra fila, y sale del sitio de la lista.
+        let rows = if self.settings.show_fx { self.visible_units() / 2 } else { 0 };
+        let fx_row = fx::HEIGHT + GAP;
+        let main = row(y, height + rows.saturating_sub(1) as f32 * fx_row);
         let mixer_width = (area.width() * 0.17).clamp(214.0, 280.0).round();
         let mixer = Rect::from_center_size(main.center(), vec2(mixer_width, main.height()));
         self.mixer(ui, mixer);
         let side_width = (main.width() - mixer_width) / 2.0 - GAP;
         // Las unidades de efectos van a la altura del panel central.
-        let top = if self.settings.show_fx { fx::HEIGHT + GAP } else { 0.0 };
-        if self.settings.show_fx {
-            for (unit, x) in [main.left(), main.right() - side_width].into_iter().enumerate() {
-                self.fx_unit(ui, Rect::from_min_size(pos2(x, main.top()), vec2(side_width, fx::HEIGHT)), unit);
-            }
+        for unit in 0..rows * 2 {
+            let x = if unit % 2 == 0 { main.left() } else { main.right() - side_width };
+            let place = pos2(x, main.top() + (unit / 2) as f32 * fx_row);
+            self.fx_unit(ui, Rect::from_min_size(place, vec2(side_width, fx::HEIGHT)), unit);
         }
+        let top = rows as f32 * fx_row;
         let area_height = main.height() - top;
         let deck_height = if four { (area_height - GAP) / 2.0 } else { area_height };
         for deck in decks {
