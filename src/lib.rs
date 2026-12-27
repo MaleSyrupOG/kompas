@@ -11,6 +11,7 @@ pub mod grid;
 pub mod library;
 pub mod loudness;
 pub mod notes;
+pub mod recorder;
 pub mod settings;
 pub mod stretch;
 pub mod track;

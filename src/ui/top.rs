@@ -2,7 +2,7 @@
 
 use eframe::egui::{self, Align2, ComboBox, Rect, Stroke, pos2, vec2};
 
-use super::{App, theme::*, widgets::*};
+use super::{App, Pick, theme::*, widgets::*};
 use crate::{
     audio::Audio,
     engine::{Command, Output},
@@ -97,6 +97,20 @@ impl App {
         if chosen != current {
             self.set_layout(chosen);
         }
+        // Grabar: un punto que se enciende, con el tiempo grabado al lado.
+        let recorded = self.recorder.as_ref().map(|r| r.seconds() as u64);
+        let cell = place(if recorded.is_some() { 76.0 } else { 26.0 });
+        let help = if recorded.is_some() { "Terminar la grabación (Ctrl+R)" } else { "Grabar la mezcla (Ctrl+R)" };
+        let response = button(ui, cell, "", false, TEXT).on_hover_text(help);
+        let dot = pos2(cell.left() + 13.0, middle);
+        ui.painter().circle_filled(dot, 6.0, if recorded.is_some() { ACCENT } else { DIM });
+        if let Some(s) = recorded {
+            let text = if s < 3600 { format!("{:02}:{:02}", s / 60, s % 60) } else { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) };
+            ui.painter().text(pos2(cell.right() - 5.0, middle), Align2::RIGHT_CENTER, text, digits(12.0), TEXT);
+        }
+        if response.clicked() {
+            self.toggle_recording();
+        }
         let time = chrono::Local::now().format("%H:%M").to_string();
         ui.painter().text(place(48.0).center(), Align2::CENTER_CENTER, time, digits(14.0), TEXT);
     }
@@ -161,7 +175,31 @@ impl App {
                     (false, _) => "Los auriculares suenan por las salidas 3 y 4.",
                 };
                 ui.label(egui::RichText::new(phones).color(DIM));
-                ui.add_space(4.0);
+                ui.add_space(8.0);
+                ui.label("BOOST: cuánto sube la mezcla");
+                ComboBox::from_id_salt("boost").width(340.0).selected_text(format!("{} dB", self.settings.boost)).show_ui(ui, |ui| {
+                    for option in [3, 6, 9] {
+                        ui.selectable_value(&mut self.settings.boost, option, format!("{option} dB"));
+                    }
+                });
+                ui.add_space(8.0);
+                ui.label("Las grabaciones se guardan en");
+                let folder = self.recordings_folder();
+                ui.label(egui::RichText::new(folder.display().to_string()).color(DIM));
+                ui.horizontal(|ui| {
+                    if ui.button("Cambiar carpeta").clicked() {
+                        self.pick(ui.ctx(), Pick::Recordings);
+                    }
+                    if ui.button("Ver grabaciones").clicked() {
+                        let explorer = if cfg!(windows) { "explorer" } else { "xdg-open" };
+                        let opened = std::fs::create_dir_all(&folder)
+                            .and_then(|()| std::process::Command::new(explorer).arg(&folder).spawn());
+                        if let Err(error) = opened {
+                            self.say(format!("No se puede abrir {}: {error}.", folder.display()));
+                        }
+                    }
+                });
+                ui.add_space(8.0);
                 if ui.button("Volver a buscar tarjetas").clicked() {
                     self.devices = Audio::devices();
                     if self.audio.opened.is_none() {
@@ -172,6 +210,7 @@ impl App {
         self.sound_open = open;
         if self.settings != before {
             self.settings.save();
+            self.send_boost();
             if self.settings.device != before.device || self.settings.buffer != before.buffer {
                 self.open_audio();
             } else {

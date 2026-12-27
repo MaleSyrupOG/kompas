@@ -263,6 +263,9 @@ impl App {
         }
         self.key_nudge = 0.0;
 
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::R)) {
+            self.toggle_recording();
+        }
         let search = super::browser::search_id();
         let find = ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::F));
         if find {
@@ -407,7 +410,7 @@ impl App {
                 ui.add_space(8.0);
                 ui.label(
                     egui::RichText::new(
-                        "Ctrl+F busca en la lista y Esc sale del buscador.\n\
+                        "Ctrl+R graba la mezcla y, al repetirlo, termina. Ctrl+F busca en la lista y Esc sale del buscador.\n\
                          Con el ratón, doble clic devuelve un mando a su sitio y Mayús lo mueve más fino.",
                     )
                     .color(DIM),

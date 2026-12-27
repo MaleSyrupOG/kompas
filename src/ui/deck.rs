@@ -133,7 +133,7 @@ impl App {
             .allocate_rect(row.rect, egui::Sense::click())
             .on_hover_text("Pulsa para elegir un archivo");
         if title.clicked() {
-            self.pick(ui.ctx(), Some(deck));
+            self.pick(ui.ctx(), super::Pick::Track { deck });
         }
         let (first, second) = match (&self.decks[deck].loading, &track) {
             (Some(name), _) => (name.as_str(), "Cargando…"),

@@ -70,6 +70,7 @@ pub fn lit_knob(ui: &mut Ui, rect: Rect, v: &mut f32, light: Lit) -> (bool, bool
     let (moved, _) = knob(ui, dial, v, 0.5, ring);
     let toggle = ui.allocate_rect(name, Sense::click());
     let hot = toggle.hovered();
+    lamp(ui.painter(), name, light.lit, hot, light.color);
     ui.painter().text(
         pos2(name.center().x - 4.0, name.center().y),
         Align2::CENTER_CENTER,
@@ -77,9 +78,25 @@ pub fn lit_knob(ui: &mut Ui, rect: Rect, v: &mut f32, light: Lit) -> (bool, bool
         font(10.5),
         if hot { TEXT } else { DIM },
     );
-    let at = pos2(name.center().x + 20.0, name.center().y);
-    ui.painter().circle_filled(at, 3.5, if light.lit { light.color } else if hot { DIM } else { LINE });
     (moved, toggle.on_hover_text(light.help).clicked())
+}
+
+/// Luz a la derecha del nombre de un mando.
+fn lamp(painter: &Painter, name: Rect, lit: bool, hot: bool, color: Color32) {
+    let at = pos2(name.center().x + 20.0, name.center().y);
+    painter.circle_filled(at, 3.5, if lit { color } else if hot { DIM } else { LINE });
+}
+
+/// Como [`lit_knob`], pero el nombre abre un menú y solo la luz cambia `lit`.
+/// Devuelve si se ha movido el mando, si se ha pulsado la luz y el botón del menú.
+pub fn menu_knob(ui: &mut Ui, rect: Rect, v: &mut f32, light: Lit) -> (bool, bool, Response) {
+    let (dial, name) = rect.split_top_bottom_at_y(rect.bottom() - 14.0);
+    let (moved, _) = knob(ui, dial, v, 0.5, if light.lit { light.color } else { DIM });
+    let label = Rect::from_center_size(pos2(name.center().x - 4.0, name.center().y), vec2(38.0, 14.0));
+    let menu = button(ui, label, light.label, false, TEXT);
+    let toggle = ui.allocate_rect(name.with_min_x(label.right()).expand2(vec2(2.0, 1.0)), Sense::click());
+    lamp(ui.painter(), name, light.lit, toggle.hovered(), light.color);
+    (moved, toggle.on_hover_text(light.help).clicked(), menu)
 }
 
 #[derive(Clone, Copy, PartialEq)]

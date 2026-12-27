@@ -2,10 +2,11 @@
 
 use eframe::egui::{self, Align2, Rect, pos2, vec2};
 
-use super::{App, deck::key_label, theme::*, widgets::*};
+use super::{App, deck::key_label, fx::short, theme::*, widgets::*};
 use crate::{
     controls,
     engine::{Band, Command, Side},
+    fx,
     loudness,
 };
 
@@ -46,7 +47,7 @@ impl App {
         }
 
         let main = area.with_min_x(area.right() - 46.0);
-        let dial = main.with_max_y(main.top() + 36.0);
+        let dial = main.with_max_y(main.top() + 29.0);
         let (moved, response) = knob(ui, dial, &mut self.master, 1.0, TEXT);
         response.on_hover_text("Volumen general");
         if moved {
@@ -55,7 +56,13 @@ impl App {
         // Se enciende cuando el limitador está bajando la salida.
         let limiting = self.remote.shared.limiter.get() < 0.98;
         let (label, ink) = if limiting { ("LIMIT", ACCENT) } else { ("MAIN", DIM) };
-        ui.painter().text(pos2(main.center().x, main.bottom() - 5.0), Align2::CENTER_CENTER, label, font(10.5), ink);
+        ui.painter().text(pos2(main.center().x, main.top() + 33.0), Align2::CENTER_CENTER, label, font(10.0), ink);
+        let boost = button(ui, main.with_min_y(main.bottom() - 14.0), "BOOST", self.boost, ACCENT)
+            .on_hover_text(format!("Subir la mezcla {} dB sin que sature. Se cambia en Sonido", self.settings.boost));
+        if boost.clicked() {
+            self.boost ^= true;
+            self.send_boost();
+        }
 
         let middle = Rect::from_min_max(pos2(side.right() + 4.0, area.top()), pos2(main.left() - 4.0, area.bottom()));
         let own = self.remote.shared.clock.get();
@@ -120,17 +127,28 @@ impl App {
             self.send_gain(deck);
         }
 
+        let kind = self.settings.channels[deck];
         let light = Lit {
-            label: "FLTR",
-            help: "Activar o quitar el filtro. A la izquierda quita agudos; a la derecha, graves",
+            label: kind.map_or("FLTR", short),
+            help: "Activar o quitar el filtro y su efecto. A la izquierda quita agudos; a la derecha, graves",
             lit: self.decks[deck].filter_on,
             color: ACCENT,
         };
-        let (moved, toggled) = lit_knob(ui, cell(outer, 1), &mut self.decks[deck].filter, light);
+        let (moved, toggled, menu) = menu_knob(ui, cell(outer, 1), &mut self.decks[deck].filter, light);
         if moved {
             self.turn_filter(deck);
         } else if toggled {
             self.toggle_filter(deck);
+        }
+        let mut chosen = kind;
+        egui::Popup::menu(&menu).show(|ui| {
+            for option in fx::CHANNEL {
+                ui.selectable_value(&mut chosen, option, fx::channel_name(option));
+            }
+        });
+        menu.on_hover_text("Elegir el efecto que acompaña al filtro");
+        if chosen != kind {
+            self.choose_channel(deck, chosen);
         }
 
         let row = Rect::from_min_size(pos2(outer.left(), outer.top() + step * 2.0 + 1.0), vec2(outer.width(), 32.0));

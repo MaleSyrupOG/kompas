@@ -5,7 +5,7 @@
 use std::f32::consts::{PI, TAU};
 
 use crate::{
-    dsp::{Frame, Smooth, Svf},
+    dsp::{Frame, Smooth, Svf, Sweep},
     engine::SLICE,
 };
 
@@ -30,10 +30,28 @@ pub enum Kind {
     RingMod,
     LoFi,
     Drive,
+    Noise,
+}
+
+/// Efectos que puede llevar cada canal en su mando de filtro. El primero es el filtro solo.
+pub const CHANNEL: [Option<Kind>; 8] = [
+    None,
+    Some(Kind::Reverb),
+    Some(Kind::Delay),
+    Some(Kind::Noise),
+    Some(Kind::Gater),
+    Some(Kind::Flanger),
+    Some(Kind::Phaser),
+    Some(Kind::LoFi),
+];
+
+/// Nombre de un efecto de canal.
+pub fn channel_name(kind: Option<Kind>) -> &'static str {
+    kind.map_or("Filter", Kind::name)
 }
 
 impl Kind {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Delay,
         Self::PingPong,
         Self::Reverb,
@@ -46,6 +64,7 @@ impl Kind {
         Self::RingMod,
         Self::LoFi,
         Self::Drive,
+        Self::Noise,
     ];
 
     pub fn name(self) -> &'static str {
@@ -62,6 +81,7 @@ impl Kind {
             Self::RingMod => "Ring Mod",
             Self::LoFi => "Lo-Fi",
             Self::Drive => "Drive",
+            Self::Noise => "Noise",
         }
     }
 
@@ -78,6 +98,7 @@ impl Kind {
             Self::RingMod => ["PITCH", "DEPTH", "WIDTH"],
             Self::LoFi => ["RATE", "BITS", "TONE"],
             Self::Drive => ["DRIVE", "TONE", "LEVEL"],
+            Self::Noise => ["COLOR", "PULSE", "LEVEL"],
         }
     }
 
@@ -95,6 +116,7 @@ impl Kind {
             Self::RingMod => [0.5, 1.0, 0.0],
             Self::LoFi => [0.5, 0.5, 1.0],
             Self::Drive => [0.5, 0.8, 0.5],
+            Self::Noise => [0.8, 0.0, 0.5],
         }
     }
 
@@ -114,6 +136,7 @@ impl Kind {
             Self::RingMod => ([0.25 + 0.6 * k, 1.0, 0.0], k),
             Self::LoFi => ([k, k * 0.8, 1.0], quick),
             Self::Drive => ([k, 0.8, 0.5], quick),
+            Self::Noise => ([0.8, 0.0, k], 1.0),
         }
     }
 
@@ -158,7 +181,6 @@ impl UnitControls {
             params: kinds[0].defaults(),
         }
     }
-
 }
 
 /// Golpe en el que empieza un tramo y lo que avanza en cada muestra.
@@ -314,6 +336,10 @@ struct Slot {
     /// Retardo o ganancia que se mueve despacio.
     glide: f32,
     grab: Option<Grab>,
+    /// Último número al azar, para el ruido.
+    seed: u32,
+    /// Efecto que espera a que se apague el actual, con sus mandos.
+    next: Option<(Kind, bool, [f32; 3], f32)>,
     rate: f32,
 }
 
@@ -336,6 +362,8 @@ impl Slot {
             hold: 0.0,
             glide: -1.0,
             grab: None,
+            seed: 0x9E37_79B9,
+            next: None,
             rate,
         }
     }
@@ -350,15 +378,28 @@ impl Slot {
     }
 
     fn set(&mut self, kind: Kind, on: bool, params: [f32; 3], wet: f32) {
+        self.next = None;
         if kind != self.kind {
-            self.kind = kind;
-            self.reset();
+            if self.on.is_off() && (!self.kind.is_send() || self.wet.is_off() || self.line.filled == 0) {
+                self.kind = kind;
+                self.reset();
+            } else {
+                // Cambiar de golpe haría un chasquido: primero se apaga lo que suena.
+                self.next = Some((kind, on, params, wet));
+                (self.on.target, self.wet.target) = (0.0, 0.0);
+                return;
+            }
         }
         self.on.target = if on { 1.0 } else { 0.0 };
         self.wet.target = wet;
         for (slot, v) in self.params.iter_mut().zip(params) {
             slot.target = v;
         }
+    }
+
+    /// Está encendido, o lo estará en cuanto se apague el efecto anterior.
+    fn wanted(&self) -> bool {
+        self.on.target > 0.0 || self.next.is_some()
     }
 
     /// Procesa un tramo. Los mandos se leen una vez por tramo, salvo los que
@@ -502,6 +543,27 @@ impl Slot {
                     *x = [0, 1].map(|c| x[c] + (y[c] - x[c]) * mix);
                 }
             }
+            Kind::Noise => {
+                let tone = coef(300.0 * 60f32.powf(a));
+                let fall = (-1.0 / (0.25 * rate)).exp();
+                self.glide = self.glide.max(0.0);
+                for (i, x) in sound.iter_mut().enumerate() {
+                    // Sigue el volumen de la música: si calla, el ruido también.
+                    let peak = x[0].abs().max(x[1].abs());
+                    self.glide = if peak > self.glide { self.glide + (peak - self.glide) * slow } else { self.glide * fall };
+                    let dip = 1.0 - b * (1.0 - phase_of(i, 1.0)).powi(2);
+                    let level = self.params[2].next() * self.on.next() * self.glide * dip * 0.8;
+                    let mut random = || {
+                        self.seed ^= self.seed << 13;
+                        self.seed ^= self.seed >> 17;
+                        self.seed ^= self.seed << 5;
+                        self.seed as i32 as f32 / i32::MAX as f32
+                    };
+                    let hiss = [random(), random()];
+                    let hiss = self.tone.low(hiss, tone);
+                    *x = [0, 1].map(|c| x[c] + hiss[c] * level);
+                }
+            }
             Kind::Drive => {
                 let tone = coef(800.0 * 25f32.powf(b));
                 for x in sound {
@@ -516,6 +578,14 @@ impl Slot {
         }
         if !send && self.on.target == 0.0 && self.on.next() == 0.0 {
             self.grab = None;
+        }
+        if self.on.is_off()
+            && (!send || self.wet.is_off())
+            && let Some((kind, on, params, wet)) = self.next.take()
+        {
+            self.kind = kind;
+            self.reset();
+            self.set(kind, on, params, wet);
         }
     }
 
@@ -617,7 +687,7 @@ impl Unit {
     /// Añade el efecto a `sound`. `audible` dice si el plato suena. Devuelve si la
     /// unidad tiene algo que añadir, aunque el plato esté parado.
     pub fn process(&mut self, sound: &mut [Frame], beat: Beat, audible: bool) -> bool {
-        let wanted = audible && self.assigned() && self.slots.iter().any(|s| s.on.target > 0.0);
+        let wanted = audible && self.assigned() && self.slots.iter().any(Slot::wanted);
         if !wanted && !self.running {
             // Roll necesita saber qué acaba de sonar aunque esté apagado.
             if audible && self.assigned() {
@@ -657,5 +727,96 @@ impl Unit {
             self.slots.iter_mut().for_each(Slot::reset);
         }
         self.running
+    }
+}
+
+/// Mando único de cada canal: un filtro y, si se elige, un efecto delante. A los dos
+/// lados del centro crece el efecto; a la izquierda se van los agudos y a la derecha,
+/// los graves.
+pub struct Channel {
+    slot: Slot,
+    filter: Sweep,
+    kind: Option<Kind>,
+    /// De -1 a 1.
+    amount: f32,
+    on: bool,
+    quiet: u32,
+    running: bool,
+}
+
+impl Channel {
+    pub fn new(rate: f32) -> Self {
+        Self {
+            slot: Slot::new(rate),
+            filter: Sweep::new(rate),
+            kind: None,
+            amount: 0.0,
+            on: false,
+            quiet: 0,
+            running: false,
+        }
+    }
+
+    /// Lo mismo, para otra frecuencia de muestreo.
+    pub fn at_rate(&self, rate: f32) -> Self {
+        let mut other = Self::new(rate);
+        (other.kind, other.amount, other.on) = (self.kind, self.amount, self.on);
+        other.update();
+        other
+    }
+
+    pub fn choose(&mut self, kind: Option<Kind>) {
+        self.kind = kind;
+        self.update();
+    }
+
+    pub fn turn(&mut self, amount: f32) {
+        self.amount = amount.clamp(-1.0, 1.0);
+        self.update();
+    }
+
+    pub fn switch(&mut self, on: bool) {
+        self.on = on;
+        self.update();
+    }
+
+    fn update(&mut self) {
+        // Con un efecto delante, el filtro llega menos lejos para que se siga oyendo.
+        self.filter.amount.target = self.amount * if self.kind.is_some() { 0.65 } else { 1.0 };
+        self.filter.on.target = if self.on { 1.0 } else { 0.0 };
+        match self.kind {
+            Some(kind) => {
+                let (params, wet) = kind.spread(self.amount.abs());
+                self.slot.set(kind, self.on && self.amount.abs() > 0.01, params, wet);
+            }
+            None => {
+                self.slot.next = None;
+                self.slot.on.target = 0.0;
+            }
+        }
+    }
+
+    /// Devuelve si hay algo que oír, aunque el plato esté parado.
+    pub fn process(&mut self, sound: &mut [Frame], beat: Beat, audible: bool) -> bool {
+        let wanted = audible && self.slot.wanted();
+        if wanted || self.running {
+            self.running = true;
+            let mut dry = [[0.0; 2]; SLICE];
+            let dry = &mut dry[..sound.len()];
+            dry.copy_from_slice(sound);
+            self.slot.process(sound, beat);
+            let changed = sound.iter().zip(dry).any(|(x, d)| (x[0] - d[0]).abs().max((x[1] - d[1]).abs()) > INAUDIBLE);
+            self.quiet = if wanted || changed { 0 } else { self.quiet + sound.len() as u32 };
+            if self.quiet as f32 > self.slot.rate * 1.3 {
+                self.running = false;
+                self.quiet = 0;
+                self.slot.reset();
+            }
+        }
+        let heard = audible || self.running;
+        if heard {
+            sound.iter_mut().for_each(|x| *x = self.filter.process(*x));
+        }
+        heard
     }
 }

@@ -12,8 +12,8 @@ use std::sync::{
 use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::{
-    dsp::{Eq3, Frame, Interpolator, Limiter, Smooth, Sweep},
-    fx::{self, Beat, UNITS, Unit, UnitControls},
+    dsp::{Eq3, Frame, Interpolator, Limiter, Maximizer, Smooth},
+    fx::{self, Beat, Channel, Kind, UNITS, Unit, UnitControls},
     grid::Grid,
     stretch::{Planar, Stretcher},
     track::Track,
@@ -101,6 +101,8 @@ pub enum Command {
     /// De -1 (solo graves) a 1 (solo agudos). En 0 no filtra.
     Filter { deck: usize, amount: f32 },
     FilterOn { deck: usize, on: bool },
+    /// Efecto que acompaña al filtro del canal; `None` deja el filtro solo.
+    ChannelFx { deck: usize, kind: Option<Kind> },
     /// Pasa o no el plato por una unidad de efectos.
     FxAssign { deck: usize, unit: usize, on: bool },
     /// Mandos de una unidad de efectos, todos a la vez.
@@ -111,6 +113,10 @@ pub enum Command {
     /// 0 = todo a la izquierda, 1 = todo a la derecha.
     Crossfader(f32),
     MasterVolume(f32),
+    /// Sube la mezcla antes del limitador: 1 la deja como está.
+    Boost(f32),
+    /// Empieza a grabar la mezcla en esa cinta, o deja de grabar.
+    Record(Option<Tape>),
     /// 0 = solo canales con auriculares activados, 1 = solo la mezcla.
     MonitorMix(f32),
     MonitorVolume(f32),
@@ -178,8 +184,16 @@ pub struct Shared {
     pub load: AtomicF32,
 }
 
+/// Por donde salen las muestras de la mezcla que se graban.
+pub struct Tape {
+    pub frames: Producer<Frame>,
+    /// Muestras que no han cabido porque el disco no daba abasto.
+    pub lost: Arc<AtomicU64>,
+}
+
 /// Lo que el motor devuelve para que se libere fuera del hilo de audio.
 enum Retired {
+    Tape(#[allow(dead_code)] Tape),
     Track(#[allow(dead_code)] Arc<Track>),
     Grid(#[allow(dead_code)] Arc<Grid>),
 }
@@ -433,7 +447,7 @@ struct Deck {
     ratio: f64,
     eq: Eq3,
     bands: [Smooth; 3],
-    filter: Sweep,
+    channel: Channel,
     units: [Unit; UNITS],
     /// Golpes para los efectos: siguen contando con el plato parado y no saltan.
     pulse: f64,
@@ -481,7 +495,7 @@ impl Deck {
             ratio: 1.0,
             eq: Eq3::new(rate as f64),
             bands: [Smooth::new(1.0, rate); 3],
-            filter: Sweep::new(rate),
+            channel: Channel::new(rate),
             units: std::array::from_fn(|_| Unit::new(rate)),
             pulse: 0.0,
             gain: Smooth::new(1.0, rate),
@@ -873,7 +887,8 @@ pub struct Engine {
     master: Smooth,
     monitor_mix: Smooth,
     monitor_volume: Smooth,
-    limiter: Limiter,
+    limiter: Maximizer,
+    tape: Option<Tape>,
     monitor_limiter: Limiter,
     units: [UnitControls; UNITS],
     output: Output,
@@ -908,7 +923,8 @@ impl Engine {
             master: Smooth::new(1.0, rate),
             monitor_mix: Smooth::new(0.0, rate),
             monitor_volume: Smooth::new(1.0, rate),
-            limiter: Limiter::new(rate),
+            limiter: Maximizer::new(rate),
+            tape: None,
             monitor_limiter: Limiter::new(rate),
             units: fx::FIRST.map(UnitControls::new),
             output: Output::Stereo,
@@ -950,7 +966,7 @@ impl Engine {
             }
             deck.set_position(position);
             deck.eq = Eq3::new(self.rate);
-            deck.filter.set_sample_rate(rate);
+            deck.channel = deck.channel.at_rate(rate);
             let assigned = deck.units.each_ref().map(Unit::assigned);
             deck.units = assigned.map(|on| {
                 let mut unit = Unit::new(rate);
@@ -965,7 +981,9 @@ impl Engine {
         [&mut self.master, &mut self.monitor_mix, &mut self.monitor_volume]
             .into_iter()
             .for_each(renew);
-        self.limiter = Limiter::new(rate);
+        let boost = self.limiter.drive.target;
+        self.limiter = Maximizer::new(rate);
+        self.limiter.drive = Smooth::new(boost, rate);
         self.monitor_limiter = Limiter::new(rate);
         self.update_units();
     }
@@ -1269,12 +1287,9 @@ impl Engine {
             Command::Eq { deck, band, gain } => {
                 self.decks[deck].bands[band as usize].target = gain;
             }
-            Command::Filter { deck, amount } => {
-                self.decks[deck].filter.amount.target = amount.clamp(-1.0, 1.0);
-            }
-            Command::FilterOn { deck, on } => {
-                self.decks[deck].filter.on.target = if on { 1.0 } else { 0.0 };
-            }
+            Command::Filter { deck, amount } => self.decks[deck].channel.turn(amount),
+            Command::FilterOn { deck, on } => self.decks[deck].channel.switch(on),
+            Command::ChannelFx { deck, kind } => self.decks[deck].channel.choose(kind),
             Command::FxAssign { deck, unit, on } => self.decks[deck].units[unit].assign(on),
             Command::Fx { unit, controls } => {
                 self.units[unit] = controls;
@@ -1292,7 +1307,13 @@ impl Engine {
                 self.crossfader = x.clamp(0.0, 1.0);
                 self.update_faders();
             }
-            Command::MasterVolume(gain) => self.master.target = gain,
+            // Va después del limitador: por encima de 1 volvería a saturar.
+            Command::MasterVolume(gain) => self.master.target = gain.clamp(0.0, 1.0),
+            Command::Boost(gain) => self.limiter.drive.target = gain,
+            Command::Record(tape) => {
+                let old = std::mem::replace(&mut self.tape, tape);
+                self.retire(old.map(Retired::Tape));
+            }
             Command::MonitorMix(mix) => self.monitor_mix.target = mix.clamp(0.0, 1.0),
             Command::MonitorVolume(gain) => self.monitor_volume.target = gain,
             Command::Output(output) => self.output = output,
@@ -1357,25 +1378,26 @@ impl Engine {
             for (n, sound) in sound[..count].iter_mut().enumerate() {
                 let gain = deck.gain.next();
                 let gains = [deck.bands[0].next(), deck.bands[1].next(), deck.bands[2].next()];
-                let volume = deck.volume.next() * deck.fader.next();
-                let monitor = deck.monitor.next();
-                if !audible {
-                    continue;
-                }
-                let bands = deck.eq.split(deck.buffer[n]);
-                let v = deck.filter.process([0, 1].map(|ch| {
-                    let eq: f64 = bands.iter().zip(gains).map(|(b, g)| b[ch] * g as f64).sum();
-                    eq as f32 * gain
-                }));
-                for ch in 0..2 {
-                    *level = level.max(v[ch].abs());
-                    sound[ch] = v[ch] * volume;
-                    cued[n][ch] += v[ch] * monitor;
+                if audible {
+                    let bands = deck.eq.split(deck.buffer[n]);
+                    *sound = [0, 1].map(|ch| {
+                        let eq: f64 = bands.iter().zip(gains).map(|(b, g)| b[ch] * g as f64).sum();
+                        eq as f32 * gain
+                    });
                 }
             }
-            // Los efectos van después del volumen: al bajarlo, los ecos siguen sonando.
             let beat = deck.fx_beat(count, self.rate);
-            let mut heard = audible;
+            let mut heard = deck.channel.process(&mut sound[..count], beat, audible);
+            for (sound, cued) in sound[..count].iter_mut().zip(&mut cued) {
+                let volume = deck.volume.next() * deck.fader.next();
+                let monitor = deck.monitor.next();
+                for ch in 0..2 {
+                    *level = level.max(sound[ch].abs());
+                    cued[ch] += sound[ch] * monitor;
+                    sound[ch] *= volume;
+                }
+            }
+            // Las unidades van después del volumen: al bajarlo, los ecos siguen sonando.
             for unit in &mut deck.units {
                 heard |= unit.process(&mut sound[..count], beat, heard);
             }
@@ -1388,7 +1410,14 @@ impl Engine {
 
         for ((frame, mix), phones) in out.chunks_mut(channels).zip(main).zip(cued) {
             let master = self.master.next();
-            let mix = self.limiter.process(mix.map(|v| v * master));
+            let (mix, phones) = self.limiter.process(mix, phones);
+            // Se graba antes del volumen general, que es solo para la sala.
+            if let Some(tape) = &mut self.tape
+                && tape.frames.push(mix).is_err()
+            {
+                tape.lost.fetch_add(1, Relaxed);
+            }
+            let mix = mix.map(|v| v * master);
             let blend = self.monitor_mix.next();
             let volume = self.monitor_volume.next();
             let phones = self.monitor_limiter.process([

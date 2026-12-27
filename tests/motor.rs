@@ -11,9 +11,10 @@ use std::{
 
 use kompas::{
     controls,
-    fx::{Kind, SlotControls, UnitControls},
-    engine::{Band, Command, DECKS, Engine, Output, Remote, Side},
+    fx::{CHANNEL, Kind, SlotControls, UnitControls},
+    engine::{Band, Command, DECKS, Engine, Output, Remote, Side, Tape},
     grid::{Grid, Marker},
+    recorder::Recorder,
     track::Track,
 };
 
@@ -356,6 +357,8 @@ fn el_hilo_de_audio_no_reserva_ni_libera_memoria() {
         rig.load(deck, track);
         rig.play(deck);
     }
+    let (frames, _queue) = rtrb::RingBuffer::new(48_000);
+    let mut tape = Some(Tape { frames, lost: Arc::default() });
     // La segunda carga desaloja la primera pista, que ya no tiene otro dueño.
     let mut measured = 0;
     let mut run = |engine: &mut Engine| {
@@ -387,6 +390,11 @@ fn el_hilo_de_audio_no_reserva_ni_libera_memoria() {
                 44 => Command::Fx { unit: 1, controls: unit(Kind::Reverb, 0.9) },
                 45 => Command::CuePlay { deck, down: true },
                 50 => Command::CuePlay { deck, down: false },
+                51 => Command::ChannelFx { deck, kind: CHANNEL[deck * 2 + 1] },
+                52 => Command::Boost(4.0),
+                53 => Command::ChannelFx { deck, kind: CHANNEL[deck * 2] },
+                54 if deck == 0 => Command::Record(Some(tape.take().unwrap())),
+                58 if deck == 0 => Command::Record(None),
                 _ => continue,
             });
         }
@@ -1134,5 +1142,131 @@ fn rendimiento() {
         }
         let used = started.elapsed().as_secs_f64() / 15.0 * 100.0;
         println!("Cuatro platos, tono fijo {keylock}, seis efectos cada uno {fx}: {used:.2} % de un núcleo; peor bloque, {worst:.0} %");
+    }
+}
+
+#[test]
+fn boost_sube_la_mezcla_sin_saturar_ni_deformarla() {
+    let rms = |out: &[[f32; 2]]| (out.iter().map(|f| (f[0] as f64).powi(2)).sum::<f64>() / out.len() as f64).sqrt();
+    let mut rig = Rig::new();
+    rig.load(0, tone(100.0, 20.0, RATE, 0.7));
+    rig.remote.send(Command::Assign { deck: 0, side: Side::Thru });
+    rig.play(0);
+    let before = rig.settled();
+    near(amplitude(&before, 100.0), 0.7, 0.001);
+    rig.remote.send(Command::Boost(controls::db(6.0)));
+    rig.render(1.0);
+    let after = rig.render(1.0);
+    let peak = after.iter().flatten().fold(0.0f32, |a, b| a.max(b.abs()));
+    assert!((0.95..=0.9701).contains(&peak), "pico de {peak}");
+    assert!(rms(&after) > rms(&before) * 1.3);
+    // Recortar los picos llenaría de armónicos el tono: aquí apenas aparecen.
+    let harmonics: f64 = (2..12).map(|n| amplitude(&after, 100.0 * n as f64).powi(2)).sum::<f64>().sqrt();
+    assert!(harmonics < 0.01, "armónicos: {harmonics}");
+    // Al quitarlo, todo vuelve a su sitio.
+    rig.remote.send(Command::Boost(1.0));
+    rig.render(5.0);
+    near(amplitude(&rig.render(0.5), 100.0), 0.7, 0.002);
+}
+
+#[test]
+fn el_limitador_no_deja_escapar_ningun_pico() {
+    // Golpes secos y muy seguidos, subidos 9 dB.
+    let mut rig = rig_with(clicks(&grid(180.0, 0.05, RATE), 10.0, RATE, 3000.0));
+    rig.remote.send(Command::Boost(controls::db(9.0)));
+    rig.remote.send(Command::Gain { deck: 0, gain: 4.0 });
+    rig.play(0);
+    let peak = rig.render(6.0).iter().flatten().fold(0.0f32, |a, b| a.max(b.abs()));
+    assert!((0.9..=0.9701).contains(&peak), "pico de {peak}");
+}
+
+#[test]
+fn se_graba_lo_que_suena_sin_que_influya_el_volumen_general() {
+    let folder = std::env::temp_dir().join(format!("kompas-mezcla-{}", std::process::id()));
+    let mut rig = rig_with(tone(440.0, 10.0, RATE, 0.5));
+    rig.play(0);
+    let loud = rig.settled();
+    rig.remote.send(Command::MasterVolume(0.25));
+    rig.render(0.2);
+    let (recorder, tape) = Recorder::start(&folder, RATE).unwrap();
+    rig.remote.send(Command::Record(Some(tape)));
+    let room = rig.render(2.0);
+    rig.remote.send(Command::Record(None));
+    rig.render(0.5);
+    let done = recorder.finish().unwrap();
+    assert_eq!((done.files.len(), done.lost), (1, 0));
+    let track = Track::load(&done.files[0]).unwrap();
+    std::fs::remove_dir_all(folder).unwrap();
+    assert_eq!((track.sample_rate, track.samples.len()), (RATE, 2 * RATE as usize));
+    let recorded: Vec<[f32; 2]> = track.samples.iter().map(|s| s.map(|v| v as f32 / 32768.0)).collect();
+    near(amplitude(&recorded, 440.0), amplitude(&loud, 440.0), 0.001);
+    near(amplitude(&room, 440.0), amplitude(&loud, 440.0) * 0.25, 0.001);
+}
+
+fn channel_fx(track: Arc<Track>, kind: Option<Kind>, amount: f32) -> Rig {
+    let mut rig = rig_with(track);
+    rig.remote.send(Command::ChannelFx { deck: 0, kind });
+    rig.remote.send(Command::Filter { deck: 0, amount });
+    rig.remote.send(Command::FilterOn { deck: 0, on: true });
+    rig
+}
+
+#[test]
+fn cada_efecto_de_canal_crece_hacia_los_dos_lados_y_en_el_centro_calla() {
+    let track = staircase(20);
+    let mut plain = rig_with(track.clone());
+    plain.play(0);
+    let clean = plain.render(4.0);
+    let filtered = [-0.6, 0.6].map(|amount| {
+        // El filtro solo, con el mismo recorrido que cuando acompaña a un efecto.
+        let mut rig = channel_fx(track.clone(), None, amount * 0.65);
+        rig.play(0);
+        rig.render(4.0)
+    });
+    for kind in CHANNEL {
+        let mut rig = channel_fx(track.clone(), kind, 0.0);
+        rig.play(0);
+        assert!(difference(&clean, &rig.render(4.0)) < 1e-6, "{kind:?} se oye en el centro");
+        for (side, amount) in [-0.6, 0.6].into_iter().enumerate() {
+            let mut rig = channel_fx(track.clone(), kind, amount);
+            rig.play(0);
+            let out = rig.render(4.0);
+            assert!(difference(&clean, &out) > 0.05, "{kind:?} no hace nada a {amount}");
+            if kind.is_some() {
+                let change = difference(&filtered[side], &out);
+                assert!(change > 0.02, "{kind:?} no añade nada al filtro a {amount}: {change}");
+            }
+            assert!(out.iter().flatten().all(|v| v.is_finite()));
+        }
+    }
+}
+
+#[test]
+fn cambiar_de_efecto_mientras_suena_no_da_chasquidos() {
+    let mut rig = channel_fx(tone(200.0, 30.0, RATE, 0.3), Some(Kind::Reverb), -0.4);
+    rig.play(0);
+    let normal = steepest(&rig.render(0.5));
+    let mut out = Vec::new();
+    for kind in [Some(Kind::Delay), Some(Kind::Flanger), None, Some(Kind::Phaser), Some(Kind::Reverb), None] {
+        rig.remote.send(Command::ChannelFx { deck: 0, kind });
+        out.extend(rig.render(0.4));
+    }
+    assert!(steepest(&out) < normal * 3.0, "{} frente a {normal}", steepest(&out));
+}
+
+#[test]
+fn el_eco_del_canal_sigue_al_parar_y_el_ruido_calla() {
+    let energy = |out: &[[f32; 2]]| out.iter().map(|f| f[0].abs()).fold(0.0f32, f32::max);
+    for (kind, sounds) in [(Kind::Reverb, true), (Kind::Noise, false)] {
+        let mut rig = channel_fx(tone(500.0, 30.0, RATE, 0.5), Some(kind), 0.5);
+        rig.play(0);
+        rig.render(1.0);
+        rig.remote.send(Command::Play { deck: 0, on: false });
+        rig.render(0.5);
+        let tail = energy(&rig.render(0.3));
+        assert_eq!(tail > 0.02, sounds, "{kind:?}: {tail}");
+        // Al final se apaga del todo y deja de gastar procesador.
+        rig.render(12.0);
+        assert_eq!(energy(&rig.render(0.2)), 0.0, "{kind:?}");
     }
 }
