@@ -16,11 +16,12 @@ use crate::{
     dsp::{Eq3, Frame, Interpolator, Limiter, Maximizer, Smooth},
     fx::{self, Beat, Channel, Kind, UNITS, Unit, UnitControls},
     grid::Grid,
-    parts::{Lanes, PartControls, Parts, WHOLE},
+    parts::{Lanes, PartControls, Parts},
     phones::Line,
     preview::{self, Sound},
-    stems::{PARTS, Stems},
-    stretch::{self, Planar, Stretcher},
+    reader::{Mode, PLAIN, Reader, Region, SHORTEST, STRETCH_RANGE, Song, Start},
+    remix::{self, CELLS, COLUMNS, ColumnControls, Play, Remix, Shot},
+    stems::Stems,
     track::Track,
 };
 
@@ -58,7 +59,22 @@ pub enum Command {
     Stems { deck: usize, stems: Arc<Stems> },
     /// Mandos de una de las cuatro partes, todos a la vez.
     Part { deck: usize, part: usize, controls: PartControls },
-    /// Sustituye la rejilla de la pista cargada.
+    /// Convierte el plato en uno de remezcla, vacío. `grid` marca su tempo, en muestras de
+    /// [`remix::RATE`].
+    Remix { deck: usize, grid: Arc<Grid> },
+    /// Lanza un sonido en una columna. Si el plato está parado, arranca.
+    Fire { deck: usize, column: usize, shot: Shot },
+    /// Calla una columna en el próximo golpe.
+    Hush { deck: usize, column: usize },
+    /// Suelta una celda que solo suena mientras se pulsa.
+    Let { deck: usize, column: usize, cell: usize },
+    /// Cambia cómo suena una celda, si es la que suena.
+    Retouch { deck: usize, column: usize, cell: usize, play: Play },
+    /// Mandos de una columna, todos a la vez.
+    Column { deck: usize, column: usize, controls: ColumnControls },
+    /// Los sonidos de este plato empiezan en múltiplos de tantos golpes, o al momento.
+    Quantum { deck: usize, beats: Option<f64> },
+    /// Sustituye la rejilla de la pista cargada, o el tempo de un plato de remezcla.
     Grid { deck: usize, grid: Option<Arc<Grid>> },
     Play { deck: usize, on: bool },
     /// Pulsar (`true`) y soltar (`false`) el botón CUE.
@@ -186,6 +202,25 @@ pub struct DeckState {
     pub ghost: AtomicF64,
     /// Pico del canal en el último bloque, antes del volumen.
     pub level: AtomicF32,
+    /// Columnas de un plato de remezcla.
+    pub columns: [ColumnState; COLUMNS],
+}
+
+pub struct ColumnState {
+    /// Celda que suena y la que espera su golpe; [`CELLS`] si no hay.
+    pub cell: AtomicUsize,
+    pub next: AtomicUsize,
+    /// Va a callar en el próximo golpe.
+    pub stopping: AtomicBool,
+    /// Muestra por la que va el sonido.
+    pub position: AtomicF64,
+}
+
+impl Default for ColumnState {
+    fn default() -> Self {
+        let none = || AtomicUsize::new(CELLS);
+        Self { cell: none(), next: none(), stopping: AtomicBool::new(false), position: AtomicF64::default() }
+    }
 }
 
 #[derive(Default)]
@@ -254,226 +289,18 @@ const FADE_OUT: usize = 256;
 const FADE_IN: usize = 64;
 /// Fundido al pasar de conservar el tono a no hacerlo, o al revés.
 const FADE_MODE: usize = 512;
-/// Por debajo de esta diferencia de velocidad, el cambio de tono no se oye.
-const PLAIN: f64 = 0.001;
-/// Margen de velocidad en el que se conserva el tono.
-const STRETCH_RANGE: std::ops::Range<f64> = 0.4..2.2;
 
 /// Convierte a la distancia más corta: de -0,5 a 0,5.
 fn wrap(beats: f64) -> f64 {
     beats - beats.round()
 }
 
-/// Trozo de la pista que se repite, en muestras.
-#[derive(Clone, Copy, PartialEq, Debug)]
-struct Region {
-    start: f64,
-    end: f64,
-}
-
-/// Muestras de pista en las que el final de un bucle se funde con su principio.
-const SEAM: f64 = 96.0;
-/// Un bucle más corto que esto ya no es un ritmo, sino un zumbido.
-const SHORTEST: f64 = 256.0;
-
-impl Region {
-    fn length(&self) -> f64 {
-        self.end - self.start
-    }
-
-    fn seam(&self) -> f64 {
-        SEAM.min(self.length() / 4.0)
-    }
-
-    /// Lleva un punto que ya ha pasado del final (o del principio, si va hacia
-    /// atrás) a su sitio dentro del bucle.
-    fn wrap(&self, frame: f64, direction: f64) -> f64 {
-        let past = if direction > 0.0 { frame >= self.end } else { frame < self.start };
-        if past { self.start + (frame - self.start).rem_euclid(self.length()) } else { frame }
-    }
-
-    /// Distancia hasta la costura, en el sentido de la marcha. Negativa si ya ha entrado en ella.
-    fn ahead(&self, frame: f64, direction: f64) -> f64 {
-        let edge = if direction > 0.0 { self.end - self.seam() - frame } else { frame - self.start - self.seam() };
-        edge - 1.0
-    }
-
-    /// Lee un punto. Antes de volver al principio mezcla lo que sonaba justo antes
-    /// de él, así que la vuelta no se nota.
-    fn read(&self, song: &Song, interp: &Interpolator, frame: f64, direction: f64) -> Lanes {
-        let at = self.wrap(frame, direction);
-        let here = song.read(interp, at);
-        let seam = self.seam();
-        let left = if direction > 0.0 { self.end - at } else { at - self.start };
-        if left >= seam || left < 0.0 {
-            return here;
-        }
-        let other = song.read(interp, at - self.length() * direction);
-        let g = (left / seam) as f32;
-        std::array::from_fn(|lane| [0, 1].map(|c| here[lane][c] * g + other[lane][c] * (1.0 - g)))
-    }
-}
-
-/// De dónde se lee: la canción entera o sus cuatro partes.
-struct Song<'a> {
-    track: &'a Track,
-    stems: Option<&'a Stems>,
-}
-
-impl Song<'_> {
-    #[inline]
-    fn read(&self, interp: &Interpolator, at: f64) -> Lanes {
-        let mut lanes = Lanes::default();
-        let whole = interp.read(&self.track.samples, at);
-        match self.stems {
-            Some(stems) => lanes[WHOLE + 1..].copy_from_slice(&stems.read(interp, whole, at)),
-            None => lanes[WHOLE] = whole,
-        }
-        lanes
-    }
-}
-
-/// Cómo se lee la pista.
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
-struct Mode {
-    /// Conserva el tono.
-    stretched: bool,
-    /// Las cuatro partes por separado.
-    split: bool,
-}
-
-/// Cómo empieza a leer un lector.
-#[derive(Clone, Copy)]
-struct Start {
-    position: f64,
-    /// 1 hacia delante, -1 hacia atrás.
-    direction: f64,
-    region: Option<Region>,
-    speed: f64,
-    /// Muestras de pista por muestra de tarjeta.
-    ratio: f64,
-    mode: Mode,
-    semitones: f64,
-}
-
-/// Lee la pista desde un punto, conservando el tono o no.
-struct Reader {
-    /// Lo que se está oyendo.
-    position: f64,
-    direction: f64,
-    region: Option<Region>,
-    mode: Mode,
-    /// Hasta dónde se ha entregado pista a la biblioteca, que necesita ir por delante.
-    fed: f64,
-    /// Para la canción entera y para las cuatro partes.
-    stretch: [Stretcher; 2],
-    input: Planar,
-    output: Planar,
-}
-
-impl Reader {
-    fn new(rate: f32) -> Self {
-        let stretch = [2, 2 * PARTS].map(|channels| Stretcher::new(channels, rate));
-        let longest = stretch[0].warmup + (stretch[0].output_latency as f64 * STRETCH_RANGE.end) as usize + SLICE;
-        let planar = |n: usize| vec![vec![0.0; n]; stretch::MOST];
-        Self {
-            position: 0.0,
-            direction: 1.0,
-            region: None,
-            mode: Mode::default(),
-            fed: 0.0,
-            input: planar(longest),
-            output: planar(stretch[0].output_latency.max(SLICE)),
-            stretch,
-        }
-    }
-
-    /// Canales y carriles que se usan ahora.
-    fn lanes(&self) -> std::ops::Range<usize> {
-        if self.mode.split { WHOLE + 1..WHOLE + 1 + PARTS } else { WHOLE..WHOLE + 1 }
-    }
-
-    /// Entrega a la biblioteca las `count` muestras que siguen a `from`, a la frecuencia de la tarjeta.
-    fn fetch(&mut self, song: &Song, interp: &Interpolator, from: f64, ratio: f64, count: usize) {
-        let lanes = self.lanes();
-        let step = ratio * self.direction;
-        for i in 0..count {
-            let at = from + i as f64 * step;
-            let sound = match &self.region {
-                Some(region) => region.read(song, interp, at, self.direction),
-                None => song.read(interp, at),
-            };
-            for (pair, frame) in self.input.as_chunks_mut::<2>().0.iter_mut().zip(&sound[lanes.clone()]) {
-                (pair[0][i], pair[1][i]) = (frame[0], frame[1]);
-            }
-        }
-    }
-
-    fn begin(&mut self, song: &Song, interp: &Interpolator, start: Start) {
-        let Start { position, direction, region, speed, ratio, mode, semitones } = start;
-        (self.position, self.direction, self.region, self.mode) = (position, direction, region, mode);
-        if !mode.stretched {
-            return;
-        }
-        let stretch = &mut self.stretch[mode.split as usize];
-        stretch.set_key(semitones);
-        // Arranca un poco antes y descarta ese trozo: así el primer golpe sale entero.
-        let (warmup, skip) = (stretch.warmup, stretch.output_latency);
-        let step = ratio * direction;
-        self.fed = position + stretch.input_latency as f64 * step;
-        self.fetch(song, interp, self.fed - warmup as f64 * step, ratio, warmup);
-        self.stretch[mode.split as usize].start(&self.input, warmup, speed);
-        let count = (skip as f64 * speed).round() as usize;
-        self.fetch(song, interp, self.fed, ratio, count);
-        self.stretch[mode.split as usize].process(&self.input, count, &mut self.output, skip);
-        self.fed += count as f64 * step;
-    }
-
-    fn render(&mut self, song: &Song, interp: &Interpolator, speed: f64, ratio: f64, out: &mut [Lanes]) {
-        let song = &Song { stems: song.stems.filter(|_| self.mode.split), ..*song };
-        let step = speed * ratio * self.direction;
-        if self.mode.stretched {
-            self.position += step * out.len() as f64;
-            let stretch = &self.stretch[self.mode.split as usize];
-            let ahead = stretch.input_latency as f64 + stretch.output_latency as f64 * speed;
-            let wanted = ((self.position - self.fed) * self.direction + ahead * ratio) / ratio;
-            let count = (wanted.round().max(0.0) as usize).min(self.input[0].len());
-            self.fetch(song, interp, self.fed, ratio, count);
-            self.fed += count as f64 * ratio * self.direction;
-            self.stretch[self.mode.split as usize].process(&self.input, count, &mut self.output, out.len());
-            let lanes = self.lanes();
-            for (i, slot) in out.iter_mut().enumerate() {
-                *slot = Lanes::default();
-                for (frame, pair) in slot[lanes.clone()].iter_mut().zip(self.output.as_chunks::<2>().0) {
-                    *frame = [pair[0][i], pair[1][i]];
-                }
-            }
-        } else {
-            for (i, slot) in out.iter_mut().enumerate() {
-                let at = self.position + i as f64 * step;
-                *slot = match &self.region {
-                    Some(region) => region.read(song, interp, at, self.direction),
-                    None => song.read(interp, at),
-                };
-            }
-            self.position += step * out.len() as f64;
-        }
-        if let Some(region) = self.region {
-            let position = region.wrap(self.position, self.direction);
-            self.fed += position - self.position;
-            self.position = position;
-        }
-    }
-
-    /// Si ya ha leído parte de la vuelta de un bucle, no puede cambiarlo sin empezar otra vez.
-    fn committed(&self, region: Option<Region>) -> bool {
-        let edge = if self.mode.stretched { self.fed } else { self.position };
-        [self.region, region].into_iter().flatten().any(|r| r.ahead(edge, self.direction) < 0.0)
-    }
-}
-
 struct Deck {
     track: Option<Arc<Track>>,
+    /// Es un plato de remezcla: en vez de leer una pista, lanza sonidos. Su posición
+    /// cuenta el tiempo.
+    remixing: bool,
+    remix: Remix,
     stems: Option<Arc<Stems>>,
     parts: Parts,
     grid: Option<Arc<Grid>>,
@@ -529,6 +356,8 @@ struct Deck {
     buffer: [Frame; SLICE],
     /// Lo que cada parte manda a los efectos, si no es lo mismo que suena.
     sent: [Frame; SLICE],
+    /// Lo que va a los auriculares aunque el canal no los tenga encendidos.
+    cued: [Frame; SLICE],
     /// Ecualizador de lo que va a los efectos.
     sent_eq: Eq3,
 }
@@ -540,10 +369,12 @@ impl Deck {
     fn new(rate: f32, side: Side) -> Self {
         Self {
             track: None,
+            remixing: false,
+            remix: Remix::new(rate),
             stems: None,
             parts: Parts::new(rate),
             grid: None,
-            reader: Reader::new(rate),
+            reader: Reader::new(rate, true),
             fading: [Lanes::default(); FADE_MODE],
             fading_left: 0,
             fade_in: (0, FADE_IN),
@@ -581,6 +412,7 @@ impl Deck {
             silent: SETTLE,
             buffer: [[0.0; 2]; SLICE],
             sent: [[0.0; 2]; SLICE],
+            cued: [[0.0; 2]; SLICE],
             sent_eq: Eq3::new(rate as f64),
         }
     }
@@ -594,7 +426,17 @@ impl Deck {
     }
 
     fn length(&self) -> f64 {
-        self.track.as_ref().map_or(0.0, |t| t.samples.len() as f64)
+        if self.remixing { f64::INFINITY } else { self.track.as_ref().map_or(0.0, |t| t.samples.len() as f64) }
+    }
+
+    /// Frecuencia de las muestras en las que se mide la posición. `None` si está vacío.
+    fn units(&self) -> Option<f64> {
+        if self.remixing { Some(remix::RATE as f64) } else { self.track.as_ref().map(|t| t.sample_rate as f64) }
+    }
+
+    /// Golpes que avanza por muestra de la tarjeta.
+    fn step(&self) -> f64 {
+        self.speed * self.ratio / self.beat_length(self.position())
     }
 
     /// Conserva el tono y separa las partes solo si hace falta. El margen evita que
@@ -614,8 +456,8 @@ impl Deck {
 
     /// Duración de un golpe. Sin rejilla se cuenta a 120 BPM.
     fn beat_length(&self, frame: f64) -> f64 {
-        let rate = self.track.as_ref().map_or(44_100, |t| t.sample_rate);
-        self.grid.as_ref().map_or(rate as f64 / 2.0, |g| g.beat_length(frame))
+        let rate = self.units().unwrap_or(44_100.0);
+        self.grid.as_ref().map_or(rate / 2.0, |g| g.beat_length(frame))
     }
 
     /// Punto que está `beats` golpes después de `frame`.
@@ -686,6 +528,11 @@ impl Deck {
 
     /// Empieza a leer desde `frame` y deja que lo que sonaba se apague.
     fn switch(&mut self, interp: &Interpolator, frame: f64, fade_in: usize, fade_out: usize) {
+        if self.remixing {
+            let beats = (frame - self.position()) / self.beat_length(frame);
+            self.remix.shift(interp, beats, self.step(), true);
+            return self.set_position(frame);
+        }
         self.let_go(interp, fade_out);
         let Some(track) = &self.track else { return };
         let start = Start {
@@ -703,16 +550,23 @@ impl Deck {
     }
 
     fn start(&mut self, interp: &Interpolator) {
-        if !self.playing && self.track.is_some() {
+        if !self.playing && self.units().is_some() {
             self.clock = self.beat().unwrap_or(0.0);
             self.pulse = self.clock;
-            self.switch(interp, self.position(), FADE_IN, FADE_OUT);
+            if self.remixing {
+                self.remix.resume(interp, self.step());
+            } else {
+                self.switch(interp, self.position(), FADE_IN, FADE_OUT);
+            }
             self.playing = true;
         }
     }
 
     fn stop(&mut self, interp: &Interpolator) {
         let position = self.position();
+        if self.remixing && self.playing {
+            self.remix.pause(interp);
+        }
         self.let_go(interp, FADE_OUT);
         self.set_position(position);
         self.playing = false;
@@ -728,6 +582,10 @@ impl Deck {
         if self.playing {
             self.switch(interp, frame, FADE_IN, FADE_OUT);
         } else {
+            if self.remixing {
+                let beats = (frame - self.position()) / self.beat_length(frame);
+                self.remix.shift(interp, beats, self.step(), false);
+            }
             self.set_position(frame);
         }
     }
@@ -916,8 +774,29 @@ impl Deck {
         Beat { at, step }
     }
 
+    /// Siguiente tramo de un plato de remezcla.
+    fn render_remix(&mut self, interp: &Interpolator, count: usize) -> bool {
+        let beat = Beat { at: self.beat().unwrap_or(0.0), step: self.step() };
+        let buses = [&mut self.buffer, &mut self.sent, &mut self.cued].map(|bus| &mut bus[..count]);
+        let heard = self.remix.render(interp, beat, self.playing, buses);
+        if self.playing {
+            self.reader.position += self.speed * self.ratio * count as f64;
+            self.clock += beat.step * count as f64;
+        }
+        self.silent = if heard { 0 } else { self.silent.saturating_add(count as u32) };
+        self.silent < SETTLE
+    }
+
+    /// A los efectos no les llega lo mismo que suena.
+    fn apart(&self) -> bool {
+        if self.remixing { self.remix.apart() } else { self.parts.apart() }
+    }
+
     /// Llena `buffer` con el siguiente tramo, sin ecualizar. Devuelve si hay algo que oír.
     fn render(&mut self, interp: &Interpolator, count: usize) -> bool {
+        if self.remixing {
+            return self.render_remix(interp, count);
+        }
         let (Some(track), stems) = (self.track.clone(), self.stems.clone()) else { return false };
         let mut lanes = [Lanes::default(); SLICE];
         let lanes = &mut lanes[..count];
@@ -1063,13 +942,14 @@ impl Engine {
         let renew = |s: &mut Smooth| *s = Smooth::new(s.target, rate);
         for deck in &mut self.decks {
             let position = deck.position();
-            deck.reader = Reader::new(rate);
+            deck.reader = Reader::new(rate, true);
             deck.parts = deck.parts.at_rate(rate);
             deck.reader.region = deck.region;
             deck.reader.direction = deck.direction();
             deck.quiet();
-            if let Some(track) = &deck.track {
-                deck.ratio = track.sample_rate as f64 / self.rate;
+            deck.remix = std::mem::replace(&mut deck.remix, Remix::new(rate)).at_rate(rate);
+            if let Some(units) = deck.units() {
+                deck.ratio = units / self.rate;
             }
             deck.set_position(position);
             deck.eq = Eq3::new(self.rate);
@@ -1160,9 +1040,8 @@ impl Engine {
     /// Golpes por segundo de un plato a su velocidad actual.
     fn beats_per_second(&self, deck: usize) -> Option<f64> {
         let d = &self.decks[deck];
-        let track = d.track.as_ref()?;
         let length = d.grid.as_ref()?.beat_length(d.position());
-        Some(d.tempo * track.sample_rate as f64 / length)
+        Some(d.tempo * d.units()? / length)
     }
 
     /// Relación entre los golpes del plato y los del maestro (`lead`, por segundo): un tema de 87 encaja con uno de
@@ -1224,8 +1103,8 @@ impl Engine {
             if d.nudge != 0.0 {
                 // El empujón decide el nuevo desfase; al soltar, se mantiene.
                 d.offset = error;
-            } else if let (Some(grid), Some(track)) = (&d.grid, &d.track) {
-                let length = grid.beat_length(d.position()) / track.sample_rate as f64 / d.tempo;
+            } else if let (Some(grid), Some(units)) = (&d.grid, d.units()) {
+                let length = grid.beat_length(d.position()) / units / d.tempo;
                 // Recupera el error en un cuarto de segundo, sin correcciones bruscas.
                 let fix = wrap(error - d.offset) * length / 0.25;
                 d.speed *= 1.0 + fix.clamp(-0.03, 0.03);
@@ -1256,36 +1135,102 @@ impl Engine {
         now
     }
 
+    /// Vacía un plato para lo que venga.
+    fn vacate(&mut self, deck: usize, ratio: f64, grid: Option<Arc<Grid>>) {
+        let d = &mut self.decks[deck];
+        d.playing = false;
+        d.previewing = false;
+        d.held = false;
+        d.reverse = false;
+        (d.region, d.loop_in, d.ghost) = (None, None, None);
+        d.quiet();
+        d.remix.clear();
+        d.set_position(0.0);
+        d.cue = 0.0;
+        d.ratio = ratio;
+        d.offset = 0.0;
+        d.eq.reset();
+        let old = d.track.take();
+        let old_grid = std::mem::replace(&mut d.grid, grid);
+        let old_stems = d.stems.take();
+        self.retire(old_stems.map(Retired::Stems));
+        self.retire(old.map(Retired::Track));
+        self.retire(old_grid.map(Retired::Grid));
+        self.collect(deck);
+    }
+
+    /// Recoge los sonidos que un plato de remezcla ya no usa.
+    fn collect(&mut self, deck: usize) {
+        for (column, i) in (0..COLUMNS).flat_map(|column| [(column, 0), (column, 1)]) {
+            let old = self.decks[deck].remix.spent(column, i);
+            self.retire(old.map(Retired::Track));
+        }
+    }
+
     fn apply(&mut self, command: Command) {
         match command {
             Command::Load { deck, track, grid } => {
                 let ratio = track.sample_rate as f64 / self.rate;
-                let d = &mut self.decks[deck];
-                d.playing = false;
-                d.previewing = false;
-                d.held = false;
-                d.reverse = false;
-                (d.region, d.loop_in, d.ghost) = (None, None, None);
-                d.quiet();
-                d.set_position(0.0);
-                d.cue = 0.0;
-                d.ratio = ratio;
-                d.offset = 0.0;
-                d.eq.reset();
-                let old = d.track.replace(track);
-                let old_grid = std::mem::replace(&mut d.grid, grid);
-                let old_stems = d.stems.take();
-                self.retire(old_stems.map(Retired::Stems));
-                self.retire(old.map(Retired::Track));
-                self.retire(old_grid.map(Retired::Grid));
+                self.vacate(deck, ratio, grid);
+                self.decks[deck].remixing = false;
+                self.decks[deck].track = Some(track);
             }
+            Command::Remix { deck, grid } => {
+                self.vacate(deck, remix::RATE as f64 / self.rate, Some(grid));
+                self.decks[deck].remixing = true;
+            }
+            Command::Fire { deck, column, shot } => {
+                let d = &mut self.decks[deck];
+                if !d.remixing {
+                    return self.retire(Some(Retired::Track(shot.sound)));
+                }
+                if !d.playing {
+                    if d.remix.idle() {
+                        // Sin nadie a quien seguir, suena en cuanto se pulsa.
+                        d.set_position(0.0);
+                    }
+                    self.align(deck);
+                    self.decks[deck].start(&self.interp);
+                }
+                let d = &mut self.decks[deck];
+                let beat = d.beat().unwrap_or(0.0);
+                d.remix.cue(column, Some(shot), beat);
+                self.collect(deck);
+            }
+            Command::Hush { deck, column } => {
+                let d = &mut self.decks[deck];
+                let beat = d.beat().unwrap_or(0.0);
+                if d.playing {
+                    d.remix.cue(column, None, beat);
+                } else {
+                    d.remix.hush(column);
+                }
+                self.collect(deck);
+            }
+            Command::Let { deck, column, cell } => {
+                let d = &mut self.decks[deck];
+                d.remix.release(&self.interp, d.playing, column, cell);
+                self.collect(deck);
+            }
+            Command::Retouch { deck, column, cell, play } => {
+                let d = &mut self.decks[deck];
+                let step = d.step();
+                d.remix.retouch(&self.interp, step, d.playing, column, cell, play);
+            }
+            Command::Column { deck, column, controls } => self.decks[deck].remix.control(column, controls),
+            Command::Quantum { deck, beats } => self.decks[deck].remix.quantum = beats,
             Command::Stems { deck, stems } => {
                 let old = self.decks[deck].stems.replace(stems);
                 self.retire(old.map(Retired::Stems));
             }
             Command::Part { deck, part, controls } => self.decks[deck].parts.set(part, controls),
             Command::Grid { deck, grid } => {
-                let old = std::mem::replace(&mut self.decks[deck].grid, grid);
+                let d = &mut self.decks[deck];
+                if d.remixing && let (Some(beat), Some(new)) = (d.beat(), &grid) {
+                    // El tiempo sigue por el mismo golpe, a otro paso.
+                    d.reader.position = new.frame_at(beat);
+                }
+                let old = std::mem::replace(&mut d.grid, grid);
                 self.retire(old.map(Retired::Grid));
             }
             Command::Play { deck, on } => {
@@ -1362,7 +1307,7 @@ impl Engine {
             Command::Reverse { deck, on } => {
                 let keep = self.keeps_time(deck);
                 let d = &mut self.decks[deck];
-                if d.reverse != on {
+                if d.reverse != on && !d.remixing {
                     let beat = d.beat();
                     d.depart(true);
                     d.reverse = on;
@@ -1379,7 +1324,7 @@ impl Engine {
             Command::Key { deck, semitones } => {
                 let d = &mut self.decks[deck];
                 d.key = semitones.clamp(-24.0, 24.0);
-                d.reader.stretch.iter_mut().for_each(|s| s.set_key(d.key));
+                d.reader.set_key(d.key);
             }
             Command::Sync { deck, on } => {
                 self.decks[deck].synced = on;
@@ -1525,7 +1470,14 @@ impl Engine {
             state.loop_in.set(deck.loop_in.unwrap_or(-1.0));
             state.ghost.set(deck.ghost.unwrap_or(-1.0));
             state.level.set(level);
+            for (shown, column) in state.columns.iter().zip(deck.remix.shown()) {
+                shown.cell.store(column.cell, Relaxed);
+                shown.next.store(column.next, Relaxed);
+                shown.stopping.store(column.stopping, Relaxed);
+                shown.position.set(column.position);
+            }
         }
+        (0..DECKS).for_each(|deck| self.collect(deck));
         for (shown, player) in self.shared.steps.iter().zip(&self.drums) {
             shown.store(player.step().unwrap_or(STEPS), Relaxed);
         }
@@ -1563,7 +1515,8 @@ impl Engine {
             let mut sound = [[0.0f32; 2]; SLICE];
             // Lo que va a las unidades de efectos, si cada parte manda una cantidad distinta.
             let mut sent = [[0.0f32; 2]; SLICE];
-            let apart = audible && deck.parts.apart();
+            let apart = audible && deck.apart();
+            let monitored = audible && deck.remixing && deck.remix.monitored();
             if !apart {
                 deck.sent_eq = deck.eq;
             }
@@ -1583,6 +1536,9 @@ impl Engine {
                 if apart {
                     sent[n] = shape(&mut deck.sent_eq, deck.sent[n]);
                 }
+                if monitored {
+                    deck.cued[n] = deck.cued[n].map(|v| v * gain);
+                }
             }
             let beat = deck.fx_beat(count, self.rate);
             deck.channel.follow(&mut sent[..count], apart);
@@ -1596,6 +1552,9 @@ impl Engine {
                 for ch in 0..2 {
                     *level = level.max(sound[ch].abs());
                     cued[ch] += sound[ch] * monitor;
+                    if monitored {
+                        cued[ch] += deck.cued[n][ch] * (1.0 - monitor);
+                    }
                     sound[ch] *= volume;
                     sent[n][ch] *= volume;
                 }

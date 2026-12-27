@@ -18,6 +18,8 @@ pub mod notes;
 pub mod parts;
 pub mod phones;
 pub mod preview;
+mod reader;
+pub mod remix;
 pub mod recorder;
 pub mod settings;
 pub mod stems;

@@ -20,6 +20,7 @@ use kompas::{
     phones,
     preview::Sound,
     recorder::Recorder,
+    remix::{self, CELLS, ColumnControls, Play, Shot},
     stems::{PARTS, Stems},
     track::Track,
 };
@@ -383,7 +384,8 @@ fn el_hilo_de_audio_no_reserva_ni_libera_memoria() {
         rig.remote.send(Command::Seek { deck, frame: 1000.0 });
         rig.remote.send(Command::Cue { deck, down: true });
     }
-    for step in 0..60 {
+    let mut remixed = remix_session().into_iter();
+    for step in 0..73 {
         for deck in 0..DECKS {
             rig.remote.send(match step {
                 5 => Command::Trigger { deck, frame: 9000.0, end: None },
@@ -410,6 +412,7 @@ fn el_hilo_de_audio_no_reserva_ni_libera_memoria() {
                 46 => Command::Drums { unit: deck % 2, controls: drums(Role::Ride, u16::MAX) },
                 54 if deck == 0 => Command::Record(Some(tape.take().unwrap())),
                 58 if deck == 0 => Command::Record(None),
+                59..=72 => remixed.next().unwrap(),
                 12 if deck == 0 => Command::Phones(line.take()),
                 13 | 22 if deck < 2 => Command::Preview(previews[deck].take()),
                 16 if deck == 0 => Command::PreviewSeek(20_000.0),
@@ -1739,4 +1742,270 @@ fn una_parte_callada_antes_de_empezar_no_se_oye_ni_al_principio() {
     rig.render(0.1);
     rig.play(0);
     assert!(loudest(&rig.render(0.5)) < 1e-4);
+}
+
+fn remix_grid(bpm: f64) -> Arc<Grid> {
+    Arc::new(Grid::constant(0.0, 60.0 / bpm * remix::RATE as f64))
+}
+
+/// Un sonido entero que se repite, a tantos golpes por minuto.
+fn looped(cell: usize, sound: &Arc<Track>, bpm: f64) -> Shot {
+    let play = Play {
+        start: 0.0,
+        end: sound.samples.len() as f64,
+        beat: 60.0 / bpm * sound.sample_rate as f64,
+        looped: true,
+        reverse: false,
+        synced: true,
+        gain: 1.0,
+        semitones: 0.0,
+    };
+    Shot { cell, sound: sound.clone(), play }
+}
+
+/// Cincuenta y seis órdenes que pasan por todo lo que hace un plato de remezcla. Los
+/// sonidos no tienen más dueño que el motor.
+fn remix_session() -> Vec<Command> {
+    let sound = |hz: f64| tone(hz, 0.5, 44_100, 0.3);
+    let once = |cell: usize, hz: f64| {
+        let shot = looped(cell, &sound(hz), 120.0);
+        Shot { play: Play { looped: false, reverse: cell == 1, ..shot.play }, ..shot }
+    };
+    let mut all = Vec::new();
+    all.extend((0..DECKS).map(|deck| Command::Remix { deck, grid: remix_grid(130.0) }));
+    all.extend((0..DECKS).map(|deck| Command::Quantum { deck, beats: None }));
+    all.extend((0..DECKS).map(|deck| Command::Fire { deck, column: 0, shot: looped(0, &sound(300.0), 120.0) }));
+    all.extend((0..DECKS).map(|deck| Command::Fire { deck, column: deck, shot: once(1, 500.0) }));
+    let play = Play { semitones: 2.0, reverse: true, ..looped(0, &sound(1.0), 120.0).play };
+    all.extend((0..DECKS).map(|deck| Command::Retouch { deck, column: 0, cell: 0, play }));
+    let controls = ColumnControls { filter: 0.5, fx: false, monitor: true, punch: true, ..ColumnControls::default() };
+    all.extend((0..DECKS).map(|deck| Command::Column { deck, column: 0, controls }));
+    all.extend((0..DECKS).map(|deck| Command::Fire { deck, column: 0, shot: looped(2, &sound(400.0), 125.0) }));
+    all.extend((0..DECKS).map(|deck| Command::Let { deck, column: deck, cell: 1 }));
+    all.extend((0..DECKS).map(|deck| Command::Grid { deck, grid: Some(remix_grid(128.0)) }));
+    all.extend((0..DECKS).map(|deck| Command::Play { deck, on: false }));
+    all.extend((0..DECKS).map(|deck| Command::Play { deck, on: true }));
+    all.extend((0..DECKS).map(|deck| Command::Hush { deck, column: 0 }));
+    all.extend((0..DECKS).map(|deck| Command::Fire { deck, column: 3, shot: looped(3, &sound(700.0), 125.0) }));
+    all.extend((0..DECKS).map(|deck| Command::Load { deck, track: sound(200.0), grid: None }));
+    all
+}
+
+/// Plato de remezcla en B y, en A, una pista de golpes a 124 BPM que ya suena.
+fn remix_rig(bpm: f64) -> Rig {
+    let a = grid(124.0, 0.30, 44_100);
+    let mut rig = Rig::new();
+    rig.load_with_grid(0, clicks(&a, 100.0, 44_100, 800.0), &a);
+    rig.play(0);
+    rig.render(3.21);
+    rig.remote.send(Command::Remix { deck: 1, grid: remix_grid(bpm) });
+    rig
+}
+
+fn alone(rig: &mut Rig) {
+    rig.remote.send(Command::Crossfader(1.0));
+}
+
+#[test]
+fn un_sonido_lanzado_cae_a_tiempo_con_el_maestro_y_no_se_desvia() {
+    // Bucles de distinto tempo y frecuencia, en un plato que a su vez sigue a otro.
+    for (bpm, rate) in [(124.0, 48_000), (118.0, 44_100)] {
+        let mut rig = remix_rig(100.0);
+        rig.sync(1);
+        rig.render(0.1);
+        let sound = clicks(&grid(bpm, 0.0, rate), 240.0 / bpm, rate, 2000.0);
+        rig.remote.send(Command::Fire { deck: 1, column: 2, shot: looped(5, &sound, bpm) });
+        rig.render(0.01);
+        assert!(rig.playing(1), "lanzar un sonido arranca el plato");
+        rig.render(60.0);
+        near(rig.tempo(1), 124.0 / 100.0, 1e-9);
+        alone(&mut rig);
+        rig.render(0.2);
+        let base = grid(124.0, 0.30, 44_100).beat_at(rig.position(0));
+        let found = hits(&rig.render(4.0));
+        assert!(found.len() >= 7, "{found:?}");
+        for t in found.iter().skip(1) {
+            let beat = base + t * 124.0 / 60.0;
+            near(beat - beat.round(), 0.0, 0.012);
+        }
+    }
+}
+
+#[test]
+fn los_sonidos_esperan_su_golpe_y_se_relevan_en_la_misma_columna() {
+    let mut rig = Rig::new();
+    rig.remote.send(Command::Remix { deck: 0, grid: remix_grid(120.0) });
+    rig.remote.send(Command::Quantum { deck: 0, beats: Some(1.0) });
+    rig.remote.send(Command::Crossfader(0.0));
+    let shown = |rig: &Rig| {
+        let c = &rig.remote.shared.decks[0].columns[0];
+        (c.cell.load(Relaxed), c.next.load(Relaxed), c.stopping.load(Relaxed))
+    };
+    let (low, high) = (tone(500.0, 2.0, RATE, 0.4), tone(2000.0, 2.0, RATE, 0.4));
+    // Con el plato parado y vacío, el primero suena en el acto.
+    rig.remote.send(Command::Fire { deck: 0, column: 0, shot: looped(3, &low, 120.0) });
+    let out = rig.render(0.2);
+    assert_eq!(shown(&rig), (3, CELLS, false));
+    near(amplitude(&out[2400..], 500.0), 0.4, 0.02);
+    // El segundo espera al golpe, que llega a los 0,5 s.
+    rig.remote.send(Command::Fire { deck: 0, column: 0, shot: looped(4, &high, 120.0) });
+    let out = rig.render(0.29);
+    assert_eq!(shown(&rig), (3, 4, false));
+    near(amplitude(&out, 2000.0), 0.0, 0.001);
+    rig.render(0.02);
+    let out = rig.render(0.2);
+    assert_eq!(shown(&rig), (4, CELLS, false));
+    near(amplitude(&out, 2000.0), 0.4, 0.02);
+    near(amplitude(&out, 500.0), 0.0, 0.001);
+    rig.remote.send(Command::Hush { deck: 0, column: 0 });
+    rig.render(0.1);
+    assert_eq!(shown(&rig), (4, CELLS, true));
+    rig.render(0.3);
+    assert_eq!(shown(&rig), (CELLS, CELLS, false));
+    assert!(loudest(&rig.render(0.2)) < 1e-4);
+}
+
+#[test]
+fn un_sonido_suelto_termina_solo_y_uno_sin_sincronizar_va_a_su_velocidad() {
+    let mut rig = Rig::new();
+    rig.remote.send(Command::Remix { deck: 0, grid: remix_grid(120.0) });
+    rig.remote.send(Command::Tempo { deck: 0, ratio: 1.2 });
+    rig.remote.send(Command::Crossfader(0.0));
+    rig.remote.send(Command::Column { deck: 0, column: 0, controls: ColumnControls { keylock: false, ..Default::default() } });
+    let sound = tone(1000.0, 1.0, 44_100, 0.4);
+    let mut shot = looped(0, &sound, 120.0);
+    (shot.play.looped, shot.play.synced) = (false, false);
+    rig.remote.send(Command::Fire { deck: 0, column: 0, shot: shot.clone() });
+    let out = rig.render(1.5);
+    near(amplitude(&out[4800..43_200], 1000.0), 0.4, 0.01);
+    assert!(loudest(&out[..47_000]) > 0.3 && loudest(&out[48_400..]) < 1e-4);
+    assert!(rig.playing(0), "el plato sigue contando");
+    // Sincronizado y sin conservar el tono, va un 20 % más rápido y más agudo.
+    shot.play.synced = true;
+    rig.remote.send(Command::Quantum { deck: 0, beats: None });
+    rig.remote.send(Command::Fire { deck: 0, column: 0, shot });
+    let out = rig.render(1.5);
+    near(amplitude(&out[4800..33_600], 1200.0), 0.4, 0.01);
+    assert!(loudest(&out[40_400..]) < 1e-4);
+}
+
+#[test]
+fn una_columna_conserva_el_tono_y_lo_cambia_por_semitonos() {
+    let mut rig = Rig::new();
+    rig.remote.send(Command::Remix { deck: 0, grid: remix_grid(120.0) });
+    rig.remote.send(Command::Tempo { deck: 0, ratio: 1.1 });
+    rig.remote.send(Command::Crossfader(0.0));
+    let sound = tone(1000.0, 4.0, 44_100, 0.4);
+    let shot = looped(0, &sound, 120.0);
+    let play = Play { semitones: 12.0, ..shot.play };
+    rig.remote.send(Command::Fire { deck: 0, column: 0, shot });
+    let out = rig.settled();
+    near(amplitude(&out, 1000.0), 0.4, 0.02);
+    rig.remote.send(Command::Retouch { deck: 0, column: 0, cell: 0, play });
+    let out = rig.settled();
+    near(amplitude(&out, 2000.0), 0.4, 0.03);
+    near(amplitude(&out, 1000.0), 0.0, 0.01);
+}
+
+#[test]
+fn lanzar_parar_y_retocar_no_da_chasquidos() {
+    let mut rig = Rig::new();
+    rig.remote.send(Command::Remix { deck: 0, grid: remix_grid(120.0) });
+    rig.remote.send(Command::Quantum { deck: 0, beats: None });
+    rig.remote.send(Command::Crossfader(0.0));
+    // Un número entero de ciclos, como un bucle bien cortado, y otro que no lo está.
+    let sound = tone(100.0, 1.23, RATE, 0.4);
+    let shot = looped(0, &sound, 120.0);
+    let play = shot.play;
+    let cut = Play { start: 2_120.0, end: play.end - 1_000.0, reverse: true, ..play };
+    let once = Shot { cell: 1, play: Play { looped: false, end: 20_120.0, ..play }, ..shot.clone() };
+    rig.remote.send(Command::Fire { deck: 0, column: 0, shot: shot.clone() });
+    rig.render(0.1);
+    let normal = steepest(&rig.render(0.2));
+    let mut out = Vec::new();
+    for command in [
+        Command::Fire { deck: 0, column: 0, shot: shot.clone() },
+        Command::Retouch { deck: 0, column: 0, cell: 0, play: cut },
+        Command::Play { deck: 0, on: false },
+        Command::Play { deck: 0, on: true },
+        Command::Let { deck: 0, column: 0, cell: 0 },
+        Command::Fire { deck: 0, column: 0, shot: once },
+        Command::Column { deck: 0, column: 0, controls: ColumnControls { muted: true, ..Default::default() } },
+        Command::Column { deck: 0, column: 0, controls: ColumnControls::default() },
+        Command::Fire { deck: 0, column: 0, shot },
+        Command::Tempo { deck: 0, ratio: 1.05 },
+        Command::Hush { deck: 0, column: 0 },
+    ] {
+        rig.remote.send(command);
+        out.extend(rig.render(0.53));
+    }
+    let worst = steepest(&out);
+    assert!(worst < normal * 3.0, "escalón de {worst}, y lo normal es {normal}");
+}
+
+#[test]
+fn punch_entra_por_donde_iria() {
+    // El sonido es un tono que sube de volumen, así que se sabe por dónde va.
+    let ramp: Vec<[i16; 2]> =
+        (0..RATE * 2).map(|i| [((i as f64 * 2.0 * PI * 500.0 / RATE as f64).sin() * i as f64 / 96_000.0 * 30_000.0) as i16; 2]).collect();
+    let sound = Arc::new(Track::from_samples("rampa", ramp, RATE));
+    for punch in [false, true] {
+        let mut rig = Rig::new();
+        rig.remote.send(Command::Remix { deck: 0, grid: remix_grid(120.0) });
+        rig.remote.send(Command::Crossfader(0.0));
+        rig.remote.send(Command::Column { deck: 0, column: 0, controls: ColumnControls { punch, ..Default::default() } });
+        rig.remote.send(Command::Fire { deck: 0, column: 0, shot: looped(0, &sound, 120.0) });
+        rig.render(0.9);
+        // Entra a los dos golpes, que son un segundo: la mitad del sonido.
+        rig.remote.send(Command::Fire { deck: 0, column: 0, shot: looped(1, &sound, 120.0) });
+        rig.render(0.15);
+        let expected = if punch { 0.525 } else { 0.025 };
+        near(loudest(&rig.render(0.01)) as f64, expected * 30_000.0 / 32_768.0, 0.03);
+    }
+}
+
+#[test]
+fn una_columna_puede_ir_sin_efectos_y_solo_a_los_auriculares() {
+    let mut rig = Rig::new();
+    rig.remote.send(Command::Remix { deck: 0, grid: remix_grid(120.0) });
+    rig.remote.send(Command::Crossfader(1.0));
+    let (low, high) = (tone(500.0, 2.0, RATE, 0.2), tone(2000.0, 2.0, RATE, 0.2));
+    for (column, sound) in [&low, &high].into_iter().enumerate() {
+        rig.remote.send(Command::Fire { deck: 0, column, shot: looped(0, sound, 120.0) });
+    }
+    rig.remote.send(Command::Column { deck: 0, column: 1, controls: ColumnControls { monitor: true, fx: false, ..Default::default() } });
+    rig.render_channels(0.3, 4);
+    let out = rig.render_channels(0.5, 4);
+    let (main, phones) = (pair(&out, 4, 0), pair(&out, 4, 2));
+    assert!(loudest(&main) < 1e-4, "el crossfader está al otro lado");
+    near(amplitude(&phones, 2000.0), 0.2, 0.01);
+    near(amplitude(&phones, 500.0), 0.0, 0.001);
+    // Ring Mod al máximo se lleva la frecuencia original, pero no la de la columna sin efectos.
+    rig.remote.send(Command::Crossfader(0.0));
+    rig.remote.send(Command::FxAssign { deck: 0, unit: 0, on: true });
+    rig.remote.send(Command::Fx { unit: 0, controls: unit(Kind::RingMod, 0.5) });
+    rig.render(0.3);
+    let out = rig.render(0.5);
+    near(amplitude(&out, 2000.0), 0.2, 0.02);
+    assert!(amplitude(&out, 500.0) < 0.1);
+}
+
+#[test]
+fn un_plato_de_remezcla_puede_ser_el_maestro_y_cambiar_de_tempo() {
+    let mut rig = Rig::new();
+    rig.remote.send(Command::Remix { deck: 0, grid: remix_grid(100.0) });
+    let sound = tone(500.0, 2.4, RATE, 0.2);
+    rig.remote.send(Command::Fire { deck: 0, column: 0, shot: looped(0, &sound, 100.0) });
+    rig.render(0.5);
+    let b = grid(110.0, 0.2, 44_100);
+    rig.load_with_grid(1, clicks(&b, 30.0, 44_100, 900.0), &b);
+    rig.sync(1);
+    rig.play(1);
+    rig.render(1.0);
+    assert_eq!(rig.remote.shared.master.load(Relaxed), 0);
+    near(rig.tempo(1), 100.0 / 110.0, 1e-9);
+    rig.remote.send(Command::Grid { deck: 0, grid: Some(remix_grid(120.0)) });
+    rig.render(3.0);
+    near(rig.tempo(1), 120.0 / 110.0, 1e-9);
+    near(rig.remote.shared.decks[1].phase.get() as f64, 0.0, 0.01);
 }
