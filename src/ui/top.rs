@@ -42,6 +42,14 @@ impl App {
             }
         }
 
+        let midi = slot(sound.right() + 6.0, 46.0);
+        if button(ui, midi, "MIDI", self.midi.open, TEXT).on_hover_text("Mandar el tempo a otros aparatos, o seguir el suyo").clicked() {
+            self.midi.open ^= true;
+            if self.midi.open {
+                self.open_midi();
+            }
+        }
+
         // Nivel de la mezcla, encima de la mesa.
         let width = (rect.width() * 0.22).clamp(200.0, 340.0);
         let lights = Rect::from_center_size(rect.center(), vec2(width, 11.0));

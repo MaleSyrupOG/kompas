@@ -10,6 +10,7 @@ use std::{
 };
 
 use kompas::{
+    clock::Follower,
     controls,
     drums::{DrumControls, pattern},
     fx::{CHANNEL, Kind, Mode, SlotControls, UnitControls},
@@ -989,6 +990,61 @@ fn el_reloj_propio_releva_al_maestro_y_manda_sobre_los_platos() {
     near(rig.tempo(1), 123.0 / 126.0, 1e-9);
     let gap = rig.position(0) / BEAT - other.beat_at(rig.position(1));
     near(gap, gap.round(), 0.003);
+}
+
+#[test]
+fn el_reloj_midi_sale_de_lo_que_suena() {
+    let mut rig = rig_with(staircase(60));
+    rig.remote.send(Command::Seek { deck: 0, frame: BEAT * 5.25 });
+    rig.play(0);
+    rig.engine.set_time(100.0);
+    rig.render(1.0);
+    let song = rig.remote.shared.song.read().unwrap();
+    near(song.at, 101.0, 1e-6);
+    near(song.pace, 2.0, 1e-6);
+    // Lleva la cuenta de los compases, no solo la de los golpes.
+    near(song.beat, rig.position(0) / BEAT, 0.02);
+}
+
+#[test]
+fn el_reloj_de_otro_aparato_lleva_los_platos() {
+    let mut rig = rig_with(staircase(200));
+    rig.sync(0);
+    rig.play(0);
+    rig.render(1.0);
+    rig.remote.send(Command::ClockGuide);
+    rig.engine.set_time(50.0);
+    let mut follower = Follower::default();
+    let (bpm, mut next) = (126.0, 50.0);
+    let mut time = 50.0;
+    follower.receive(&[0xFA], time);
+    let mut play = |rig: &mut Rig, blocks: usize, on: bool| {
+        for _ in 0..blocks {
+            time += BLOCK as f64 / RATE as f64;
+            while next < time {
+                if on && let Some(moment) = follower.receive(&[0xF8], next) {
+                    rig.remote.shared.outside.write(moment);
+                }
+                next += 60.0 / bpm / 24.0;
+            }
+            rig.render(BLOCK as f64 / RATE as f64);
+        }
+        time
+    };
+    let time = play(&mut rig, 2000, true);
+    near(rig.tempo(0), 126.0 / 120.0, 1e-3);
+    let theirs = (time - 50.0) * bpm / 60.0;
+    let gap = rig.position(0) / BEAT - theirs;
+    near(gap, gap.round(), 0.02);
+    near(rig.remote.shared.song.read().unwrap().beat, theirs, 0.02);
+    assert!(rig.remote.shared.guided.load(Relaxed));
+
+    // Si la señal se corta, todo sigue igual.
+    play(&mut rig, 500, false);
+    near(rig.tempo(0), 126.0 / 120.0, 1e-3);
+    rig.remote.send(Command::Clock(false));
+    rig.render(0.1);
+    assert!(!rig.remote.shared.guided.load(Relaxed));
 }
 
 #[test]

@@ -4,6 +4,7 @@
 pub mod analysis;
 pub mod audio;
 pub mod catalog;
+pub mod clock;
 pub mod controls;
 pub mod drums;
 pub mod dsp;
@@ -17,6 +18,7 @@ pub mod library;
 pub mod lists;
 pub mod looper;
 pub mod loudness;
+pub mod midi;
 pub mod notes;
 pub mod parts;
 pub mod phones;

@@ -16,6 +16,7 @@ use cpal::{
 };
 
 use crate::{
+    clock,
     engine::{Engine, Remote, Shared},
     phones::{self, Line, Receiver},
 };
@@ -58,6 +59,8 @@ impl Drop for Running {
 /// Quien pone el sonido en una tarjeta.
 trait Source: Send + 'static {
     fn set_rate(&mut self, rate: u32);
+    /// Hora a la que se oirá lo que se pida ahora.
+    fn set_time(&mut self, _now: f64) {}
     /// Rellena `out`, intercalado con `channels` canales por muestra.
     fn fill(&mut self, out: &mut [f32], channels: usize);
 }
@@ -65,6 +68,10 @@ trait Source: Send + 'static {
 impl Source for Engine {
     fn set_rate(&mut self, rate: u32) {
         self.set_sample_rate(rate);
+    }
+
+    fn set_time(&mut self, now: f64) {
+        Engine::set_time(self, now);
     }
 
     fn fill(&mut self, out: &mut [f32], channels: usize) {
@@ -238,6 +245,7 @@ impl Audio {
             let mut next = Instant::now();
             while !flag.load(Relaxed) {
                 if let Ok(mut engine) = engine.lock() {
+                    engine.set_time(clock::now());
                     engine.render(&mut buffer, 2);
                 }
                 next += Duration::from_secs_f64(BLOCK as f64 / 48_000.0);
@@ -411,12 +419,16 @@ fn build<T: SizedSample + FromSample<f32>, S: Source>(
     device
         .build_output_stream(
             config,
-            move |out: &mut [T], _| {
+            move |out: &mut [T], info| {
                 let started = Instant::now();
+                let times = info.timestamp();
+                let delay = times.playback.saturating_duration_since(times.callback).as_secs_f64();
                 let Ok(mut source) = source.try_lock() else {
                     out.fill(T::EQUILIBRIUM);
                     return;
                 };
+                // Una tarjeta que diga un disparate no debe descolocar el reloj.
+                source.set_time(clock::now() + delay.min(0.5));
                 for part in out.chunks_mut(scratch.len()) {
                     let buffer = &mut scratch[..part.len()];
                     source.fill(buffer, channels);
