@@ -15,6 +15,7 @@ unsafe extern "C" {
         count: c_int,
         speed: f64,
     );
+    fn kompas_stretch_key(handle: *mut c_void, semitones: f64, limit: c_float);
     fn kompas_stretch_process(
         handle: *mut c_void,
         in_left: *const c_float,
@@ -35,6 +36,9 @@ pub struct Stretcher {
     pub warmup: usize,
     pub input_latency: usize,
     pub output_latency: usize,
+    semitones: f64,
+    /// Límite de agudos, relativo a la frecuencia de muestreo.
+    limit: f32,
 }
 
 // La biblioteca no usa estado global ni ligado a un hilo; cada objeto tiene un solo dueño.
@@ -51,7 +55,18 @@ impl Stretcher {
                 warmup: kompas_stretch_block(handle) as usize,
                 input_latency: kompas_stretch_input_latency(handle) as usize,
                 output_latency: kompas_stretch_output_latency(handle) as usize,
+                semitones: 0.0,
+                limit: 8000.0 / sample_rate,
             }
+        }
+    }
+
+    /// Sube o baja el tono.
+    pub fn set_key(&mut self, semitones: f64) {
+        if semitones != self.semitones {
+            self.semitones = semitones;
+            // SAFETY: `handle` es válido mientras exista `self`.
+            unsafe { kompas_stretch_key(self.handle, semitones, self.limit) }
         }
     }
 

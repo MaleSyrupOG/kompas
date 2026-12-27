@@ -28,6 +28,8 @@ use crate::{
     engine::{Band, Command, DECKS, Output, Remote, Side},
     grid::Grid,
     library::{Event, Library, Loaded, is_audio},
+    loudness::{self, Loudness},
+    notes::{Hotcue, Notes},
     settings::Settings,
     track::{EXTENSIONS, Track},
 };
@@ -38,21 +40,42 @@ use wave::View;
 const TEMPO_RANGES: [f64; 3] = [8.0, 16.0, 50.0];
 const NUDGE: f64 = 0.03;
 const NOTICE: Duration = Duration::from_secs(7);
+/// Tamaños de bucle y de salto, como potencias de dos: de 1/32 a 32 golpes y de 1 a 64.
+const LOOP_SIZES: std::ops::RangeInclusive<i32> = -5..=5;
+const JUMP_SIZES: std::ops::RangeInclusive<i32> = 0..=6;
+
+/// Botón que actúa mientras se mantiene pulsado.
+#[derive(Clone, Copy, PartialEq)]
+enum Held {
+    Cue,
+    CuePlay,
+    Hot(usize),
+    Reverse,
+}
 
 struct Deck {
     track: Option<Arc<Track>>,
+    path: Option<PathBuf>,
     grid: Option<Arc<Grid>>,
-    /// Clave con la que se guardan los retoques de la pista.
-    key: Option<String>,
+    notes: Notes,
+    /// Con este nombre se guardan las notas de la pista.
+    file: Option<String>,
+    loudness: Option<Loudness>,
     /// Nombre del archivo que se está cargando.
     loading: Option<String>,
     request: u64,
     /// Velocidad: 1 es la original.
     ratio: f64,
     keylock: bool,
+    /// Cambio de tono, en semitonos, y la posición de su mando.
+    key: f64,
+    key_knob: f32,
     synced: bool,
     range: usize,
     trim: f32,
+    auto_gain: bool,
+    filter: f32,
+    filter_on: bool,
     eq: [f32; 3],
     kill: [bool; 3],
     volume: f32,
@@ -60,7 +83,9 @@ struct Deck {
     monitor: bool,
     /// Posición suavizada para dibujar: el motor avanza a saltos, por bloques.
     position: f64,
-    cue_holder: Option<Holder>,
+    held: Option<(Held, Holder)>,
+    loop_size: i32,
+    jump_size: i32,
     nudge: f64,
     level: f32,
 }
@@ -69,22 +94,32 @@ impl Deck {
     fn new(side: Side) -> Self {
         Self {
             track: None,
+            path: None,
             grid: None,
-            key: None,
+            notes: Notes::default(),
+            file: None,
+            loudness: None,
             loading: None,
             request: 0,
             ratio: 1.0,
             keylock: true,
+            key: 0.0,
+            key_knob: 0.5,
             synced: false,
             range: 0,
             trim: 0.5,
+            auto_gain: true,
+            filter: 0.5,
+            filter_on: false,
             eq: [0.5; 3],
             kill: [false; 3],
             volume: 1.0,
             side,
             monitor: false,
             position: 0.0,
-            cue_holder: None,
+            held: None,
+            loop_size: 2,
+            jump_size: 2,
             nudge: 0.0,
             level: 0.0,
         }
@@ -122,12 +157,17 @@ pub struct App {
     reveal: Option<usize>,
     /// Plato al que se dirigen los atajos de teclado.
     focus: usize,
-    /// El que lo era antes del último clic.
-    focus_before: usize,
     key_nudge: f64,
+    /// Números y signos pulsados, por su sitio en el teclado.
+    places: Vec<egui::Key>,
     want_load: Option<(usize, PathBuf)>,
     help_open: bool,
     grid_open: bool,
+    /// Plato de la ventana de la rejilla.
+    grid_deck: usize,
+    /// Los platos muestran el tiempo transcurrido en vez del restante.
+    elapsed: bool,
+    auto_master: bool,
     taps: grid::Taps,
     sound_open: bool,
     devices: Vec<DeviceInfo>,
@@ -158,11 +198,14 @@ impl App {
             list_view: (0.0, 0.0),
             reveal: None,
             focus: 0,
-            focus_before: 0,
             key_nudge: 0.0,
+            places: Vec::new(),
             want_load: None,
             help_open: false,
             grid_open: false,
+            grid_deck: 0,
+            elapsed: false,
+            auto_master: true,
             taps: grid::Taps::default(),
             sound_open: false,
             devices: Vec::new(),
@@ -174,6 +217,7 @@ impl App {
         };
         app.open_audio();
         app.remote.send(Command::Snap(app.settings.snap));
+        app.remote.send(Command::Quantize(app.settings.quantize));
         app.remote.send(Command::MonitorVolume(controls::fader(app.monitor_volume)));
         if let Some(folder) = app.settings.folder.clone().filter(|f| f.is_dir()) {
             app.library.open_folder(folder, waker(&cc.egui_ctx));
@@ -257,12 +301,16 @@ impl App {
             Ok(_) if self.playing(deck) => {
                 self.say(format!("El plato {} ya está sonando: no se ha cargado {name}.", theme::LETTER[deck]));
             }
-            Ok(Loaded { track, grid, key }) => {
+            Ok(Loaded { track, path, grid, loudness, notes, key }) => {
                 let d = &mut self.decks[deck];
                 d.track = Some(track.clone());
+                d.path = Some(path);
                 d.grid = grid.clone();
-                d.key = key;
+                (d.notes, d.file, d.loudness) = (notes, key, loudness);
                 d.position = 0.0;
+                d.held = None;
+                self.set_key(deck, 0.0);
+                self.send_gain(deck);
                 self.send(Command::Load { deck, track, grid });
             }
         }
@@ -303,12 +351,14 @@ impl App {
         self.library.open_folder(folder, waker(ctx));
     }
 
-    fn set_four_decks(&mut self, four: bool) {
+    /// Cuatro platos o dos, y ondas juntas o cada una en su plato.
+    fn set_layout(&mut self, (four, together): (bool, bool)) {
         if !four && (self.playing(2) || self.playing(3)) {
             self.say("Para los platos C y D antes de pasar a dos platos.");
             return;
         }
         self.settings.four_decks = four;
+        self.settings.waves_together = together;
         self.focus %= self.visible_decks().len();
         self.settings.save();
     }
@@ -320,11 +370,157 @@ impl App {
         self.send(Command::Play { deck, on });
     }
 
-    fn press_cue(&mut self, deck: usize, holder: Holder) {
-        if self.decks[deck].cue_holder.is_none() {
-            self.decks[deck].cue_holder = Some(holder);
-            self.send(Command::Cue { deck, down: true });
+    /// Aprieta un botón que actúa mientras se mantiene. Si había otro, lo releva.
+    fn hold(&mut self, deck: usize, held: Held, holder: Holder) {
+        let command = match held {
+            Held::Cue => Command::Cue { deck, down: true },
+            Held::CuePlay => Command::CuePlay { deck, down: true },
+            Held::Reverse => Command::Reverse { deck, on: true },
+            Held::Hot(slot) => match self.decks[deck].notes.hotcues[slot] {
+                Some(Hotcue { frame, end }) => Command::Trigger { deck, frame, end },
+                None => return,
+            },
+        };
+        if self.decks[deck].held.is_some_and(|(h, _)| h == held) {
+            return;
         }
+        if self.decks[deck].held.is_some_and(|(h, _)| h == Held::Reverse) {
+            self.release(deck);
+        }
+        self.decks[deck].held = Some((held, holder));
+        self.send(command);
+    }
+
+    fn release(&mut self, deck: usize) {
+        match self.decks[deck].held.take() {
+            None => {}
+            Some((Held::Cue, _)) => self.send(Command::Cue { deck, down: false }),
+            Some((Held::CuePlay, _)) => self.send(Command::CuePlay { deck, down: false }),
+            Some((Held::Hot(_), _)) => self.send(Command::Release { deck }),
+            Some((Held::Reverse, _)) => self.send(Command::Reverse { deck, on: false }),
+        }
+    }
+
+    fn save_notes(&self, deck: usize) {
+        if let Some(file) = &self.decks[deck].file {
+            self.decks[deck].notes.save(file);
+        }
+    }
+
+    /// Salta a un punto guardado o, si el hueco está libre, guarda uno.
+    fn press_hotcue(&mut self, deck: usize, slot: usize, holder: Holder) {
+        if self.decks[deck].track.is_none() {
+            return;
+        }
+        if self.decks[deck].notes.hotcues[slot].is_some() {
+            self.hold(deck, Held::Hot(slot), holder);
+            return;
+        }
+        let cue = match self.region(deck) {
+            Some([start, end]) => Hotcue { frame: start, end: Some(end) },
+            None => {
+                let here = self.remote.shared.decks[deck].position.get();
+                let grid = self.decks[deck].grid.as_ref().filter(|_| self.settings.snap);
+                Hotcue { frame: grid.map_or(here, |g| g.nearest_beat(here)).max(0.0), end: None }
+            }
+        };
+        self.decks[deck].notes.hotcues[slot] = Some(cue);
+        self.save_notes(deck);
+    }
+
+    fn forget_hotcue(&mut self, deck: usize, slot: usize) {
+        self.decks[deck].notes.hotcues[slot] = None;
+        self.save_notes(deck);
+    }
+
+    /// Bucle activo: principio y final.
+    fn region(&self, deck: usize) -> Option<[f64; 2]> {
+        let region = self.remote.shared.decks[deck].region.each_ref().map(|v| v.get());
+        (region[1] > region[0]).then_some(region)
+    }
+
+    /// Golpes del bucle activo o, si no hay, los del que se haría.
+    fn loop_beats(&self, deck: usize) -> f64 {
+        match (self.region(deck), &self.decks[deck].grid) {
+            (Some([start, end]), Some(grid)) => grid.beat_at(end) - grid.beat_at(start),
+            _ => 2f64.powi(self.decks[deck].loop_size),
+        }
+    }
+
+    fn toggle_loop(&mut self, deck: usize) {
+        let beats = self.region(deck).is_none().then(|| 2f64.powi(self.decks[deck].loop_size));
+        self.send(Command::Loop { deck, beats });
+    }
+
+    /// El doble (`1`) o la mitad (`-1`) de bucle.
+    fn resize_loop(&mut self, deck: usize, step: i32) {
+        let beats = self.loop_beats(deck) * 2f64.powi(step);
+        let size = beats.log2().round() as i32;
+        if LOOP_SIZES.contains(&size) {
+            self.decks[deck].loop_size = size;
+            if self.region(deck).is_some() {
+                self.send(Command::Loop { deck, beats: Some(beats) });
+            }
+        }
+    }
+
+    fn resize_jump(&mut self, deck: usize, step: i32) {
+        let size = &mut self.decks[deck].jump_size;
+        *size = (*size + step).clamp(*JUMP_SIZES.start(), *JUMP_SIZES.end());
+    }
+
+    fn jump(&mut self, deck: usize, sign: f64) {
+        let beats = sign * 2f64.powi(self.decks[deck].jump_size);
+        self.send(Command::Jump { deck, beats });
+    }
+
+    fn toggle_flux(&mut self, deck: usize) {
+        let on = !self.remote.shared.decks[deck].flux.load(Relaxed);
+        self.send(Command::Flux { deck, on });
+    }
+
+    fn set_key(&mut self, deck: usize, semitones: f64) {
+        let semitones = semitones.clamp(-12.0, 12.0);
+        let d = &mut self.decks[deck];
+        (d.key, d.key_knob) = (semitones, (semitones / 24.0 + 0.5) as f32);
+        // Un cambio de tono sin conservar el tono no se oiría.
+        if semitones != 0.0 && !d.keylock {
+            self.toggle_keylock(deck);
+        }
+        self.send(Command::Key { deck, semitones });
+    }
+
+    fn send_gain(&mut self, deck: usize) {
+        let d = &self.decks[deck];
+        let auto = if d.auto_gain { loudness::correction(d.loudness) } else { 0.0 };
+        self.send(Command::Gain { deck, gain: controls::trim(d.trim) * controls::db(auto as f32) });
+    }
+
+    /// Mover el mando enciende el filtro; dejarlo en el centro lo apaga.
+    fn turn_filter(&mut self, deck: usize) {
+        let amount = self.decks[deck].filter * 2.0 - 1.0;
+        self.send(Command::Filter { deck, amount });
+        let on = amount.abs() > 0.01;
+        if self.decks[deck].filter_on != on {
+            self.toggle_filter(deck);
+        }
+    }
+
+    fn toggle_filter(&mut self, deck: usize) {
+        self.decks[deck].filter_on ^= true;
+        let on = self.decks[deck].filter_on;
+        self.send(Command::FilterOn { deck, on });
+    }
+
+    fn toggle_quantize(&mut self) {
+        self.settings.quantize ^= true;
+        self.settings.save();
+        self.send(Command::Quantize(self.settings.quantize));
+    }
+
+    fn toggle_fullscreen(&self, ctx: &egui::Context) {
+        let full = ctx.input(|i| i.viewport().fullscreen == Some(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
     }
 
     fn set_nudge(&mut self, deck: usize, amount: f64) {
@@ -347,7 +543,7 @@ impl App {
 
     fn toggle_sync(&mut self, deck: usize) {
         if self.decks[deck].grid.is_none() && self.decks[deck].track.is_some() && !self.decks[deck].synced {
-            self.say("Esta pista no tiene rejilla de tiempos. Pulsa Rejilla para marcar el ritmo.");
+            self.say("Esta pista no tiene rejilla de tiempos. Pulsa su BPM para marcar el ritmo.");
         }
         self.decks[deck].synced ^= true;
         let on = self.decks[deck].synced;
@@ -395,10 +591,16 @@ impl App {
     }
 
     fn view(&self, deck: usize) -> View {
+        let state = &self.remote.shared.decks[deck];
+        let known = |v: f64| Some(v).filter(|v| *v >= 0.0);
         View {
             position: self.decks[deck].position,
-            cue: self.remote.shared.decks[deck].cue.get(),
             tempo: self.decks[deck].ratio,
+            cue: state.cue.get(),
+            hotcues: self.decks[deck].notes.hotcues,
+            region: self.region(deck),
+            loop_in: known(state.loop_in.get()),
+            ghost: known(state.ghost.get()),
         }
     }
 
@@ -474,6 +676,8 @@ impl App {
             let state = &self.remote.shared.decks[i];
             let (target, level) = (state.position.get(), state.level.get());
             let (tempo, synced) = (state.tempo.get(), state.synced.load(Relaxed));
+            let direction = if state.reverse.load(Relaxed) { -1.0 } else { 1.0 };
+            let region = self.region(i);
             let d = &mut self.decks[i];
             if synced && d.synced && master != Some(i) {
                 d.ratio = tempo;
@@ -481,8 +685,17 @@ impl App {
             let Some(track) = &d.track else { continue };
             let rate = track.sample_rate as f64;
             if playing {
-                d.position += rate * (d.ratio + d.nudge) * dt as f64;
-                let error = target - d.position;
+                d.position += rate * (d.ratio + d.nudge) * dt as f64 * direction;
+                let mut error = target - d.position;
+                if let Some([start, end]) = region.filter(|r| (r[0]..=r[1]).contains(&target)) {
+                    // Dentro de un bucle, el camino más corto puede pasar por la vuelta.
+                    let length = end - start;
+                    error -= (error / length).round() * length;
+                    if error.abs() < rate * 0.12 {
+                        d.position = start + (d.position + error * 0.12 - start).rem_euclid(length);
+                        error = 0.0;
+                    }
+                }
                 d.position += if error.abs() > rate * 0.12 { error } else { error * 0.12 };
             } else {
                 d.position = target;
@@ -533,45 +746,56 @@ impl eframe::App for App {
 
         let full = ui.max_rect();
         ui.painter().rect_filled(full, 0.0, theme::BACKGROUND);
-        let area = full.shrink(8.0);
+        let area = full.shrink(4.0);
         let decks = self.visible_decks();
         let four = decks.len() > 2;
 
         let row = |top: f32, height: f32| {
             Rect::from_min_size(pos2(area.left(), top), vec2(area.width(), height))
         };
-        let top = row(area.top(), 46.0);
+        let top = row(area.top(), 28.0);
         self.top_bar(ui, top);
 
         // Las ondas van dentro de cada plato o, si se prefiere, juntas una sobre
         // otra para comparar los golpes a la vista.
-        let mut y = top.bottom() + 6.0;
+        let mut y = top.bottom() + 4.0;
         let together = self.settings.waves_together;
         if together {
-            let height = if four { 52.0 } else { 78.0 };
+            let height = (area.height() * if four { 0.06 } else { 0.1 }).clamp(36.0, 96.0);
             let order: &[usize] = if four { &[2, 0, 1, 3] } else { &[0, 1] };
             for deck in order {
-                self.scrolling_wave(ui, row(y, height), *deck);
+                let rect = row(y, height);
+                self.scrolling_wave(ui, rect, *deck);
+                let at = rect.left_top() + vec2(8.0, 4.0);
+                ui.painter().text(at, egui::Align2::LEFT_TOP, theme::LETTER[*deck], theme::font(15.0), theme::DECK[*deck]);
                 y += height + 2.0;
             }
-            y += 6.0;
+            y += 2.0;
         }
 
         // Platos a los lados y mesa en el centro.
-        let main = row(y, if four && !together { 456.0 } else { 344.0 });
-        let mixer_width = if four { 392.0 } else { 232.0 };
+        let free = area.bottom() - y;
+        let height = match (four, together) {
+            (true, false) => (free * 0.64).clamp(492.0, 720.0),
+            (true, true) => 468.0,
+            (false, false) => (free * 0.46).clamp(340.0, 440.0),
+            (false, true) => 330.0,
+        };
+        const GAP: f32 = 3.0;
+        let main = row(y, height);
+        let mixer_width = (area.width() * 0.17).clamp(214.0, 280.0).round();
         let mixer = Rect::from_center_size(main.center(), vec2(mixer_width, main.height()));
         self.mixer(ui, mixer);
-        let side_width = (main.width() - mixer_width) / 2.0 - 8.0;
-        let deck_height = if four { (main.height() - 8.0) / 2.0 } else { main.height() };
+        let side_width = (main.width() - mixer_width) / 2.0 - GAP;
+        let deck_height = if four { (main.height() - GAP) / 2.0 } else { main.height() };
         for deck in decks {
             let x = if deck % 2 == 0 { main.left() } else { main.right() - side_width };
-            let y = main.top() + (deck / 2) as f32 * (deck_height + 8.0);
+            let y = main.top() + (deck / 2) as f32 * (deck_height + GAP);
             let rect = Rect::from_min_size(pos2(x, y), vec2(side_width, deck_height));
             self.deck(ui, rect, *deck);
         }
 
-        let browser = Rect::from_min_max(pos2(area.left(), main.bottom() + 8.0), area.max);
+        let browser = Rect::from_min_max(pos2(area.left(), main.bottom() + GAP), area.max);
         self.browser(ui, browser);
         self.sound_window(&ctx);
         self.help_window(&ctx);

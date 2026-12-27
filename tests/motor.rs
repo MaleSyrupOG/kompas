@@ -369,7 +369,23 @@ fn el_hilo_de_audio_no_reserva_ni_libera_memoria() {
         rig.remote.send(Command::Seek { deck, frame: 1000.0 });
         rig.remote.send(Command::Cue { deck, down: true });
     }
-    for _ in 0..50 {
+    for step in 0..60 {
+        for deck in 0..DECKS {
+            rig.remote.send(match step {
+                5 => Command::Trigger { deck, frame: 9000.0, end: None },
+                6 => Command::Play { deck, on: true },
+                10 => Command::Loop { deck, beats: Some(0.25) },
+                15 => Command::Key { deck, semitones: 3.0 },
+                20 => Command::Reverse { deck, on: true },
+                25 => Command::Jump { deck, beats: 1.0 },
+                30 => Command::Reverse { deck, on: false },
+                35 => Command::Loop { deck, beats: None },
+                40 => Command::Filter { deck, amount: 0.5 },
+                45 => Command::CuePlay { deck, down: true },
+                50 => Command::CuePlay { deck, down: false },
+                _ => continue,
+            });
+        }
         run(&mut rig.engine);
     }
     assert_eq!(measured, 0);
@@ -607,6 +623,350 @@ fn el_cue_se_ajusta_al_golpe() {
 }
 
 /// Cuánto procesador gasta mezclar cuatro platos. `cargo test --release -- --ignored --nocapture`
+/// Un plato a 120 BPM y 48 kHz: 24 000 muestras por golpe.
+const BEAT: f64 = 24_000.0;
+
+/// Golpe a golpe, el tono va subiendo de 100 en 100 Hz desde 400: así se oye en qué
+/// parte de la pista está.
+fn staircase(beats: usize) -> Arc<Track> {
+    let mut phase = 0.0;
+    let samples = (0..beats * BEAT as usize)
+        .map(|i| {
+            phase += (400.0 + 100.0 * (i / BEAT as usize) as f64) / RATE as f64;
+            [((2.0 * PI * phase).sin() * 0.5 * 32767.0) as i16; 2]
+        })
+        .collect();
+    Arc::new(Track::from_samples("escalera", samples, RATE))
+}
+
+fn rig_with(track: Arc<Track>) -> Rig {
+    let mut rig = Rig::new();
+    rig.load_with_grid(0, track, &grid(120.0, 0.0, RATE));
+    rig.remote.send(Command::Crossfader(0.0));
+    rig.remote.send(Command::Snap(true));
+    rig.remote.send(Command::Quantize(true));
+    rig
+}
+
+fn region(rig: &Rig) -> [f64; 2] {
+    rig.remote.shared.decks[0].region.each_ref().map(|v| v.get())
+}
+
+/// Mayor escalón entre muestras seguidas.
+fn steepest(audio: &[[f32; 2]]) -> f32 {
+    audio.windows(2).map(|w| (w[1][0] - w[0][0]).abs()).fold(0.0, f32::max)
+}
+
+#[test]
+fn el_bucle_se_repite_y_al_salir_sigue_la_pista() {
+    let mut rig = rig_with(staircase(40));
+    rig.play(0);
+    rig.render(2.1);
+    rig.remote.send(Command::Loop { deck: 0, beats: Some(4.0) });
+    rig.render(10.0);
+    assert_eq!(region(&rig), [4.0 * BEAT, 8.0 * BEAT]);
+    near(rig.position(0), 4.0 * BEAT + 0.2 * BEAT, 0.01);
+    // Primer golpe del bucle: el quinto de la pista, a 800 Hz.
+    near(amplitude(&rig.render(0.3), 800.0), 0.5, 0.02);
+    // La mitad y el doble conservan el principio.
+    rig.remote.send(Command::Loop { deck: 0, beats: Some(2.0) });
+    rig.render(3.0);
+    assert_eq!(region(&rig), [4.0 * BEAT, 6.0 * BEAT]);
+    near(rig.position(0), 4.8 * BEAT, 0.01);
+    rig.remote.send(Command::Loop { deck: 0, beats: None });
+    rig.render(3.0);
+    assert_eq!(region(&rig), [0.0, 0.0]);
+    near(rig.position(0), 10.8 * BEAT, 0.01);
+}
+
+#[test]
+fn los_bucles_suenan_seguidos_con_tono_conservado_y_sin_el() {
+    // Los bucles de 1/8 de golpe cortan la onda de 100 Hz a medio ciclo.
+    for keylock in [false, true] {
+        let mut rig = rig_with(tone(110.0, 30.0, RATE, 0.5));
+        rig.remote.send(Command::Keylock { deck: 0, on: keylock });
+        rig.remote.send(Command::Tempo { deck: 0, ratio: 1.05 });
+        rig.play(0);
+        rig.render(1.0);
+        let normal = steepest(&rig.render(0.5));
+        let mut out = Vec::new();
+        for beats in [Some(1.0), Some(0.125), Some(0.5), None, Some(4.0), Some(0.03125), None] {
+            rig.remote.send(Command::Loop { deck: 0, beats });
+            out.extend(rig.render(0.7));
+        }
+        let worst = steepest(&out);
+        assert!(worst < normal * 3.0, "tono {keylock}: escalón de {worst}, y lo normal es {normal}");
+        let quiet = out.chunks(960).map(|c| c.iter().fold(0.0f32, |a, s| a.max(s[0].abs()))).fold(1.0, f32::min);
+        assert!(quiet > 0.2, "tono {keylock}: hueco con un pico de {quiet}");
+    }
+}
+
+#[test]
+fn salir_de_un_bucle_corto_no_pierde_el_golpe() {
+    for (quantize, flux) in [(true, false), (false, true)] {
+        let mut rig = rig_with(staircase(60));
+        rig.remote.send(Command::Quantize(quantize));
+        rig.remote.send(Command::Flux { deck: 0, on: flux });
+        rig.play(0);
+        rig.render(2.05);
+        rig.remote.send(Command::Loop { deck: 0, beats: Some(0.125) });
+        rig.render(3.33);
+        rig.remote.send(Command::Loop { deck: 0, beats: None });
+        rig.render(1.0);
+        let without = 6.38 * RATE as f64;
+        let here = rig.position(0);
+        if flux {
+            near(here, without, 1.0);
+        } else {
+            let beats = (without - here) / BEAT;
+            near(beats, beats.round(), 0.001);
+            assert!(beats.round() >= 6.0, "no ha llegado a repetir");
+        }
+    }
+}
+
+#[test]
+fn el_bucle_manual_va_de_golpe_a_golpe() {
+    let mut rig = rig_with(staircase(40));
+    rig.play(0);
+    rig.render(1.04);
+    rig.remote.send(Command::LoopIn { deck: 0 });
+    rig.render(1.44);
+    rig.remote.send(Command::LoopOut { deck: 0 });
+    rig.render(0.01);
+    assert_eq!(region(&rig), [2.0 * BEAT, 5.0 * BEAT]);
+    rig.render(5.0);
+    assert!((2.0 * BEAT..5.0 * BEAT).contains(&rig.position(0)));
+}
+
+#[test]
+fn la_inversa_suena_hacia_atras() {
+    for ratio in [1.0, 1.05] {
+        let mut rig = rig_with(staircase(40));
+        rig.remote.send(Command::Tempo { deck: 0, ratio });
+        rig.play(0);
+        rig.render(5.0 / ratio);
+        rig.remote.send(Command::Reverse { deck: 0, on: true });
+        rig.render(3.1 / ratio);
+        near(rig.position(0), 1.9 * RATE as f64, 500.0);
+        // Cuarto golpe de la pista, a 700 Hz.
+        near(amplitude(&rig.render(0.3), 700.0), 0.5, 0.03);
+    }
+}
+
+#[test]
+fn al_quitar_la_inversa_sigue_por_donde_iria() {
+    let mut rig = rig_with(staircase(40));
+    rig.play(0);
+    rig.render(1.0);
+    rig.remote.send(Command::Reverse { deck: 0, on: true });
+    // Pasa del principio de la pista, pero no se para.
+    rig.render(1.7);
+    rig.remote.send(Command::Reverse { deck: 0, on: false });
+    rig.render(1.0);
+    near(rig.position(0), 3.7 * RATE as f64, 1.0);
+    near(amplitude(&rig.render(0.25), 1100.0), 0.5, 0.03);
+}
+
+#[test]
+fn los_puntos_guardados_saltan_a_tiempo() {
+    let mut rig = rig_with(staircase(40));
+    let press = |frame: f64, end| Command::Trigger { deck: 0, frame, end };
+    // Parado: suena mientras se mantiene y vuelve al punto.
+    rig.remote.send(press(10.0 * BEAT, None));
+    rig.render(0.4);
+    assert!(rig.playing(0));
+    rig.remote.send(Command::Release { deck: 0 });
+    rig.render(0.1);
+    assert!(!rig.playing(0));
+    assert_eq!(rig.position(0), 10.0 * BEAT);
+    // Con PLAY mientras se mantiene, sigue.
+    rig.remote.send(press(10.0 * BEAT, None));
+    rig.render(0.4);
+    rig.play(0);
+    rig.remote.send(Command::Release { deck: 0 });
+    rig.render(0.2);
+    assert!(rig.playing(0));
+
+    // Sonando: pulsado 0,2 golpes tarde, entra 0,2 golpes después del punto.
+    rig.remote.send(press(20.0 * BEAT, None));
+    rig.remote.send(Command::Release { deck: 0 });
+    rig.render(0.5);
+    near(rig.position(0), 21.2 * BEAT, 1.0);
+    // Uno guardado como bucle, se repite.
+    rig.remote.send(press(4.0 * BEAT, Some(6.0 * BEAT)));
+    rig.remote.send(Command::Release { deck: 0 });
+    rig.render(4.0);
+    near(rig.position(0), 4.2 * BEAT, 1.0);
+    // Con flux, al soltar vuelve a la pista.
+    rig.remote.send(Command::Loop { deck: 0, beats: None });
+    rig.remote.send(Command::Flux { deck: 0, on: true });
+    rig.remote.send(press(30.0 * BEAT, None));
+    rig.render(1.0);
+    near(rig.position(0), 32.2 * BEAT, 1.0);
+    rig.remote.send(Command::Release { deck: 0 });
+    rig.render(0.5);
+    near(rig.position(0), 7.2 * BEAT, 1.0);
+}
+
+#[test]
+fn saltar_golpes_y_mover_el_bucle() {
+    let mut rig = rig_with(staircase(80));
+    rig.remote.send(Command::Jump { deck: 0, beats: 8.0 });
+    rig.render(0.01);
+    near(rig.position(0), 8.0 * BEAT, 0.01);
+    rig.play(0);
+    rig.render(0.35);
+    rig.remote.send(Command::Jump { deck: 0, beats: 32.0 });
+    rig.render(0.01);
+    near(rig.position(0), 40.72 * BEAT, 0.01);
+    rig.remote.send(Command::Loop { deck: 0, beats: Some(4.0) });
+    rig.remote.send(Command::Jump { deck: 0, beats: -16.0 });
+    rig.render(0.01);
+    assert_eq!(region(&rig), [25.0 * BEAT, 29.0 * BEAT]);
+    near(rig.position(0), 24.74 * BEAT, 0.01);
+    // Más atrás de lo que hay: vuelve cerca del principio sin perder el golpe.
+    rig.remote.send(Command::Loop { deck: 0, beats: None });
+    rig.remote.send(Command::Jump { deck: 0, beats: -64.0 });
+    rig.render(0.01);
+    near(rig.position(0), 0.76 * BEAT, 0.01);
+}
+
+#[test]
+fn los_demas_platos_no_notan_los_bucles_ni_la_inversa_del_maestro() {
+    for flux in [false, true] {
+        let g = grid(120.0, 0.0, RATE);
+        let mut rig = rig_with(staircase(200));
+        rig.load_with_grid(1, staircase(200), &g);
+        rig.remote.send(Command::Flux { deck: 0, on: flux });
+        rig.play(0);
+        rig.render(1.3);
+        rig.sync(1);
+        rig.play(1);
+        rig.render(1.0);
+        let before = rig.position(1);
+        let mut seconds = 0.0;
+        for command in [
+            Command::Loop { deck: 0, beats: Some(0.125) },
+            Command::Loop { deck: 0, beats: None },
+            Command::Reverse { deck: 0, on: true },
+            Command::Reverse { deck: 0, on: false },
+            Command::Loop { deck: 0, beats: Some(0.75) },
+            Command::Loop { deck: 0, beats: None },
+        ] {
+            rig.remote.send(command);
+            rig.render(1.37);
+            seconds += 1.37;
+        }
+        // Ni una corrección: el plato B ha avanzado justo lo que ha durado todo.
+        near(rig.position(1) - before, seconds * RATE as f64, 2.0);
+        let gap = (rig.position(0) - rig.position(1)) / BEAT;
+        near(gap, gap.round(), 0.001);
+    }
+}
+
+#[test]
+fn cup_vuelve_al_punto_y_suena_al_soltar() {
+    let mut rig = rig_with(staircase(40));
+    rig.play(0);
+    rig.render(3.0);
+    rig.remote.send(Command::CuePlay { deck: 0, down: true });
+    rig.render(0.5);
+    assert!(!rig.playing(0));
+    assert_eq!(rig.position(0), 0.0);
+    rig.remote.send(Command::CuePlay { deck: 0, down: false });
+    rig.render(1.0);
+    near(rig.position(0), 2.0 * BEAT, 0.01);
+}
+
+#[test]
+fn key_cambia_el_tono_sin_cambiar_el_tempo() {
+    let mut rig = rig_with(tone(440.0, 20.0, RATE, 0.5));
+    rig.play(0);
+    rig.render(0.5);
+    for (semitones, hz) in [(12.0, 880.0), (-5.0, 440.0 * 2f64.powf(-5.0 / 12.0)), (0.0, 440.0)] {
+        rig.remote.send(Command::Key { deck: 0, semitones });
+        rig.render(0.5);
+        near(amplitude(&rig.render(0.5), hz), 0.5, 0.05);
+    }
+    near(rig.position(0), 3.5 * RATE as f64, 1.0);
+    // Sin conservar el tono, KEY no hace nada.
+    rig.remote.send(Command::Key { deck: 0, semitones: 7.0 });
+    rig.remote.send(Command::Keylock { deck: 0, on: false });
+    rig.render(0.5);
+    near(amplitude(&rig.render(0.5), 440.0), 0.5, 0.02);
+}
+
+#[test]
+fn el_filtro_quita_agudos_o_graves_y_en_el_centro_no_toca_nada() {
+    let level = |hz: f64, amount: f32, on: bool| {
+        let mut rig = rig_with(tone(hz, 5.0, RATE, 0.4));
+        rig.remote.send(Command::Filter { deck: 0, amount });
+        rig.remote.send(Command::FilterOn { deck: 0, on });
+        rig.play(0);
+        amplitude(&rig.settled(), hz)
+    };
+    near(level(1000.0, 0.0, true), 0.4, 0.005);
+    near(level(1000.0, -1.0, false), 0.4, 0.005);
+    assert!(level(1000.0, -1.0, true) < 0.001);
+    assert!(level(200.0, 1.0, true) < 0.001);
+    near(level(60.0, -0.5, true), 0.4, 0.03);
+    near(level(9000.0, 0.5, true), 0.4, 0.03);
+
+    // Girarlo de golpe de un lado a otro no da chasquidos.
+    let mut rig = rig_with(tone(300.0, 9.0, RATE, 0.3));
+    rig.remote.send(Command::FilterOn { deck: 0, on: true });
+    rig.play(0);
+    let normal = steepest(&rig.render(0.3));
+    let mut out = Vec::new();
+    for amount in [-0.6, 0.5, 0.0, -0.8, 0.02, 0.7, -0.01] {
+        rig.remote.send(Command::Filter { deck: 0, amount });
+        out.extend(rig.render(0.2));
+    }
+    let worst = steepest(&out);
+    assert!(worst < normal * 4.0, "escalón de {worst}, y lo normal es {normal}");
+}
+
+#[test]
+fn el_reloj_propio_releva_al_maestro_y_manda_sobre_los_platos() {
+    let mut rig = rig_with(staircase(200));
+    let other = grid(126.0, 0.2, RATE);
+    rig.load_with_grid(1, clicks(&other, 60.0, RATE, 900.0), &other);
+    rig.play(0);
+    rig.render(1.27);
+    rig.sync(1);
+    rig.play(1);
+    rig.render(2.0);
+    rig.remote.send(Command::Clock(true));
+    rig.sync(0);
+    let before = rig.position(0);
+    rig.render(2.0);
+    // El relevo no mueve a nadie.
+    assert_eq!(rig.remote.shared.master.load(Relaxed), DECKS);
+    near(rig.position(0) - before, 2.0 * RATE as f64, 2.0);
+    rig.remote.send(Command::ClockTempo(123.0));
+    rig.render(3.0);
+    near(rig.tempo(0), 123.0 / 120.0, 1e-9);
+    near(rig.tempo(1), 123.0 / 126.0, 1e-9);
+    let gap = rig.position(0) / BEAT - other.beat_at(rig.position(1));
+    near(gap, gap.round(), 0.003);
+}
+
+#[test]
+fn sin_auto_el_maestro_no_cambia_solo() {
+    let g = grid(120.0, 0.0, RATE);
+    let mut rig = rig_with(staircase(60));
+    rig.load_with_grid(1, staircase(60), &g);
+    rig.remote.send(Command::AutoMaster(false));
+    rig.remote.send(Command::Master { deck: 0 });
+    rig.play(1);
+    rig.render(0.5);
+    assert_eq!(rig.remote.shared.master.load(Relaxed), 0);
+    rig.remote.send(Command::AutoMaster(true));
+    rig.render(0.5);
+    assert_eq!(rig.remote.shared.master.load(Relaxed), 1);
+}
+
 #[test]
 #[ignore = "medición, no comprobación"]
 fn rendimiento() {

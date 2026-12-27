@@ -1,4 +1,4 @@
-//! Lo que Kompas recuerda de cada pista: de momento, la rejilla retocada a mano.
+//! Lo que Kompas recuerda de cada pista: la rejilla retocada a mano y los puntos guardados.
 //!
 //! Se guarda aparte, sin tocar nunca el archivo de música. La clave sale del
 //! contenido, así que mover o cambiar de nombre el archivo no pierde los retoques.
@@ -29,36 +29,74 @@ fn file(key: &str) -> Option<PathBuf> {
     Some(settings::folder()?.join("pistas").join(format!("{key}.txt")))
 }
 
-pub fn load_grid(key: &str) -> Option<Grid> {
-    parse(&std::fs::read_to_string(file(key)?).ok()?)
+/// Puntos guardados por pista.
+pub const SLOTS: usize = 8;
+
+/// Punto guardado, en muestras. Con final, es un bucle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hotcue {
+    pub frame: f64,
+    pub end: Option<f64>,
 }
 
-pub fn save_grid(key: &str, grid: &Grid) {
-    if let Some(path) = file(key) {
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Notes {
+    /// Solo si se ha retocado: la detectada se vuelve a calcular.
+    pub grid: Option<Grid>,
+    pub hotcues: [Option<Hotcue>; SLOTS],
+}
+
+impl Notes {
+    pub fn load(key: &str) -> Self {
+        let text = file(key).and_then(|path| std::fs::read_to_string(path).ok());
+        text.map_or_else(Self::default, |t| Self::parse(&t))
+    }
+
+    /// Si no se puede escribir, los cambios duran hasta cerrar la aplicación.
+    pub fn save(&self, key: &str) {
+        let Some(path) = file(key) else { return };
+        if *self == Self::default() {
+            let _ = std::fs::remove_file(path);
+            return;
+        }
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        let _ = std::fs::write(path, to_text(grid));
+        let _ = std::fs::write(path, self.to_text());
     }
-}
 
-/// Olvida los retoques para volver a la rejilla detectada.
-pub fn forget_grid(key: &str) {
-    if let Some(path) = file(key) {
-        let _ = std::fs::remove_file(path);
+    fn to_text(&self) -> String {
+        let markers = self.grid.iter().flat_map(|g| g.markers());
+        let mut text: String = markers.map(|m| format!("golpe={} {}\n", m.frame, m.beat)).collect();
+        for (slot, cue) in self.hotcues.iter().enumerate() {
+            if let Some(Hotcue { frame, end }) = cue {
+                let end = end.map_or(String::new(), |e| format!(" {e}"));
+                text += &format!("punto={} {frame}{end}\n", slot + 1);
+            }
+        }
+        text
     }
-}
 
-fn to_text(grid: &Grid) -> String {
-    grid.markers().iter().map(|m| format!("golpe={} {}\n", m.frame, m.beat)).collect()
-}
-
-fn parse(text: &str) -> Option<Grid> {
-    let marker = |line: &str| {
-        let (frame, beat) = line.strip_prefix("golpe=")?.split_once(' ')?;
-        Some(Marker { frame: frame.parse().ok()?, beat: beat.trim().parse().ok()? })
-    };
-    Grid::from_markers(text.lines().filter_map(marker).collect())
+    fn parse(text: &str) -> Self {
+        let mut notes = Self::default();
+        let mut markers = Vec::new();
+        for (name, value) in text.lines().filter_map(|l| l.split_once('=')) {
+            let Ok(numbers) = value.split_whitespace().map(str::parse).collect::<Result<Vec<f64>, _>>() else {
+                continue;
+            };
+            match (name, numbers.as_slice()) {
+                ("golpe", &[frame, beat]) => markers.push(Marker { frame, beat }),
+                ("punto", &[slot, frame, ref rest @ ..]) if slot >= 1.0 && frame >= 0.0 => {
+                    if let Some(place) = notes.hotcues.get_mut(slot as usize - 1) {
+                        *place = Some(Hotcue { frame, end: rest.first().copied().filter(|e| *e > frame) });
+                    }
+                }
+                _ => {}
+            }
+        }
+        notes.grid = Grid::from_markers(markers);
+        notes
+    }
 }
 
 #[cfg(test)]
@@ -66,10 +104,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn la_rejilla_se_recupera_igual() {
-        let grid = Grid::constant(1234.567, 21_533.203_125).shifted(0.1);
-        assert_eq!(parse(&to_text(&grid)), Some(grid));
-        assert_eq!(parse("golpe=1 x\nnada\n"), None);
+    fn se_recupera_igual() {
+        let mut notes = Notes { grid: Some(Grid::constant(1234.567, 21_533.203_125).shifted(0.1)), ..Notes::default() };
+        notes.hotcues[0] = Some(Hotcue { frame: 0.0, end: None });
+        notes.hotcues[7] = Some(Hotcue { frame: 100.25, end: Some(200.5) });
+        assert_eq!(Notes::parse(&notes.to_text()), notes);
+        assert_eq!(Notes::parse("golpe=1 x\nnada\npunto=9 5\npunto=0 5\npunto=\n"), Notes::default());
     }
 
     #[test]

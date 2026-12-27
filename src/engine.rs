@@ -12,7 +12,7 @@ use std::sync::{
 use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::{
-    dsp::{Eq3, Frame, Interpolator, Limiter, Smooth},
+    dsp::{Eq3, Frame, Interpolator, Limiter, Smooth, Sweep},
     grid::Grid,
     stretch::{Planar, Stretcher},
     track::Track,
@@ -53,21 +53,53 @@ pub enum Command {
     Play { deck: usize, on: bool },
     /// Pulsar (`true`) y soltar (`false`) el botón CUE.
     Cue { deck: usize, down: bool },
+    /// Pulsar vuelve al punto CUE y espera; al soltar, suena desde ahí.
+    CuePlay { deck: usize, down: bool },
     /// Posición en muestras de la pista.
     Seek { deck: usize, frame: f64 },
     /// Velocidad: 1.0 es la original. En un plato que sigue a otro, lo suelta.
     Tempo { deck: usize, ratio: f64 },
     /// Mantiene el tono al cambiar la velocidad.
     Keylock { deck: usize, on: bool },
+    /// Sube o baja el tono, en semitonos. Solo si se conserva el tono.
+    Key { deck: usize, semitones: f64 },
     /// Sigue el tempo y los golpes del plato maestro.
     Sync { deck: usize, on: bool },
     Master { deck: usize },
-    /// Los puntos CUE se fijan en el golpe más cercano.
+    /// Cuando el maestro calla, pasa a otro plato que esté sonando.
+    AutoMaster(bool),
+    /// El tempo lo marca un reloj propio en vez de un plato.
+    Clock(bool),
+    /// Tempo del reloj, en golpes por minuto.
+    ClockTempo(f64),
+    /// Avanza o retrocede ese número de golpes. Con un bucle activo, lo mueve entero.
+    Jump { deck: usize, beats: f64 },
+    /// `Some`: repite ese número de golpes desde aquí o, si ya hay un bucle, le
+    /// cambia la longitud. `None`: sale del bucle.
+    Loop { deck: usize, beats: Option<f64> },
+    /// Marca aquí el principio de un bucle.
+    LoopIn { deck: usize },
+    /// Cierra aquí el bucle y empieza a repetirlo.
+    LoopOut { deck: usize },
+    /// Pulsar un punto guardado; `end` si es un bucle. Parado, suena hasta [`Command::Release`].
+    Trigger { deck: usize, frame: f64, end: Option<f64> },
+    /// Soltar el punto guardado.
+    Release { deck: usize },
+    /// Suena hacia atrás. Al quitarlo, la pista sigue por donde iría.
+    Reverse { deck: usize, on: bool },
+    /// Al terminar un bucle o soltar un punto, la pista sigue por donde iría sin ellos.
+    Flux { deck: usize, on: bool },
+    /// Los puntos CUE y los bucles se fijan en el golpe más cercano.
     Snap(bool),
+    /// Los saltos no pierden el compás.
+    Quantize(bool),
     /// Empujón momentáneo que se suma a la velocidad.
     Nudge { deck: usize, amount: f64 },
     Gain { deck: usize, gain: f32 },
     Eq { deck: usize, band: Band, gain: f32 },
+    /// De -1 (solo graves) a 1 (solo agudos). En 0 no filtra.
+    Filter { deck: usize, amount: f32 },
+    FilterOn { deck: usize, on: bool },
     Volume { deck: usize, gain: f32 },
     Assign { deck: usize, side: Side },
     Monitor { deck: usize, on: bool },
@@ -115,6 +147,14 @@ pub struct DeckState {
     pub synced: AtomicBool,
     /// Distancia al golpe del maestro, de -0,5 a 0,5 golpes. Positiva si va atrasado.
     pub phase: AtomicF32,
+    pub reverse: AtomicBool,
+    pub flux: AtomicBool,
+    /// Principio y final del bucle activo. Iguales si no hay ninguno.
+    pub region: [AtomicF64; 2],
+    /// Principio de un bucle sin cerrar; negativo si no hay.
+    pub loop_in: AtomicF64,
+    /// Por dónde iría la pista sin el bucle o la inversa; negativo si no se sigue.
+    pub ghost: AtomicF64,
     /// Pico del canal en el último bloque, antes del volumen.
     pub level: AtomicF32,
 }
@@ -124,6 +164,8 @@ pub struct Shared {
     pub decks: [DeckState; DECKS],
     /// Plato que marca el tempo; `DECKS` si no hay ninguno.
     pub master: AtomicUsize,
+    /// Tempo del reloj propio; 0 si no marca el ritmo.
+    pub clock: AtomicF64,
     pub master_level: [AtomicF32; 2],
     /// Ganancia del limitador: por debajo de 1 está actuando.
     pub limiter: AtomicF32,
@@ -164,10 +206,10 @@ impl Remote {
 
 /// El motor avanza de tramo en tramo; las velocidades se revisan al empezar cada uno.
 const SLICE: usize = 128;
-const FADE_OUT: u32 = 256;
-const FADE_IN: u32 = 64;
+const FADE_OUT: usize = 256;
+const FADE_IN: usize = 64;
 /// Fundido al pasar de conservar el tono a no hacerlo, o al revés.
-const FADE_MODE: u32 = 512;
+const FADE_MODE: usize = 512;
 /// Por debajo de esta diferencia de velocidad, el cambio de tono no se oye.
 const PLAIN: f64 = 0.001;
 /// Margen de velocidad en el que se conserva el tono.
@@ -178,10 +220,76 @@ fn wrap(beats: f64) -> f64 {
     beats - beats.round()
 }
 
+/// Trozo de la pista que se repite, en muestras.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Region {
+    start: f64,
+    end: f64,
+}
+
+/// Muestras de pista en las que el final de un bucle se funde con su principio.
+const SEAM: f64 = 96.0;
+/// Un bucle más corto que esto ya no es un ritmo, sino un zumbido.
+const SHORTEST: f64 = 256.0;
+
+impl Region {
+    fn length(&self) -> f64 {
+        self.end - self.start
+    }
+
+    fn seam(&self) -> f64 {
+        SEAM.min(self.length() / 4.0)
+    }
+
+    /// Lleva un punto que ya ha pasado del final (o del principio, si va hacia
+    /// atrás) a su sitio dentro del bucle.
+    fn wrap(&self, frame: f64, direction: f64) -> f64 {
+        let past = if direction > 0.0 { frame >= self.end } else { frame < self.start };
+        if past { self.start + (frame - self.start).rem_euclid(self.length()) } else { frame }
+    }
+
+    /// Distancia hasta la costura, en el sentido de la marcha. Negativa si ya ha entrado en ella.
+    fn ahead(&self, frame: f64, direction: f64) -> f64 {
+        let edge = if direction > 0.0 { self.end - self.seam() - frame } else { frame - self.start - self.seam() };
+        edge - 1.0
+    }
+
+    /// Lee un punto. Antes de volver al principio mezcla lo que sonaba justo antes
+    /// de él, así que la vuelta no se nota.
+    fn read(&self, track: &Track, interp: &Interpolator, frame: f64, direction: f64) -> Frame {
+        let at = self.wrap(frame, direction);
+        let here = interp.read(&track.samples, at);
+        let seam = self.seam();
+        let left = if direction > 0.0 { self.end - at } else { at - self.start };
+        if left >= seam || left < 0.0 {
+            return here;
+        }
+        let other = interp.read(&track.samples, at - self.length() * direction);
+        let g = (left / seam) as f32;
+        [0, 1].map(|c| here[c] * g + other[c] * (1.0 - g))
+    }
+}
+
+/// Cómo empieza a leer un lector.
+#[derive(Clone, Copy)]
+struct Start {
+    position: f64,
+    /// 1 hacia delante, -1 hacia atrás.
+    direction: f64,
+    region: Option<Region>,
+    speed: f64,
+    /// Muestras de pista por muestra de tarjeta.
+    ratio: f64,
+    stretched: bool,
+    semitones: f64,
+}
+
 /// Lee la pista desde un punto, conservando el tono o no.
 struct Reader {
     /// Lo que se está oyendo.
     position: f64,
+    direction: f64,
+    region: Option<Region>,
     stretched: bool,
     /// Hasta dónde se ha entregado pista a la biblioteca, que necesita ir por delante.
     fed: f64,
@@ -197,6 +305,8 @@ impl Reader {
         let planar = |n: usize| [vec![0.0; n], vec![0.0; n]];
         Self {
             position: 0.0,
+            direction: 1.0,
+            region: None,
             stretched: false,
             fed: 0.0,
             input: planar(longest),
@@ -205,68 +315,109 @@ impl Reader {
         }
     }
 
-    /// Copia `count` muestras de la pista, a la frecuencia de la tarjeta, desde `from`.
+    /// Entrega a la biblioteca las `count` muestras que siguen a `from`, a la frecuencia de la tarjeta.
     fn fetch(&mut self, track: &Track, interp: &Interpolator, from: f64, ratio: f64, count: usize) {
         let [left, right] = &mut self.input;
+        let step = ratio * self.direction;
         for (i, (l, r)) in left.iter_mut().zip(right).take(count).enumerate() {
-            [*l, *r] = interp.read(&track.samples, from + i as f64 * ratio);
+            let at = from + i as f64 * step;
+            [*l, *r] = match &self.region {
+                Some(region) => region.read(track, interp, at, self.direction),
+                None => interp.read(&track.samples, at),
+            };
         }
     }
 
-    /// Se prepara para sonar desde `position`. `ratio`: muestras de pista por muestra de tarjeta.
-    fn begin(&mut self, track: &Track, interp: &Interpolator, position: f64, speed: f64, ratio: f64, stretched: bool) {
-        self.position = position;
-        self.stretched = stretched;
+    fn begin(&mut self, track: &Track, interp: &Interpolator, start: Start) {
+        let Start { position, direction, region, speed, ratio, stretched, semitones } = start;
+        (self.position, self.direction, self.region, self.stretched) = (position, direction, region, stretched);
         if !stretched {
             return;
         }
+        self.stretch.set_key(semitones);
         // Arranca un poco antes y descarta ese trozo: así el primer golpe sale entero.
         let (warmup, skip) = (self.stretch.warmup, self.stretch.output_latency);
-        self.fed = position + self.stretch.input_latency as f64 * ratio;
-        self.fetch(track, interp, self.fed - warmup as f64 * ratio, ratio, warmup);
+        let step = ratio * direction;
+        self.fed = position + self.stretch.input_latency as f64 * step;
+        self.fetch(track, interp, self.fed - warmup as f64 * step, ratio, warmup);
         self.stretch.start(&self.input, warmup, speed);
         let count = (skip as f64 * speed).round() as usize;
         self.fetch(track, interp, self.fed, ratio, count);
         self.stretch.process(&self.input, count, &mut self.output, skip);
-        self.fed += count as f64 * ratio;
+        self.fed += count as f64 * step;
     }
 
     fn render(&mut self, track: &Track, interp: &Interpolator, speed: f64, ratio: f64, out: &mut [Frame]) {
-        let step = speed * ratio;
-        if !self.stretched {
-            for slot in out {
-                *slot = interp.read(&track.samples, self.position);
-                self.position += step;
+        let step = speed * ratio * self.direction;
+        if self.stretched {
+            self.position += step * out.len() as f64;
+            let ahead = self.stretch.input_latency as f64 + self.stretch.output_latency as f64 * speed;
+            let wanted = ((self.position - self.fed) * self.direction + ahead * ratio) / ratio;
+            let count = (wanted.round().max(0.0) as usize).min(self.input[0].len());
+            self.fetch(track, interp, self.fed, ratio, count);
+            self.fed += count as f64 * ratio * self.direction;
+            self.stretch.process(&self.input, count, &mut self.output, out.len());
+            for (i, slot) in out.iter_mut().enumerate() {
+                *slot = [self.output[0][i], self.output[1][i]];
             }
-            return;
+        } else {
+            match self.region {
+                Some(region) => {
+                    for (i, slot) in out.iter_mut().enumerate() {
+                        *slot = region.read(track, interp, self.position + i as f64 * step, self.direction);
+                    }
+                }
+                None => {
+                    for (i, slot) in out.iter_mut().enumerate() {
+                        *slot = interp.read(&track.samples, self.position + i as f64 * step);
+                    }
+                }
+            }
+            self.position += step * out.len() as f64;
         }
-        self.position += step * out.len() as f64;
-        let ahead = self.stretch.input_latency as f64 + self.stretch.output_latency as f64 * speed;
-        let wanted = (self.position + ahead * ratio - self.fed) / ratio;
-        let count = (wanted.round().max(0.0) as usize).min(self.input[0].len());
-        self.fetch(track, interp, self.fed, ratio, count);
-        self.fed += count as f64 * ratio;
-        self.stretch.process(&self.input, count, &mut self.output, out.len());
-        for (i, slot) in out.iter_mut().enumerate() {
-            *slot = [self.output[0][i], self.output[1][i]];
+        if let Some(region) = self.region {
+            let position = region.wrap(self.position, self.direction);
+            self.fed += position - self.position;
+            self.position = position;
         }
+    }
+
+    /// Si ya ha leído parte de la vuelta de un bucle, no puede cambiarlo sin empezar otra vez.
+    fn committed(&self, region: Option<Region>) -> bool {
+        let edge = if self.stretched { self.fed } else { self.position };
+        [self.region, region].into_iter().flatten().any(|r| r.ahead(edge, self.direction) < 0.0)
     }
 }
 
 struct Deck {
     track: Option<Arc<Track>>,
     grid: Option<Arc<Grid>>,
-    /// El que suena y el que se apaga tras parar o saltar, para evitar chasquidos.
-    readers: [Reader; 2],
-    active: usize,
-    tail: (u32, u32),
-    fade_in: (u32, u32),
+    reader: Reader,
+    /// Lo que queda por oír de lo que sonaba antes de parar o saltar, apagándose.
+    /// Evita chasquidos.
+    fading: [Frame; FADE_MODE],
+    fading_left: usize,
+    /// Muestras que faltan para sonar a pleno volumen, y las que había al empezar.
+    fade_in: (usize, usize),
     cue: f64,
     playing: bool,
     previewing: bool,
+    /// Adónde vuelve al soltar el botón que lo hace sonar.
+    home: f64,
+    region: Option<Region>,
+    loop_in: Option<f64>,
+    reverse: bool,
+    flux: bool,
+    /// Se mantiene pulsado un punto guardado mientras suena.
+    held: bool,
+    /// Por dónde iría la pista sin bucles, puntos ni inversa. Solo con flux.
+    ghost: Option<f64>,
+    /// Cuenta de golpes que no se detiene en los bucles ni en la inversa.
+    clock: f64,
     tempo: f64,
     nudge: f64,
     keylock: bool,
+    key: f64,
     synced: bool,
     /// Desfase con el maestro que se ha dejado a propósito con los empujones.
     offset: f64,
@@ -277,6 +428,7 @@ struct Deck {
     ratio: f64,
     eq: Eq3,
     bands: [Smooth; 3],
+    filter: Sweep,
     gain: Smooth,
     volume: Smooth,
     fader: Smooth,
@@ -295,16 +447,25 @@ impl Deck {
         Self {
             track: None,
             grid: None,
-            readers: [Reader::new(rate), Reader::new(rate)],
-            active: 0,
-            tail: (0, FADE_OUT),
+            reader: Reader::new(rate),
+            fading: [[0.0; 2]; FADE_MODE],
+            fading_left: 0,
             fade_in: (0, FADE_IN),
             cue: 0.0,
             playing: false,
             previewing: false,
+            home: 0.0,
+            region: None,
+            loop_in: None,
+            reverse: false,
+            flux: false,
+            held: false,
+            ghost: None,
+            clock: 0.0,
             tempo: 1.0,
             nudge: 0.0,
             keylock: true,
+            key: 0.0,
             synced: false,
             offset: 0.0,
             phase: 0.0,
@@ -312,6 +473,7 @@ impl Deck {
             ratio: 1.0,
             eq: Eq3::new(rate as f64),
             bands: [Smooth::new(1.0, rate); 3],
+            filter: Sweep::new(rate),
             gain: Smooth::new(1.0, rate),
             volume: Smooth::new(1.0, rate),
             fader: Smooth::new(1.0, rate),
@@ -323,11 +485,11 @@ impl Deck {
     }
 
     fn position(&self) -> f64 {
-        self.readers[self.active].position
+        self.reader.position
     }
 
     fn set_position(&mut self, frame: f64) {
-        self.readers[self.active].position = frame;
+        self.reader.position = frame;
     }
 
     fn length(&self) -> f64 {
@@ -336,50 +498,268 @@ impl Deck {
 
     /// Conserva el tono solo si hace falta. El margen evita que cambie sin parar.
     fn wants_stretch(&self) -> bool {
-        let margin = if self.readers[self.active].stretched { PLAIN } else { PLAIN * 2.0 };
-        self.keylock && (self.speed - 1.0).abs() > margin && STRETCH_RANGE.contains(&self.speed)
+        let margin = if self.reader.stretched { PLAIN } else { PLAIN * 2.0 };
+        let altered = self.key != 0.0 || (self.speed - 1.0).abs() > margin;
+        self.keylock && altered && STRETCH_RANGE.contains(&self.speed)
     }
 
-    /// Empieza a leer desde `frame` con el otro lector y deja que el actual se apague.
-    fn switch(&mut self, interp: &Interpolator, frame: f64, fade_in: u32, fade_out: u32) {
+    fn direction(&self) -> f64 {
+        if self.reverse { -1.0 } else { 1.0 }
+    }
+
+    /// Duración de un golpe. Sin rejilla se cuenta a 120 BPM.
+    fn beat_length(&self, frame: f64) -> f64 {
+        let rate = self.track.as_ref().map_or(44_100, |t| t.sample_rate);
+        self.grid.as_ref().map_or(rate as f64 / 2.0, |g| g.beat_length(frame))
+    }
+
+    /// Punto que está `beats` golpes después de `frame`.
+    fn after(&self, frame: f64, beats: f64) -> f64 {
+        match &self.grid {
+            Some(grid) => grid.frame_at(grid.beat_at(frame) + beats),
+            None => frame + beats * self.beat_length(frame),
+        }
+    }
+
+    /// La pista no avanza en línea recta: hay que contar los golpes aparte.
+    fn detoured(&self) -> bool {
+        self.region.is_some() || self.reverse || (self.held && self.ghost.is_some())
+    }
+
+    /// Golpe en el que está, como si nunca se hubiera desviado.
+    fn beat(&self) -> Option<f64> {
+        let grid = self.grid.as_ref()?;
+        Some(if self.playing && self.detoured() { self.clock } else { grid.beat_at(self.position()) })
+    }
+
+    /// El punto más cercano a `frame` que cae a tiempo con lo que está sonando.
+    fn in_time(&self, frame: f64) -> f64 {
+        let (Some(grid), Some(beat)) = (self.grid.as_ref().filter(|_| self.playing && !self.previewing), self.beat())
+        else {
+            return frame;
+        };
+        let length = grid.beat_length(frame);
+        let target = frame + wrap(beat - grid.beat_at(frame)) * length;
+        if target < 0.0 { target + length } else { target }
+    }
+
+    /// Corta lo que se estuviera apagando.
+    fn quiet(&mut self) {
+        self.fading.fill([0.0; 2]);
+        self.fading_left = 0;
+    }
+
+    /// Sube el volumen poco a poco tras empezar a sonar.
+    fn ease_in(&mut self, out: &mut [Frame]) {
+        let (left, total) = &mut self.fade_in;
+        for slot in out.iter_mut().take(*left) {
+            let g = 1.0 - *left as f32 / *total as f32;
+            *slot = slot.map(|v| v * g);
+            *left -= 1;
+        }
+    }
+
+    /// Guarda las próximas `length` muestras de lo que suena, cada vez más bajas, y
+    /// deja el lector libre.
+    fn let_go(&mut self, interp: &Interpolator, length: usize) {
+        let Some(track) = self.track.clone().filter(|_| self.playing) else { return };
+        let mut old = [[0.0; 2]; FADE_MODE];
+        for part in old[..length].chunks_mut(SLICE) {
+            self.reader.render(&track, interp, self.speed, self.ratio, part);
+            self.ease_in(part);
+        }
+        for (i, (slot, old)) in self.fading.iter_mut().zip(&old[..length]).enumerate() {
+            let g = 1.0 - i as f32 / length as f32;
+            *slot = [slot[0] + old[0] * g, slot[1] + old[1] * g];
+        }
+        self.fading_left = self.fading_left.max(length);
+    }
+
+    /// Empieza a leer desde `frame` y deja que lo que sonaba se apague.
+    fn switch(&mut self, interp: &Interpolator, frame: f64, fade_in: usize, fade_out: usize) {
+        self.let_go(interp, fade_out);
         let Some(track) = &self.track else { return };
-        let stretched = self.wants_stretch();
-        self.active = 1 - self.active;
-        self.readers[self.active].begin(track, interp, frame, self.speed, self.ratio, stretched);
+        let start = Start {
+            position: frame,
+            direction: self.direction(),
+            region: self.region,
+            speed: self.speed,
+            ratio: self.ratio,
+            stretched: self.wants_stretch(),
+            semitones: self.key,
+        };
+        self.reader.begin(track, interp, start);
         self.fade_in = (fade_in, fade_in);
-        self.tail = (fade_out, fade_out.max(1));
     }
 
     fn start(&mut self, interp: &Interpolator) {
         if !self.playing && self.track.is_some() {
-            // Si el sonido anterior aún se apaga, sigue haciéndolo por su cuenta.
-            let left = self.tail;
-            self.switch(interp, self.position(), FADE_IN, 0);
-            if left.0 > 0 {
-                self.tail = (0, 1);
-            }
+            self.clock = self.beat().unwrap_or(0.0);
+            self.switch(interp, self.position(), FADE_IN, FADE_OUT);
             self.playing = true;
         }
     }
 
-    fn stop(&mut self) {
-        if self.playing {
-            // El lector que sonaba se apaga; el otro se queda quieto en el mismo punto.
-            let position = self.position();
-            self.active = 1 - self.active;
-            self.set_position(position);
-            self.tail = (FADE_OUT, FADE_OUT);
-            self.playing = false;
-        }
+    fn stop(&mut self, interp: &Interpolator) {
+        let position = self.position();
+        self.let_go(interp, FADE_OUT);
+        self.set_position(position);
+        self.playing = false;
         self.previewing = false;
+        self.held = false;
+        self.ghost = None;
     }
 
-    fn jump(&mut self, interp: &Interpolator, frame: f64) {
+    /// Lleva la pista a `frame` y le pone o le quita el bucle.
+    fn place(&mut self, interp: &Interpolator, frame: f64, region: Option<Region>) {
         let frame = frame.clamp(0.0, self.length());
+        self.region = region;
         if self.playing {
             self.switch(interp, frame, FADE_IN, FADE_OUT);
         } else {
             self.set_position(frame);
+        }
+    }
+
+    /// Salta a un punto. Si cae fuera del bucle activo, lo abandona.
+    fn jump(&mut self, interp: &Interpolator, frame: f64) {
+        let outside = |r: &Region| if self.reverse { frame < r.start } else { frame >= r.end };
+        let region = self.region.filter(|r| !outside(r));
+        self.place(interp, frame, region);
+    }
+
+    /// Cambia el bucle sin moverse de donde está, o lo justo para quedar dentro.
+    fn set_region(&mut self, interp: &Interpolator, region: Option<Region>) {
+        let here = self.position();
+        let target = region.map_or(here, |r| r.wrap(here, self.direction()));
+        if target != here || (self.playing && self.reader.committed(region)) {
+            self.place(interp, target, region);
+        } else {
+            self.region = region;
+            self.reader.region = region;
+        }
+    }
+
+    /// Vuelve a contar los golpes desde donde está ahora.
+    fn recount(&mut self) {
+        if let Some(grid) = &self.grid {
+            self.clock = grid.beat_at(self.position());
+        }
+    }
+
+    /// Se llama justo antes de desviarse de la línea recta. Con `back`, recuerda por
+    /// dónde iría la pista para volver allí.
+    fn depart(&mut self, back: bool) {
+        self.clock = self.beat().unwrap_or(0.0);
+        if back && self.playing && !self.previewing && self.ghost.is_none() {
+            self.ghost = Some(self.position());
+        }
+    }
+
+    /// Tras un desvío, vuelve a la línea recta: al punto que tocaría con flux o,
+    /// si `keep`, al más cercano que no pierda el golpe. `beat` es la cuenta que
+    /// llevaba. Devuelve si ha tenido que saltar.
+    fn rejoin(&mut self, interp: &Interpolator, beat: Option<f64>, keep: bool) -> bool {
+        if self.detoured() || !self.playing {
+            return false;
+        }
+        if let Some(ghost) = self.ghost.take() {
+            self.place(interp, ghost, None);
+            return true;
+        }
+        let (Some(grid), Some(beat), true) = (&self.grid, beat, keep) else { return false };
+        let here = self.position();
+        let error = wrap(beat - grid.beat_at(here));
+        if error.abs() < 0.01 {
+            return false;
+        }
+        let length = grid.beat_length(here);
+        let target = here + error * length;
+        self.place(interp, if target < 0.0 { target + length } else { target }, None);
+        true
+    }
+
+    fn set_loop(&mut self, interp: &Interpolator, beats: f64, snap: bool) {
+        if self.track.is_none() {
+            return;
+        }
+        let here = self.position();
+        let start = match (&self.region, &self.grid) {
+            (Some(region), _) => region.start,
+            // Los bucles largos empiezan en el golpe más cercano; los que duran menos
+            // de un golpe, en la fracción que está sonando.
+            (None, Some(grid)) if snap && beats >= 1.0 => grid.nearest_beat(here),
+            (None, Some(grid)) if snap => grid.frame_at((grid.beat_at(here) / beats + 1e-6).floor() * beats),
+            _ => here,
+        }
+        .max(0.0);
+        self.close_loop(interp, start, self.after(start, beats));
+    }
+
+    fn close_loop(&mut self, interp: &Interpolator, start: f64, end: f64) {
+        let end = end.min(self.length());
+        if end - start >= SHORTEST {
+            self.depart(self.flux);
+            self.loop_in = None;
+            self.set_region(interp, Some(Region { start, end }));
+        }
+    }
+
+    /// Avanza `beats` golpes. Un bucle activo se mueve con la posición.
+    fn skip(&mut self, interp: &Interpolator, beats: f64) {
+        let here = self.position();
+        match self.region {
+            Some(region) => {
+                let start = self.after(region.start, beats);
+                let end = self.after(region.end, beats);
+                if start >= 0.0 && end <= self.length() {
+                    self.place(interp, self.after(here, beats), Some(Region { start, end }));
+                }
+            }
+            None => {
+                let mut target = self.after(here, beats);
+                if target < 0.0 && self.playing {
+                    // No hay sitio para el salto entero: vuelve al primer golpe que encaje.
+                    target += (-target / self.beat_length(0.0)).ceil() * self.beat_length(0.0);
+                }
+                self.place(interp, target, None);
+            }
+        }
+    }
+
+    /// Hace sonar un punto guardado.
+    fn trigger(&mut self, interp: &Interpolator, frame: f64, end: Option<f64>, keep: bool) {
+        if self.track.is_none() {
+            return;
+        }
+        let start = frame.clamp(0.0, self.length());
+        let region = end.map(|end| Region { start, end: end.min(self.length()) });
+        let region = region.filter(|r| r.length() >= SHORTEST);
+        if self.playing && !self.previewing {
+            let target = if keep { self.in_time(start) } else { start };
+            self.depart(self.flux);
+            self.held = true;
+            self.place(interp, region.map_or(target, |r| r.wrap(target, self.direction())), region);
+            if !keep {
+                self.recount();
+            }
+        } else {
+            self.stop(interp);
+            self.reverse = false;
+            self.place(interp, start, region);
+            self.start(interp);
+            (self.previewing, self.home) = (true, start);
+        }
+    }
+
+    /// Suelta el punto guardado o el botón CUE.
+    fn release(&mut self, interp: &Interpolator) {
+        if self.previewing {
+            self.stop(interp);
+            self.set_position(self.home);
+        } else if std::mem::take(&mut self.held) && self.ghost.is_some() {
+            self.region = None;
+            self.rejoin(interp, None, false);
         }
     }
 
@@ -390,21 +770,24 @@ impl Deck {
         if !down {
             // Si mientras tanto se pulsó PLAY, `previewing` ya es falso y sigue sonando.
             if self.previewing {
-                self.stop();
-                self.set_position(self.cue);
+                self.release(interp);
             }
         } else if self.playing {
-            self.stop();
+            self.stop(interp);
+            self.region = None;
             self.set_position(self.cue);
         } else if (self.position() - self.cue).abs() < 1.0 {
             self.start(interp);
-            self.previewing = true;
+            (self.previewing, self.home) = (true, self.cue);
         } else {
             let here = self.position();
-            let beat = self.grid.as_ref().filter(|_| snap).map(|g| g.nearest_beat(here));
-            self.cue = beat.unwrap_or(here).clamp(0.0, self.length());
+            self.cue = self.snapped(here, snap).clamp(0.0, self.length());
             self.set_position(self.cue);
         }
+    }
+
+    fn snapped(&self, frame: f64, snap: bool) -> f64 {
+        self.grid.as_ref().filter(|_| snap).map_or(frame, |g| g.nearest_beat(frame))
     }
 
     /// Llena `buffer` con el siguiente tramo, sin ecualizar. Devuelve si hay algo que oír.
@@ -412,36 +795,40 @@ impl Deck {
         let Some(track) = self.track.clone() else { return false };
         let out = &mut self.buffer[..count];
         if self.playing {
-            if self.wants_stretch() != self.readers[self.active].stretched && self.tail.0 == 0 {
+            if self.wants_stretch() != self.reader.stretched && self.fading_left == 0 {
                 self.switch(interp, self.position(), FADE_MODE, FADE_MODE);
             }
-            let out = &mut self.buffer[..count];
-            let reader = &mut self.readers[self.active];
-            reader.render(&track, interp, self.speed, self.ratio, out);
-            let (left, total) = &mut self.fade_in;
-            for slot in out.iter_mut().take(*left as usize) {
-                let g = 1.0 - *left as f32 / *total as f32;
-                *slot = slot.map(|v| v * g);
-                *left -= 1;
+            let mut out = std::mem::replace(&mut self.buffer, [[0.0; 2]; SLICE]);
+            let step = self.speed * self.ratio * count as f64;
+            if let Some(grid) = &self.grid {
+                self.clock += step / grid.beat_length(self.reader.position);
             }
-            if reader.position >= track.samples.len() as f64 {
-                reader.position = track.samples.len() as f64;
+            if let Some(ghost) = &mut self.ghost {
+                *ghost += step;
+            }
+            self.reader.render(&track, interp, self.speed, self.ratio, &mut out[..count]);
+            self.ease_in(&mut out[..count]);
+            self.buffer = out;
+            // Con flux, la pista sigue por detrás aunque el desvío llegue a un extremo.
+            let end = track.samples.len() as f64;
+            let position = self.reader.position;
+            let over = if self.reverse { position <= 0.0 } else { position >= end };
+            if over && self.ghost.is_none_or(|g| g >= end) {
+                self.reader.position = position.clamp(0.0, end);
                 self.playing = false;
                 self.previewing = false;
+                self.held = false;
             }
         } else {
             out.fill([0.0; 2]);
         }
-        if self.tail.0 > 0 {
-            let mut old = [[0.0; 2]; SLICE];
-            let reader = &mut self.readers[1 - self.active];
-            reader.render(&track, interp, self.speed, self.ratio, &mut old[..count]);
-            let (left, total) = &mut self.tail;
-            for (slot, old) in self.buffer[..count].iter_mut().zip(old).take(*left as usize) {
-                let g = *left as f32 / *total as f32;
-                *slot = [slot[0] + old[0] * g, slot[1] + old[1] * g];
-                *left -= 1;
+        if self.fading_left > 0 {
+            for (slot, old) in self.buffer[..count].iter_mut().zip(&self.fading) {
+                *slot = [slot[0] + old[0], slot[1] + old[1]];
             }
+            self.fading.copy_within(count.., 0);
+            self.fading[FADE_MODE - count..].fill([0.0; 2]);
+            self.fading_left = self.fading_left.saturating_sub(count);
             self.silent = 0;
         } else if self.playing {
             self.silent = 0;
@@ -464,7 +851,13 @@ pub struct Engine {
     monitor_limiter: Limiter,
     output: Output,
     tempo_master: Option<usize>,
+    auto_master: bool,
+    /// Tempo del reloj propio, si marca el ritmo él.
+    clock: Option<f64>,
+    /// Golpe en el que va el reloj.
+    pulse: f64,
     snap: bool,
+    quantize: bool,
     commands: Consumer<Command>,
     retired: Producer<Retired>,
     shared: Arc<Shared>,
@@ -492,7 +885,11 @@ impl Engine {
             monitor_limiter: Limiter::new(rate),
             output: Output::Stereo,
             tempo_master: None,
+            auto_master: true,
+            clock: None,
+            pulse: 0.0,
             snap: false,
+            quantize: false,
             commands,
             retired,
             shared: shared.clone(),
@@ -515,13 +912,16 @@ impl Engine {
         let renew = |s: &mut Smooth| *s = Smooth::new(s.target, rate);
         for deck in &mut self.decks {
             let position = deck.position();
-            deck.readers = [Reader::new(rate), Reader::new(rate)];
-            deck.tail.0 = 0;
+            deck.reader = Reader::new(rate);
+            deck.reader.region = deck.region;
+            deck.reader.direction = deck.direction();
+            deck.quiet();
             if let Some(track) = &deck.track {
                 deck.ratio = track.sample_rate as f64 / self.rate;
             }
             deck.set_position(position);
             deck.eq = Eq3::new(self.rate);
+            deck.filter.set_sample_rate(rate);
             deck.bands.iter_mut().for_each(renew);
             [&mut deck.gain, &mut deck.volume, &mut deck.fader, &mut deck.monitor]
                 .into_iter()
@@ -557,18 +957,31 @@ impl Engine {
         }
     }
 
-    /// Golpes que le faltan a `deck` para coincidir con el maestro si estuviera en
-    /// `frame`. `None` si no sigue a nadie.
-    fn sync_error(&self, deck: usize, frame: f64) -> Option<f64> {
+    /// Golpes que le faltan a `deck` para coincidir con el maestro. `None` si no sigue a nadie.
+    fn sync_error(&self, deck: usize) -> Option<f64> {
         let d = &self.decks[deck];
-        let master = self.tempo_master.filter(|m| *m != deck && d.synced)?;
-        let m = &self.decks[master];
-        if !m.playing {
+        if !d.synced {
             return None;
         }
-        let (grid, lead) = (d.grid.as_ref()?, m.grid.as_ref()?);
-        let factor = self.beat_factor(deck, master)?;
-        Some(wrap(lead.beat_at(m.position()) * factor - grid.beat_at(frame)))
+        let beat = match (self.clock, self.tempo_master) {
+            (Some(_), _) => self.pulse,
+            (None, Some(m)) if m != deck && self.decks[m].playing => self.decks[m].beat()?,
+            _ => return None,
+        };
+        Some(wrap(beat * self.beat_factor(deck, self.lead(deck)?)? - d.beat()?))
+    }
+
+    /// Golpes por segundo de quien marca el tempo a `deck`.
+    fn lead(&self, deck: usize) -> Option<f64> {
+        match self.clock {
+            Some(bpm) => Some(bpm / 60.0),
+            None => self.beats_per_second(self.tempo_master.filter(|m| *m != deck)?),
+        }
+    }
+
+    /// Los saltos de este plato no deben perder el compás.
+    fn keeps_time(&self, deck: usize) -> bool {
+        self.quantize || self.sync_error(deck).is_some()
     }
 
     /// Golpes por segundo de un plato a su velocidad actual.
@@ -579,10 +992,9 @@ impl Engine {
         Some(d.tempo * track.sample_rate as f64 / length)
     }
 
-    /// Relación entre los golpes de los dos platos: un tema de 87 encaja con uno de
+    /// Relación entre los golpes del plato y los del maestro (`lead`, por segundo): un tema de 87 encaja con uno de
     /// 174 contando la mitad de golpes, sin forzar su velocidad.
-    fn beat_factor(&self, deck: usize, master: usize) -> Option<f64> {
-        let lead = self.beats_per_second(master)?;
+    fn beat_factor(&self, deck: usize, lead: f64) -> Option<f64> {
         let own = self.beats_per_second(deck)? / self.decks[deck].tempo;
         let distance = |f: &f64| (lead * f / own).ln().abs();
         [1.0, 0.5, 2.0].into_iter().min_by(|a, b| distance(a).total_cmp(&distance(b)))
@@ -590,17 +1002,24 @@ impl Engine {
 
     /// Mueve un plato al golpe del maestro.
     fn align(&mut self, deck: usize) {
-        let here = self.decks[deck].position();
-        let Some(error) = self.sync_error(deck, here) else { return };
+        let Some(error) = self.sync_error(deck) else { return };
         let d = &mut self.decks[deck];
         d.offset = 0.0;
-        let Some(length) = d.grid.as_ref().map(|g| g.beat_length(here)) else { return };
         if error.abs() < 0.01 {
             return;
         }
+        let here = d.position();
+        let length = d.beat_length(here);
         let mut target = here + error * length;
         if target < 0.0 {
             target += length;
+        }
+        if let Some(region) = d.region {
+            target = region.wrap(target, d.direction());
+        }
+        d.clock += error;
+        if let Some(ghost) = &mut d.ghost {
+            *ghost += error * length;
         }
         d.jump(&self.interp, target);
     }
@@ -609,17 +1028,19 @@ impl Engine {
     fn follow(&mut self) {
         let leads = |d: &Deck| d.playing && !d.previewing && d.grid.is_some();
         let current = self.tempo_master.filter(|m| self.decks[*m].grid.is_some());
-        if !current.is_some_and(|m| leads(&self.decks[m])) {
+        if self.clock.is_some() {
+            self.tempo_master = None;
+        } else if self.auto_master && !current.is_some_and(|m| leads(&self.decks[m])) {
             // Si el maestro calla, el relevo es para otro que esté sonando.
             self.tempo_master = self.decks.iter().position(leads).or(current);
         }
         for i in 0..DECKS {
-            let lead = self.tempo_master.filter(|m| *m != i && self.decks[i].synced);
-            let tempo = lead.and_then(|m| {
+            let lead = self.lead(i).filter(|_| self.decks[i].synced);
+            let tempo = lead.and_then(|lead| {
                 let own = self.beats_per_second(i)? / self.decks[i].tempo;
-                Some(self.beats_per_second(m)? * self.beat_factor(i, m)? / own)
+                Some(lead * self.beat_factor(i, lead)? / own)
             });
-            let error = self.sync_error(i, self.decks[i].position());
+            let error = self.sync_error(i);
             let d = &mut self.decks[i];
             if let Some(tempo) = tempo {
                 d.tempo = tempo.clamp(0.25, 4.0);
@@ -646,7 +1067,10 @@ impl Engine {
                 let d = &mut self.decks[deck];
                 d.playing = false;
                 d.previewing = false;
-                d.tail.0 = 0;
+                d.held = false;
+                d.reverse = false;
+                (d.region, d.loop_in, d.ghost) = (None, None, None);
+                d.quiet();
                 d.set_position(0.0);
                 d.cue = 0.0;
                 d.ratio = ratio;
@@ -664,7 +1088,7 @@ impl Engine {
             Command::Play { deck, on } => {
                 let d = &mut self.decks[deck];
                 if !on {
-                    d.stop();
+                    d.stop(&self.interp);
                 } else if d.previewing {
                     d.previewing = false;
                     self.align(deck);
@@ -674,19 +1098,86 @@ impl Engine {
                 }
             }
             Command::Cue { deck, down } => self.decks[deck].cue(&self.interp, down, self.snap),
-            Command::Seek { deck, frame } => {
-                let error = self.sync_error(deck, frame);
+            Command::CuePlay { deck, down: true } => {
                 let d = &mut self.decks[deck];
-                // Un plato sincronizado que está sonando salta sin perder el compás.
-                let shift = match (&d.grid, error) {
-                    (Some(grid), Some(e)) if d.playing && !d.previewing => {
-                        wrap(e - d.offset) * grid.beat_length(frame)
+                if d.track.is_some() {
+                    d.stop(&self.interp);
+                    d.region = None;
+                    d.set_position(d.cue);
+                }
+            }
+            Command::CuePlay { deck, down: false } => {
+                if !self.decks[deck].playing {
+                    self.align(deck);
+                    self.decks[deck].start(&self.interp);
+                }
+            }
+            Command::Seek { deck, frame } => {
+                let keep = self.keeps_time(deck);
+                let d = &mut self.decks[deck];
+                d.ghost = None;
+                let target = if keep { d.in_time(frame) } else { frame };
+                d.jump(&self.interp, target);
+                if !keep {
+                    d.recount();
+                }
+            }
+            Command::Jump { deck, beats } => self.decks[deck].skip(&self.interp, beats),
+            Command::Loop { deck, beats: Some(beats) } => {
+                self.decks[deck].set_loop(&self.interp, beats.clamp(1.0 / 64.0, 256.0), self.snap);
+            }
+            Command::Loop { deck, beats: None } => {
+                let keep = self.keeps_time(deck);
+                let d = &mut self.decks[deck];
+                d.loop_in = None;
+                if d.region.is_some() {
+                    let beat = d.beat();
+                    d.region = None;
+                    if !d.rejoin(&self.interp, beat, keep) {
+                        d.set_region(&self.interp, None);
                     }
-                    _ => 0.0,
-                };
-                d.jump(&self.interp, frame + shift);
+                }
+            }
+            Command::LoopIn { deck } => {
+                let d = &mut self.decks[deck];
+                if d.track.is_some() {
+                    d.loop_in = Some(d.snapped(d.position(), self.snap).max(0.0));
+                }
+            }
+            Command::LoopOut { deck } => {
+                let d = &mut self.decks[deck];
+                if let Some(start) = d.loop_in {
+                    let end = d.snapped(d.position(), self.snap);
+                    d.close_loop(&self.interp, start, end);
+                }
+            }
+            Command::Trigger { deck, frame, end } => {
+                let keep = self.keeps_time(deck);
+                self.decks[deck].trigger(&self.interp, frame, end, keep);
+            }
+            Command::Release { deck } => self.decks[deck].release(&self.interp),
+            Command::Reverse { deck, on } => {
+                let keep = self.keeps_time(deck);
+                let d = &mut self.decks[deck];
+                if d.reverse != on {
+                    let beat = d.beat();
+                    d.depart(true);
+                    d.reverse = on;
+                    if on || !d.rejoin(&self.interp, beat, keep) {
+                        d.place(&self.interp, d.position(), d.region);
+                    }
+                }
+            }
+            Command::Flux { deck, on } => {
+                self.decks[deck].flux = on;
+                self.decks[deck].ghost = None;
             }
             Command::Keylock { deck, on } => self.decks[deck].keylock = on,
+            Command::Key { deck, semitones } => {
+                let d = &mut self.decks[deck];
+                d.key = semitones.clamp(-24.0, 24.0);
+                d.reader.stretch.set_key(d.key);
+            }
             Command::Sync { deck, on } => {
                 self.decks[deck].synced = on;
                 self.decks[deck].offset = 0.0;
@@ -700,9 +1191,28 @@ impl Engine {
             Command::Master { deck } => {
                 if self.decks[deck].grid.is_some() {
                     self.tempo_master = Some(deck);
+                    self.clock = None;
+                }
+            }
+            Command::AutoMaster(on) => self.auto_master = on,
+            Command::Clock(true) => {
+                // Sigue justo por donde iba el maestro, así que nadie lo nota.
+                let deck = self.tempo_master.filter(|m| self.decks[*m].playing);
+                if let Some(m) = deck
+                    && let (Some(beat), Some(tempo)) = (self.decks[m].beat(), self.beats_per_second(m))
+                {
+                    (self.pulse, self.clock) = (beat, Some(tempo * 60.0));
+                }
+                self.clock.get_or_insert(120.0);
+            }
+            Command::Clock(false) => self.clock = None,
+            Command::ClockTempo(bpm) => {
+                if let Some(clock) = &mut self.clock {
+                    *clock = bpm.clamp(40.0, 250.0);
                 }
             }
             Command::Snap(on) => self.snap = on,
+            Command::Quantize(on) => self.quantize = on,
             Command::Tempo { deck, ratio } => {
                 let d = &mut self.decks[deck];
                 d.tempo = ratio.clamp(0.25, 4.0);
@@ -714,6 +1224,12 @@ impl Engine {
             Command::Gain { deck, gain } => self.decks[deck].gain.target = gain,
             Command::Eq { deck, band, gain } => {
                 self.decks[deck].bands[band as usize].target = gain;
+            }
+            Command::Filter { deck, amount } => {
+                self.decks[deck].filter.amount.target = amount.clamp(-1.0, 1.0);
+            }
+            Command::FilterOn { deck, on } => {
+                self.decks[deck].filter.on.target = if on { 1.0 } else { 0.0 };
             }
             Command::Volume { deck, gain } => self.decks[deck].volume.target = gain,
             Command::Assign { deck, side } => {
@@ -748,6 +1264,7 @@ impl Engine {
             self.follow();
             let audible = self.decks.each_mut().map(|d| d.render(&self.interp, count));
             self.mix(slice, channels, audible, &mut levels, &mut master_level);
+            self.pulse += self.clock.unwrap_or(0.0) / 60.0 * count as f64 / self.rate;
         }
 
         for ((deck, state), level) in self.decks.iter_mut().zip(&self.shared.decks).zip(levels) {
@@ -759,8 +1276,15 @@ impl Engine {
             state.tempo.set(deck.tempo);
             state.synced.store(deck.synced, Relaxed);
             state.phase.set(deck.phase as f32);
+            state.reverse.store(deck.reverse, Relaxed);
+            state.flux.store(deck.flux, Relaxed);
+            let region = deck.region.map_or([0.0; 2], |r| [r.start, r.end]);
+            state.region.iter().zip(region).for_each(|(slot, v)| slot.set(v));
+            state.loop_in.set(deck.loop_in.unwrap_or(-1.0));
+            state.ghost.set(deck.ghost.unwrap_or(-1.0));
             state.level.set(level);
         }
+        self.shared.clock.set(self.clock.unwrap_or(0.0));
         self.shared.master.store(self.tempo_master.unwrap_or(DECKS), Relaxed);
         self.shared.master_level[0].set(master_level[0]);
         self.shared.master_level[1].set(master_level[1]);
@@ -788,9 +1312,11 @@ impl Engine {
                     continue;
                 }
                 let bands = deck.eq.split(deck.buffer[n]);
-                for ch in 0..2 {
+                let sound = [0, 1].map(|ch| {
                     let eq: f64 = bands.iter().zip(gains).map(|(b, g)| b[ch] * g as f64).sum();
-                    let v = eq as f32 * gain;
+                    eq as f32 * gain
+                });
+                for (ch, v) in deck.filter.process(sound).into_iter().enumerate() {
                     *level = level.max(v.abs());
                     mix[ch] += v * volume;
                     phones[ch] += v * monitor;
