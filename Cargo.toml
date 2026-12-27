@@ -3,6 +3,7 @@ name = "kompas"
 version = "0.9.0"
 edition = "2024"
 rust-version = "1.95"
+authors = ["Aleix <242414984+MaleSyrupOG@users.noreply.github.com>", "Claude <noreply@anthropic.com>"]
 description = "Kompas: mezclador de DJ de escritorio, nativo y ligero, con hasta cuatro platos"
 publish = false
 

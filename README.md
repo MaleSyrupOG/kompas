@@ -77,7 +77,7 @@ Los auriculares Bluetooth llegan con retraso, así que para comparar golpes conv
 3. Pulsa el nombre de una parte para callarla, o el botón derecho para dejarla sola. Los tres mandos de cada una son el volumen, el filtro y cuánto pasa a los efectos del plato, y su luz los enciende o los apaga.
 4. El botón derecho sobre STEMS deja las cuatro partes como al principio o borra los stems guardados de esa canción.
 
-Cada canción se separa una sola vez. El resultado se guarda en `%LOCALAPPDATA%\kompas\stems` y aparece solo la próxima vez que la cargas. Para tener varias preparadas, haz clic con el botón derecho sobre ellas en la lista y elige "Separar sus stems". Las canciones de más de 20 minutos no se separan.
+Cada canción se separa una sola vez. El resultado se guarda en `%LOCALAPPDATA%\kompas\stems` y aparece solo la próxima vez que la cargas. Ocupa unos 10 MB por minuto de música. Para tener varias preparadas, haz clic con el botón derecho sobre ellas en la lista y elige "Separar sus stems". Las canciones de más de 20 minutos no se separan.
 
 ## Batería
 
@@ -194,6 +194,10 @@ Reglas que conviene mantener:
 - Con stems, unos 40 MB por minuto. El plato los lee por separado solo si has tocado alguna parte.
 - Al separar una canción, Kompas usa la mitad de los núcleos del procesador, con prioridad baja.
 - No abre archivos con protección anticopia ni música de servicios de streaming.
+
+## Autoría
+
+Kompas es un proyecto de Aleix ([MaleSyrupOG](https://github.com/MaleSyrupOG)), que decide qué hace y cómo. El código está escrito con Claude.
 
 ## Licencias
 
