@@ -19,6 +19,10 @@ pub(super) enum Action {
     TempoDown,
     TempoUp,
     TempoReset,
+    Sync,
+    LeadTempo,
+    Keylock,
+    EditGrid,
     Kill(Band),
     Listen,
     Back,
@@ -31,6 +35,7 @@ pub(super) enum Action {
     Previous,
     Next,
     Load,
+    SnapCue,
     Help,
 }
 
@@ -55,6 +60,10 @@ pub(super) const BINDINGS: &[(Key, Action)] = &[
     (Key::Z, TempoDown),
     (Key::X, TempoUp),
     (Key::C, TempoReset),
+    (Key::T, Sync),
+    (Key::Y, LeadTempo),
+    (Key::U, Keylock),
+    (Key::L, EditGrid),
     (Key::D, Kill(Band::Low)),
     (Key::F, Kill(Band::Mid)),
     (Key::G, Kill(Band::High)),
@@ -68,6 +77,7 @@ pub(super) const BINDINGS: &[(Key, Action)] = &[
     (Key::ArrowUp, Previous),
     (Key::ArrowDown, Next),
     (Key::Enter, Load),
+    (Key::N, SnapCue),
     (Key::F12, Help),
 ];
 
@@ -95,6 +105,9 @@ const HELP: &[(&str, &[(&[Action], &str)])] = &[
             (&[Slower, Faster], "Frenar o acelerar mientras se mantiene"),
             (&[TempoDown, TempoUp], "Tempo, de 0,05 en 0,05 %. Con Mayús, de 0,5 en 0,5 %"),
             (&[TempoReset], "Tempo original"),
+            (&[Sync, LeadTempo], "Sincronizar con el maestro. Hacerlo maestro"),
+            (&[Keylock], "Conservar el tono al cambiar el tempo"),
+            (&[EditGrid], "Retocar la rejilla de tiempos"),
             (&[Kill(Band::Low), Kill(Band::Mid), Kill(Band::High)], "Quitar graves, medios o agudos"),
             (&[VolumeDown, VolumeUp], "Bajar o subir el volumen"),
             (&[Listen], "Escuchar en los auriculares"),
@@ -107,6 +120,7 @@ const HELP: &[(&str, &[(&[Action], &str)])] = &[
             (&[FadeLeft, FadeRight], "Mover el crossfader. Con Mayús, de golpe hasta el extremo"),
             (&[Previous, Next], "Recorrer la lista de canciones"),
             (&[Load], "Cargar la canción elegida en el plato activo"),
+            (&[SnapCue], "Ajustar los puntos CUE al golpe más cercano"),
             (&[Help], "Mostrar u ocultar esta ayuda"),
         ],
     ),
@@ -193,13 +207,19 @@ impl App {
                 let step = if shift { 0.5 } else { 0.05 } * hits as f64;
                 let sign = if action == TempoUp { 1.0 } else { -1.0 };
                 let d = &mut self.decks[deck];
-                d.tempo = (d.tempo + sign * step / TEMPO_RANGES[d.range]).clamp(-1.0, 1.0);
+                let reach = TEMPO_RANGES[d.range] / 100.0;
+                d.ratio = (d.ratio + sign * step / 100.0).clamp(1.0 - reach, 1.0 + reach);
                 self.send_tempo(deck);
             }
             TempoReset if first => {
-                self.decks[deck].tempo = 0.0;
+                self.decks[deck].ratio = 1.0;
                 self.send_tempo(deck);
             }
+            Sync if first => self.toggle_sync(deck),
+            LeadTempo if first => self.send(Command::Master { deck }),
+            Keylock if first => self.toggle_keylock(deck),
+            EditGrid if first => self.grid_open = !self.grid_open,
+            SnapCue if first => self.toggle_snap(),
             Kill(band) if first => self.toggle_kill(deck, band),
             Listen if first => self.toggle_listen(deck),
             Back | Forward if hits > 0 => {

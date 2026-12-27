@@ -2,11 +2,13 @@
 
 use std::path::PathBuf;
 
-#[derive(Clone, Debug, PartialEq, Default)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub four_decks: bool,
     /// Ondas ampliadas juntas arriba en vez de dentro de cada plato.
     pub waves_together: bool,
+    /// Los puntos CUE se ajustan al golpe más cercano.
+    pub snap: bool,
     pub folder: Option<PathBuf>,
     pub device: Option<String>,
     /// Muestras por bloque; `None` deja el valor de la tarjeta.
@@ -14,7 +16,22 @@ pub struct Settings {
     pub split_output: bool,
 }
 
-fn path() -> Option<PathBuf> {
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            four_decks: false,
+            waves_together: false,
+            snap: true,
+            folder: None,
+            device: None,
+            buffer: None,
+            split_output: false,
+        }
+    }
+}
+
+/// Carpeta donde Kompas guarda sus cosas.
+pub fn folder() -> Option<PathBuf> {
     let base = if cfg!(windows) {
         std::env::var_os("APPDATA").map(PathBuf::from)
     } else {
@@ -22,7 +39,11 @@ fn path() -> Option<PathBuf> {
             .map(PathBuf::from)
             .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".config")))
     };
-    Some(base?.join("kompas").join("ajustes.txt"))
+    Some(base?.join("kompas"))
+}
+
+fn path() -> Option<PathBuf> {
+    Some(folder()?.join("ajustes.txt"))
 }
 
 impl Settings {
@@ -36,6 +57,7 @@ impl Settings {
             match key {
                 "cuatro_platos" => s.four_decks = value == "si",
                 "ondas_juntas" => s.waves_together = value == "si",
+                "ajustar_cue" => s.snap = value == "si",
                 "carpeta" => s.folder = Some(value.into()),
                 "tarjeta" => s.device = Some(value.into()),
                 "bufer" => s.buffer = value.parse().ok(),
@@ -49,9 +71,10 @@ impl Settings {
     pub fn to_text(&self) -> String {
         let yes = |v: bool| if v { "si" } else { "no" };
         let mut text = format!(
-            "cuatro_platos={}\nondas_juntas={}\nsalida_dividida={}\n",
+            "cuatro_platos={}\nondas_juntas={}\najustar_cue={}\nsalida_dividida={}\n",
             yes(self.four_decks),
             yes(self.waves_together),
+            yes(self.snap),
             yes(self.split_output)
         );
         if let Some(folder) = &self.folder {
@@ -86,6 +109,7 @@ mod tests {
         let settings = Settings {
             four_decks: true,
             waves_together: true,
+            snap: false,
             folder: Some("C:\\Música\\a=b".into()),
             device: Some("wasapi:{0.0.0}".into()),
             buffer: Some(256),

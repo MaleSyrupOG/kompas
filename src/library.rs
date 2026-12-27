@@ -8,7 +8,12 @@ use std::{
     },
 };
 
-use crate::track::{EXTENSIONS, Track};
+use crate::{
+    analysis,
+    grid::Grid,
+    notes,
+    track::{EXTENSIONS, Track},
+};
 
 const MAX_ENTRIES: usize = 50_000;
 const MAX_DEPTH: usize = 12;
@@ -21,9 +26,19 @@ pub struct Entry {
     search: String,
 }
 
+/// Pista lista para un plato, con lo que se sabe de ella.
+pub struct Loaded {
+    pub track: Arc<Track>,
+    pub grid: Option<Arc<Grid>>,
+    /// Con esta clave se guardan sus retoques.
+    pub key: Option<String>,
+}
+
 pub enum Event {
     Folder { root: PathBuf, entries: Vec<Entry> },
-    Track { deck: usize, request: u64, result: Result<Arc<Track>, String> },
+    Track { deck: usize, request: u64, result: Result<Loaded, String> },
+    /// Rejilla recién detectada para la pista de un plato.
+    Grid { deck: usize, request: u64, grid: Option<Arc<Grid>> },
 }
 
 pub struct Library {
@@ -81,6 +96,16 @@ pub fn scan(root: &Path) -> Vec<Entry> {
     entries
 }
 
+fn load(path: &Path) -> Result<Loaded, String> {
+    let track = Track::load(path)?;
+    let key = notes::key(path);
+    let grid = key
+        .as_deref()
+        .and_then(notes::load_grid)
+        .or_else(|| analysis::detect(&track.samples, track.sample_rate));
+    Ok(Loaded { track, grid: grid.map(Arc::new), key })
+}
+
 impl Library {
     pub fn open_folder(&mut self, root: PathBuf, wake: impl Fn() + Send + 'static) {
         self.scanning = true;
@@ -102,9 +127,19 @@ impl Library {
         let sender = self.sender.clone();
         std::thread::spawn(move || {
             // Un archivo dañado no debe cerrar la aplicación en mitad de una sesión.
-            let result = std::panic::catch_unwind(|| Track::load(&path))
+            let result = std::panic::catch_unwind(|| load(&path))
                 .unwrap_or_else(|_| Err("El archivo está dañado".into()));
             let _ = sender.send(Event::Track { deck, request, result });
+            wake();
+        });
+    }
+
+    /// Vuelve a buscar el ritmo de una pista ya cargada.
+    pub fn detect(&self, deck: usize, request: u64, track: Arc<Track>, wake: impl Fn() + Send + 'static) {
+        let sender = self.sender.clone();
+        std::thread::spawn(move || {
+            let grid = analysis::detect(&track.samples, track.sample_rate).map(Arc::new);
+            let _ = sender.send(Event::Grid { deck, request, grid });
             wake();
         });
     }

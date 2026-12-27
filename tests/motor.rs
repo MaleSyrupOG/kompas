@@ -12,6 +12,7 @@ use std::{
 use kompas::{
     controls,
     engine::{Band, Command, DECKS, Engine, Output, Remote, Side},
+    grid::{Grid, Marker},
     track::Track,
 };
 
@@ -69,7 +70,19 @@ impl Rig {
     }
 
     fn load(&mut self, deck: usize, track: Arc<Track>) {
-        self.remote.send(Command::Load { deck, track });
+        self.remote.send(Command::Load { deck, track, grid: None });
+    }
+
+    fn load_with_grid(&mut self, deck: usize, track: Arc<Track>, grid: &Grid) {
+        self.remote.send(Command::Load { deck, track, grid: Some(Arc::new(grid.clone())) });
+    }
+
+    fn tempo(&self, deck: usize) -> f64 {
+        self.remote.shared.decks[deck].tempo.get()
+    }
+
+    fn sync(&mut self, deck: usize) {
+        self.remote.send(Command::Sync { deck, on: true });
     }
 
     fn play(&mut self, deck: usize) {
@@ -168,6 +181,7 @@ fn el_tempo_cambia_la_velocidad() {
     let mut rig = Rig::new();
     rig.load(0, tone(1000.0, 20.0, 44_100, 0.5));
     rig.remote.send(Command::Crossfader(0.0));
+    rig.remote.send(Command::Keylock { deck: 0, on: false });
     rig.remote.send(Command::Tempo { deck: 0, ratio: controls::tempo(1.0, 8.0) });
     rig.play(0);
     let out = rig.settled();
@@ -388,6 +402,210 @@ fn un_archivo_que_no_es_audio_da_un_error_claro() {
     assert!(Track::load(Path::new("no-existe.mp3")).is_err());
 }
 
+/// Pista con un golpe seco en cada tiempo de su rejilla.
+fn clicks(grid: &Grid, seconds: f64, rate: u32, hz: f64) -> Arc<Track> {
+    let mut samples = vec![[0i16; 2]; (seconds * rate as f64) as usize];
+    let mut beat = grid.beat_at(0.0).ceil();
+    while grid.frame_at(beat) < samples.len() as f64 {
+        let start = grid.frame_at(beat).round().max(0.0) as usize;
+        for i in 0..(rate as usize / 50) {
+            let t = i as f64 / rate as f64;
+            let v = (2.0 * PI * hz * t).sin() * (-t * 200.0).exp() * 0.8;
+            if let Some(s) = samples.get_mut(start + i) {
+                *s = [(v * 32767.0) as i16; 2];
+            }
+        }
+        beat += 1.0;
+    }
+    Arc::new(Track::from_samples("golpes", samples, rate))
+}
+
+fn grid(bpm: f64, first: f64, rate: u32) -> Grid {
+    Grid::constant(first * rate as f64, 60.0 / bpm * rate as f64)
+}
+
+/// Segundos en los que empieza cada golpe de una señal.
+fn hits(audio: &[[f32; 2]]) -> Vec<f64> {
+    let mut found: Vec<f64> = Vec::new();
+    for (i, s) in audio.iter().enumerate() {
+        let t = i as f64 / RATE as f64;
+        if s[0].abs() > 0.12 && found.last().is_none_or(|last| t - last > 0.15) {
+            found.push(t);
+        }
+    }
+    found
+}
+
+#[test]
+fn cambiar_el_tempo_conserva_el_tono() {
+    for ratio in [0.92, 1.08, 1.4] {
+        let mut rig = Rig::new();
+        rig.load(0, tone(1000.0, 20.0, 44_100, 0.5));
+        rig.remote.send(Command::Crossfader(0.0));
+        rig.remote.send(Command::Tempo { deck: 0, ratio });
+        rig.play(0);
+        let out = rig.settled();
+        near(amplitude(&out, 1000.0), 0.5, 0.02);
+        near(amplitude(&out, 1000.0 * ratio), 0.0, 0.01);
+        near(rig.position(0), 0.7 * 44_100.0 * ratio, 1.0);
+    }
+}
+
+#[test]
+fn conservar_el_tono_no_retrasa_los_golpes() {
+    for ratio in [0.9, 1.06] {
+        let grid = grid(120.0, 0.0, 44_100);
+        let mut rig = Rig::new();
+        rig.load(0, clicks(&grid, 20.0, 44_100, 1500.0));
+        rig.remote.send(Command::Crossfader(0.0));
+        rig.remote.send(Command::Tempo { deck: 0, ratio });
+        rig.play(0);
+        let times = hits(&rig.render(6.0));
+        for (i, t) in times.iter().enumerate() {
+            near(*t, i as f64 * 0.5 / ratio, 0.004);
+        }
+        assert!(times.len() >= 10, "solo {} golpes", times.len());
+        // Tras un salto, el primer golpe también llega entero y a su hora.
+        rig.remote.send(Command::Seek { deck: 0, frame: 44_100.0 * 9.9 });
+        near(hits(&rig.render(0.4))[0], 0.1 / ratio, 0.004);
+    }
+}
+
+#[test]
+fn sincronizar_iguala_el_tempo_y_junta_los_golpes() {
+    // Distinto BPM, distinto primer golpe, distinta frecuencia de muestreo.
+    let (a, b) = (grid(124.0, 0.30, 44_100), grid(128.0, 0.11, 48_000));
+    let mut rig = Rig::new();
+    rig.load_with_grid(0, clicks(&a, 100.0, 44_100, 800.0), &a);
+    rig.load_with_grid(1, clicks(&b, 100.0, 48_000, 2000.0), &b);
+    rig.remote.send(Command::Tempo { deck: 0, ratio: 1.02 });
+    rig.play(0);
+    rig.render(3.21);
+    rig.sync(1);
+    rig.play(1);
+    rig.render(60.0);
+    assert_eq!(rig.remote.shared.master.load(Relaxed), 0);
+    near(rig.tempo(1), 124.0 * 1.02 / 128.0, 1e-9);
+
+    // Se oye cada plato por separado: los golpes deben caer a la vez.
+    let mut heard = |side: f32| {
+        rig.remote.send(Command::Crossfader(side));
+        let start = rig.position(0);
+        rig.render(0.2);
+        let t0 = (rig.position(0) - start) / 44_100.0 / 1.02;
+        let base = a.beat_at(rig.position(0));
+        let beat = 60.0 / (124.0 * 1.02);
+        assert!(t0 > 0.0);
+        let times = hits(&rig.render(4.0));
+        times.iter().map(|t| base + t / beat).map(|b| b - b.round()).collect::<Vec<f64>>()
+    };
+    for side in [0.0, 1.0] {
+        for error in heard(side).iter().skip(1) {
+            near(*error, 0.0, 0.01);
+        }
+    }
+}
+
+#[test]
+fn un_tema_a_la_mitad_de_bpm_encaja_sin_forzarlo() {
+    let (a, b) = (grid(174.0, 0.0, RATE), grid(86.0, 0.2, RATE));
+    let mut rig = Rig::new();
+    rig.load_with_grid(0, clicks(&a, 60.0, RATE, 800.0), &a);
+    rig.load_with_grid(1, clicks(&b, 60.0, RATE, 800.0), &b);
+    rig.play(0);
+    rig.sync(1);
+    rig.play(1);
+    rig.render(10.0);
+    near(rig.tempo(1), 87.0 / 86.0, 1e-9);
+    let error = b.beat_at(rig.position(1)) - a.beat_at(rig.position(0)) / 2.0;
+    near((error * 2.0).round() / 2.0, error, 0.005);
+}
+
+#[test]
+fn el_empujon_deja_el_desfase_que_eliges_y_el_salto_no_lo_pierde() {
+    let g = grid(120.0, 0.0, RATE);
+    let mut rig = Rig::new();
+    for deck in 0..2 {
+        rig.load_with_grid(deck, clicks(&g, 60.0, RATE, 800.0), &g);
+    }
+    rig.play(0);
+    rig.sync(1);
+    rig.play(1);
+    rig.render(1.0);
+    let phase = |rig: &Rig| rig.remote.shared.decks[1].phase.get() as f64;
+    near(phase(&rig), 0.0, 0.003);
+    rig.remote.send(Command::Nudge { deck: 1, amount: 0.03 });
+    rig.render(1.0);
+    rig.remote.send(Command::Nudge { deck: 1, amount: 0.0 });
+    rig.render(3.0);
+    // Un 3 % durante un segundo a 120 son 0,06 golpes de adelanto.
+    near(phase(&rig), -0.06, 0.004);
+    rig.remote.send(Command::Seek { deck: 1, frame: 20.3 * RATE as f64 });
+    rig.render(0.5);
+    near(phase(&rig), -0.06, 0.004);
+    near(rig.position(1), 20.8 * RATE as f64, 0.3 * RATE as f64);
+}
+
+#[test]
+fn el_maestro_pasa_a_otro_plato_cuando_para() {
+    let (a, b) = (grid(120.0, 0.0, RATE), grid(126.0, 0.0, RATE));
+    let mut rig = Rig::new();
+    rig.load_with_grid(0, clicks(&a, 60.0, RATE, 800.0), &a);
+    rig.load_with_grid(1, clicks(&b, 60.0, RATE, 800.0), &b);
+    rig.play(0);
+    rig.sync(1);
+    rig.play(1);
+    rig.render(1.0);
+    rig.remote.send(Command::Play { deck: 0, on: false });
+    rig.render(1.0);
+    assert_eq!(rig.remote.shared.master.load(Relaxed), 1);
+    // Hereda el tempo de la mezcla, no vuelve de golpe al suyo.
+    near(rig.tempo(1), 120.0 / 126.0, 1e-9);
+    // Mover su tempo no lo suelta: ahora manda él.
+    rig.remote.send(Command::Tempo { deck: 1, ratio: 1.0 });
+    rig.render(0.1);
+    assert!(rig.remote.shared.decks[1].synced.load(Relaxed));
+    // En uno que sigue a otro, sí.
+    rig.play(0);
+    rig.sync(0);
+    rig.render(0.5);
+    near(rig.tempo(0), 126.0 / 120.0, 1e-9);
+    rig.remote.send(Command::Tempo { deck: 0, ratio: 1.0 });
+    rig.render(0.1);
+    assert!(!rig.remote.shared.decks[0].synced.load(Relaxed));
+}
+
+#[test]
+fn sigue_a_un_maestro_de_tempo_variable() {
+    let m = |t: f64, beat: f64| Marker { frame: t * RATE as f64, beat };
+    let live = Grid::from_markers(vec![m(0.0, 0.0), m(8.0, 16.0), m(16.0, 34.0), m(24.0, 50.0)]).unwrap();
+    let fixed = grid(125.0, 0.1, RATE);
+    let mut rig = Rig::new();
+    rig.load_with_grid(0, clicks(&live, 30.0, RATE, 800.0), &live);
+    rig.load_with_grid(1, clicks(&fixed, 40.0, RATE, 800.0), &fixed);
+    rig.play(0);
+    rig.sync(1);
+    rig.play(1);
+    let mut worst = 0.0f64;
+    for _ in 0..230 {
+        rig.render(0.1);
+        worst = worst.max((rig.remote.shared.decks[1].phase.get() as f64).abs());
+    }
+    assert!(worst < 0.01, "se ha separado {worst} golpes");
+}
+
+#[test]
+fn el_cue_se_ajusta_al_golpe() {
+    let g = grid(120.0, 0.05, RATE);
+    let mut rig = Rig::new();
+    rig.load_with_grid(0, clicks(&g, 10.0, RATE, 800.0), &g);
+    rig.remote.send(Command::Snap(true));
+    rig.remote.send(Command::Seek { deck: 0, frame: 1.12 * RATE as f64 });
+    rig.remote.send(Command::Cue { deck: 0, down: true });
+    rig.render(0.02);
+    near(rig.remote.shared.decks[0].cue.get(), 1.05 * RATE as f64, 0.01);
+}
+
 /// Cuánto procesador gasta mezclar cuatro platos. `cargo test --release -- --ignored --nocapture`
 #[test]
 #[ignore = "medición, no comprobación"]
@@ -398,8 +616,18 @@ fn rendimiento() {
         rig.remote.send(Command::Tempo { deck, ratio: 1.03 });
         rig.play(deck);
     }
-    let started = Instant::now();
-    rig.render(30.0);
-    let used = started.elapsed().as_secs_f64() / 30.0 * 100.0;
-    println!("Cuatro platos: {used:.2} % de un núcleo");
+    for keylock in [false, true] {
+        for deck in 0..DECKS {
+            rig.remote.send(Command::Keylock { deck, on: keylock });
+        }
+        let started = Instant::now();
+        let mut worst = 0.0f64;
+        for _ in 0..1500 {
+            let block = Instant::now();
+            rig.render(0.01);
+            worst = worst.max(block.elapsed().as_secs_f64() / 0.01 * 100.0);
+        }
+        let used = started.elapsed().as_secs_f64() / 15.0 * 100.0;
+        println!("Cuatro platos, tono fijo {keylock}: {used:.2} % de un núcleo; peor bloque, {worst:.0} %");
+    }
 }

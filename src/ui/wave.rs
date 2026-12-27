@@ -7,6 +7,7 @@ use eframe::egui::{
 
 use super::theme::*;
 use crate::{
+    grid::Grid,
     track::Track,
     waveform::{BIN, Column},
 };
@@ -47,6 +48,7 @@ pub fn scrolling(
     rect: Rect,
     deck: usize,
     track: Option<&Track>,
+    grid: Option<&Grid>,
     view: &View,
     seconds: f32,
 ) -> Option<f64> {
@@ -75,6 +77,9 @@ pub fn scrolling(
             bar(&mut mesh, rect, x, c.peak as f32 / 255.0 * 0.94, tint(c).into());
         }
         painter.add(Shape::mesh(mesh));
+        if let Some(grid) = grid {
+            beat_lines(&painter, rect, grid, view.position - half, view.position + half, x_of);
+        }
 
         let cue = x_of(view.cue);
         if rect.x_range().contains(cue) {
@@ -95,6 +100,27 @@ pub fn scrolling(
         DECK[deck],
     );
     target
+}
+
+/// Una línea por golpe, más marcada al empezar cada compás.
+fn beat_lines(painter: &Painter, rect: Rect, grid: &Grid, from: f64, to: f64, x_of: impl Fn(f64) -> f32) {
+    let (first, last) = (grid.beat_at(from).ceil(), grid.beat_at(to).floor());
+    let gap = rect.width() as f64 / (last - first + 1.0).max(1.0);
+    let mut beat = first;
+    while beat <= last {
+        let bar = beat.rem_euclid(4.0) == 0.0;
+        // Muy de lejos, solo los compases.
+        if bar || gap > 9.0 {
+            let x = x_of(grid.frame_at(beat));
+            let (alpha, size) = if bar { (0.75, 6.0) } else { (0.3, 3.5) };
+            let color = TEXT.gamma_multiply(alpha);
+            painter.vline(x, rect.y_range(), Stroke::new(1.0, color.gamma_multiply(0.55)));
+            for (y, end) in [(rect.top(), rect.top() + size), (rect.bottom(), rect.bottom() - size)] {
+                painter.line_segment([pos2(x, y), pos2(x, end)], Stroke::new(2.0, color));
+            }
+        }
+        beat += 1.0;
+    }
 }
 
 fn marker(painter: &Painter, rect: Rect, x: f32, color: Color32) {
