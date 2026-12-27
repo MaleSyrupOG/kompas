@@ -11,25 +11,6 @@ use crate::{
 
 pub(super) const HEIGHT: f32 = 64.0;
 
-/// Nombre corto, para debajo del mando.
-pub(super) fn short(kind: Kind) -> &'static str {
-    match kind {
-        Kind::PingPong => "PING",
-        Kind::Reverb => "REVRB",
-        Kind::AutoFilter => "FILTER",
-        Kind::AutoPan => "PAN",
-        Kind::RingMod => "RING",
-        Kind::LoFi => "LO-FI",
-        Kind::Delay => "DELAY",
-        Kind::Gater => "GATER",
-        Kind::Roll => "ROLL",
-        Kind::Flanger => "FLNGR",
-        Kind::Phaser => "PHASR",
-        Kind::Drive => "DRIVE",
-        Kind::Noise => "NOISE",
-    }
-}
-
 /// Sitio de cada cosa dentro de una unidad. Es el mismo con efectos y con batería.
 pub(super) struct Columns {
     pub area: Rect,
@@ -182,9 +163,16 @@ impl App {
                     .selected_text(kind.name())
                     .show_ui(ui, |ui| {
                         ui.style_mut().override_font_id = Some(font(13.5));
-                        for option in Kind::ALL {
-                            ui.selectable_value(&mut kind, option, option.name());
-                        }
+                        ui.horizontal(|ui| {
+                            for (family, kinds) in Kind::FAMILIES {
+                                ui.vertical(|ui| {
+                                    ui.label(egui::RichText::new(family).color(DIM).small());
+                                    for option in kinds {
+                                        ui.selectable_value(&mut kind, *option, option.name());
+                                    }
+                                });
+                            }
+                        });
                     });
             });
             if kind != now.slots[slot].kind {
@@ -212,7 +200,7 @@ impl App {
                 }
             } else {
                 let kind = now.slots[i].kind;
-                let (_, response) = columns.knob(ui, cell, &mut now.slots[i].amount, 0.0, 0.0, short(kind));
+                let (_, response) = columns.knob(ui, cell, &mut now.slots[i].amount, 0.0, 0.0, kind.short());
                 response.on_hover_text(kind.name());
             }
             let on = now.slots[i].on;

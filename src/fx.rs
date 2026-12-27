@@ -2,6 +2,11 @@
 //! unidad a varios platos no los mezcla entre sí. Nada de aquí reserva memoria
 //! mientras suena.
 
+#[cfg(test)]
+mod tests;
+mod time;
+mod tone;
+
 use std::f32::consts::{PI, TAU};
 
 use crate::{
@@ -9,6 +14,7 @@ use crate::{
     engine::SLICE,
     filter::{FilterModel, Sweep},
 };
+use tone::Quadrature;
 
 pub const UNITS: usize = 2;
 pub const SLOTS: usize = 3;
@@ -21,115 +27,149 @@ pub const FIRST: [[Kind; SLOTS]; UNITS] =
 pub enum Kind {
     Delay,
     PingPong,
+    TapeEcho,
+    DuckEcho,
     Reverb,
+    Shimmer,
+    Freeze,
     Gater,
+    Tremolo,
+    AutoPan,
     Roll,
+    Slicer,
+    Reverse,
+    Brake,
     Flanger,
     Phaser,
-    AutoFilter,
-    AutoPan,
+    Chorus,
+    Rotary,
+    Shifter,
+    Pitch,
     RingMod,
+    Filter,
+    AutoFilter,
+    AutoWah,
+    Formant,
+    Resonator,
+    Telephone,
     LoFi,
     Drive,
+    Folder,
+    Punch,
+    Glue,
+    Width,
     Noise,
 }
 
+/// Lo que se ve de un efecto.
+struct Face {
+    name: &'static str,
+    /// Para debajo de su mando.
+    short: &'static str,
+    /// Los tres mandos cuando la unidad lleva un solo efecto, y su posición inicial.
+    labels: [&'static str; 3],
+    defaults: [f32; 3],
+}
+
 /// Efectos que puede llevar cada canal en su mando de filtro. El primero es el filtro solo.
-pub const CHANNEL: [Option<Kind>; 8] = [
+pub const CHANNEL: [Option<Kind>; 10] = [
     None,
     Some(Kind::Reverb),
     Some(Kind::Delay),
+    Some(Kind::TapeEcho),
     Some(Kind::Noise),
     Some(Kind::Gater),
     Some(Kind::Flanger),
     Some(Kind::Phaser),
+    Some(Kind::Shifter),
     Some(Kind::LoFi),
 ];
 
-/// Nombre de un efecto de canal.
+/// Nombre de un efecto de canal. "Filter" es el filtro solo.
 pub fn channel_name(kind: Option<Kind>) -> &'static str {
     kind.map_or("Filter", Kind::name)
 }
 
 impl Kind {
-    pub const ALL: [Self; 13] = [
-        Self::Delay,
-        Self::PingPong,
-        Self::Reverb,
-        Self::Gater,
-        Self::Roll,
-        Self::Flanger,
-        Self::Phaser,
-        Self::AutoFilter,
-        Self::AutoPan,
-        Self::RingMod,
-        Self::LoFi,
-        Self::Drive,
-        Self::Noise,
+    /// Todos, por familias.
+    pub const FAMILIES: [(&'static str, &'static [Self]); 5] = [
+        ("Ecos", &[Self::Delay, Self::PingPong, Self::TapeEcho, Self::DuckEcho, Self::Reverb, Self::Shimmer, Self::Freeze]),
+        ("Ritmo", &[Self::Gater, Self::Tremolo, Self::AutoPan, Self::Roll, Self::Slicer, Self::Reverse, Self::Brake]),
+        ("Modulación", &[Self::Flanger, Self::Phaser, Self::Chorus, Self::Rotary, Self::Shifter, Self::Pitch, Self::RingMod]),
+        ("Filtros", &[Self::Filter, Self::AutoFilter, Self::AutoWah, Self::Formant, Self::Resonator, Self::Telephone]),
+        ("Color", &[Self::LoFi, Self::Drive, Self::Folder, Self::Punch, Self::Glue, Self::Width, Self::Noise]),
     ];
 
+    pub fn all() -> impl Iterator<Item = Self> {
+        Self::FAMILIES.into_iter().flat_map(|(_, kinds)| kinds.iter().copied())
+    }
+
+    fn face(self) -> Face {
+        let face = |name, short, labels, defaults| Face { name, short, labels, defaults };
+        match self {
+            Self::Delay => face("Delay", "DELAY", ["TIME", "FEEDB", "TONE"], [0.8, 0.5, 0.7]),
+            Self::PingPong => face("Ping Pong", "PING", ["TIME", "FEEDB", "TONE"], [0.8, 0.5, 0.7]),
+            Self::TapeEcho => face("Tape Echo", "TAPE", ["TIME", "FEEDB", "WOW"], [0.8, 0.6, 0.5]),
+            Self::DuckEcho => face("Duck Echo", "DUCKE", ["TIME", "FEEDB", "DUCK"], [0.5, 0.6, 1.0]),
+            Self::Reverb => face("Reverb", "REVRB", ["SIZE", "DAMP", "LOCUT"], [0.5, 0.4, 0.3]),
+            Self::Shimmer => face("Shimmer", "SHIMR", ["SIZE", "SHINE", "LOCUT"], [0.6, 0.6, 0.5]),
+            Self::Freeze => face("Freeze", "FREEZ", ["SIZE", "DRIFT", "TONE"], [0.5, 0.3, 1.0]),
+            Self::Gater => face("Gater", "GATER", ["RATE", "LENGTH", "DEPTH"], [0.5, 0.5, 1.0]),
+            Self::Tremolo => face("Tremolo", "TREM", ["RATE", "DEPTH", "SHAPE"], [0.4, 0.8, 0.2]),
+            Self::AutoPan => face("Auto Pan", "PAN", ["RATE", "DEPTH", "SHAPE"], [0.2, 1.0, 0.0]),
+            Self::Roll => face("Roll", "ROLL", ["SIZE", "DECAY", "TONE"], [0.4, 0.0, 1.0]),
+            Self::Slicer => face("Slicer", "SLICE", ["ORDER", "SIZE", "LENGTH"], [0.3, 0.5, 1.0]),
+            Self::Reverse => face("Reverse", "REVRS", ["SIZE", "DEPTH", "TONE"], [0.5, 1.0, 1.0]),
+            Self::Brake => face("Brake", "BRAKE", ["TIME", "CURVE", "DEPTH"], [0.5, 0.4, 1.0]),
+            Self::Flanger => face("Flanger", "FLNGR", ["RATE", "DEPTH", "FEEDB"], [0.6, 0.7, 0.5]),
+            Self::Phaser => face("Phaser", "PHASR", ["RATE", "DEPTH", "FEEDB"], [0.4, 0.8, 0.5]),
+            Self::Chorus => face("Chorus", "CHOR", ["RATE", "DEPTH", "WIDTH"], [0.35, 0.7, 1.0]),
+            Self::Rotary => face("Rotary", "ROTRY", ["SPEED", "DEPTH", "DRIVE"], [0.8, 0.7, 0.3]),
+            Self::Shifter => face("Shifter", "SHIFT", ["SHIFT", "FEEDB", "WIDTH"], [0.65, 0.2, 0.0]),
+            Self::Pitch => face("Pitch", "PITCH", ["PITCH", "GRAIN", "DEPTH"], [0.79, 0.5, 1.0]),
+            Self::RingMod => face("Ring Mod", "RING", ["PITCH", "DEPTH", "WIDTH"], [0.5, 1.0, 0.0]),
+            Self::Filter => face("Filter", "FILTER", ["CUT", "RESO", "DRIVE"], [0.3, 0.4, 0.2]),
+            Self::AutoFilter => face("Auto Filter", "AUTOF", ["RATE", "DEPTH", "RESO"], [0.2, 0.8, 0.4]),
+            Self::AutoWah => face("Auto Wah", "WAH", ["SENS", "RESO", "BASE"], [0.6, 0.5, 0.3]),
+            Self::Formant => face("Formant", "VOWEL", ["VOWEL", "RATE", "DEPTH"], [0.0, 0.4, 1.0]),
+            Self::Resonator => face("Resonator", "RESON", ["NOTE", "RESO", "TONE"], [0.45, 0.6, 0.7]),
+            Self::Telephone => face("Telephone", "PHONE", ["BAND", "WIDTH", "GRIT"], [0.45, 0.5, 0.3]),
+            Self::LoFi => face("Lo-Fi", "LO-FI", ["RATE", "BITS", "TONE"], [0.5, 0.5, 1.0]),
+            Self::Drive => face("Drive", "DRIVE", ["DRIVE", "TONE", "LEVEL"], [0.5, 0.8, 0.5]),
+            Self::Folder => face("Folder", "FOLD", ["FOLD", "TONE", "LEVEL"], [0.5, 0.8, 0.5]),
+            Self::Punch => face("Punch", "PUNCH", ["ATTACK", "SUSTAIN", "LEVEL"], [0.7, 0.35, 0.5]),
+            Self::Glue => face("Glue", "GLUE", ["AMOUNT", "RELEASE", "LEVEL"], [0.6, 0.4, 0.5]),
+            Self::Width => face("Width", "WIDTH", ["WIDTH", "LOMONO", "DEPTH"], [0.85, 0.4, 1.0]),
+            Self::Noise => face("Noise", "NOISE", ["COLOR", "PULSE", "LEVEL"], [0.8, 0.0, 0.5]),
+        }
+    }
+
     pub fn name(self) -> &'static str {
-        match self {
-            Self::Delay => "Delay",
-            Self::PingPong => "Ping Pong",
-            Self::Reverb => "Reverb",
-            Self::Gater => "Gater",
-            Self::Roll => "Roll",
-            Self::Flanger => "Flanger",
-            Self::Phaser => "Phaser",
-            Self::AutoFilter => "Auto Filter",
-            Self::AutoPan => "Auto Pan",
-            Self::RingMod => "Ring Mod",
-            Self::LoFi => "Lo-Fi",
-            Self::Drive => "Drive",
-            Self::Noise => "Noise",
-        }
+        self.face().name
     }
 
-    /// Nombre de los tres mandos cuando la unidad lleva un solo efecto.
+    pub fn short(self) -> &'static str {
+        self.face().short
+    }
+
     pub fn labels(self) -> [&'static str; 3] {
-        match self {
-            Self::Delay | Self::PingPong => ["TIME", "FEEDB", "TONE"],
-            Self::Reverb => ["SIZE", "DAMP", "LOCUT"],
-            Self::Gater => ["RATE", "LENGTH", "DEPTH"],
-            Self::Roll => ["SIZE", "DECAY", "TONE"],
-            Self::Flanger | Self::Phaser => ["RATE", "DEPTH", "FEEDB"],
-            Self::AutoFilter => ["RATE", "DEPTH", "RESO"],
-            Self::AutoPan => ["RATE", "DEPTH", "SHAPE"],
-            Self::RingMod => ["PITCH", "DEPTH", "WIDTH"],
-            Self::LoFi => ["RATE", "BITS", "TONE"],
-            Self::Drive => ["DRIVE", "TONE", "LEVEL"],
-            Self::Noise => ["COLOR", "PULSE", "LEVEL"],
-        }
+        self.face().labels
     }
 
-    /// Posición inicial de esos tres mandos.
     pub fn defaults(self) -> [f32; 3] {
-        match self {
-            Self::Delay | Self::PingPong => [0.8, 0.5, 0.7],
-            Self::Reverb => [0.5, 0.4, 0.3],
-            Self::Gater => [0.5, 0.5, 1.0],
-            Self::Roll => [0.4, 0.0, 1.0],
-            Self::Flanger => [0.6, 0.7, 0.5],
-            Self::Phaser => [0.4, 0.8, 0.5],
-            Self::AutoFilter => [0.2, 0.8, 0.4],
-            Self::AutoPan => [0.2, 1.0, 0.0],
-            Self::RingMod => [0.5, 1.0, 0.0],
-            Self::LoFi => [0.5, 0.5, 1.0],
-            Self::Drive => [0.5, 0.8, 0.5],
-            Self::Noise => [0.8, 0.0, 0.5],
-        }
+        self.face().defaults
     }
 
     /// Reparte el mando único del modo de tres efectos entre los del efecto. El último
     /// valor es cuánto se oye. A cero, el efecto no hace nada.
     fn spread(self, k: f32) -> ([f32; 3], f32) {
         let quick = (k * 6.0).min(1.0);
+        let sudden = if k > 0.0 { 1.0 } else { 0.0 };
         match self {
             Self::Delay | Self::PingPong => ([0.8, 0.25 + 0.6 * k, 0.7], (k * 1.6).min(1.0)),
             Self::Reverb => ([0.2 + 0.7 * k, 0.4, 0.3], (k * 1.3).min(1.0)),
             Self::Gater => ([0.5, 0.5, k], 1.0),
-            Self::Roll => ([k, 0.0, 1.0], if k > 0.0 { 1.0 } else { 0.0 }),
+            Self::Roll => ([k, 0.0, 1.0], sudden),
             Self::Flanger => ([0.6, 0.7, k * 0.9], quick),
             Self::Phaser => ([0.4, 0.8, k * 0.9], quick),
             Self::AutoFilter => ([0.2, k, 0.4], quick),
@@ -138,13 +178,39 @@ impl Kind {
             Self::LoFi => ([k, k * 0.8, 1.0], quick),
             Self::Drive => ([k, 0.8, 0.5], quick),
             Self::Noise => ([0.8, 0.0, k], 1.0),
+            Self::TapeEcho => ([0.8, 0.3 + 0.7 * k, 0.5], (k * 1.6).min(1.0)),
+            Self::DuckEcho => ([0.5, 0.3 + 0.6 * k, 1.0], (k * 2.0).min(1.0)),
+            Self::Shimmer => ([0.3 + 0.6 * k, 0.6, 0.5], (k * 1.3).min(1.0)),
+            Self::Freeze => ([0.5, 0.3, 1.0], quick),
+            Self::Tremolo => ([0.4, k, 0.2], 1.0),
+            Self::Slicer => ([(k * 0.999).max(0.0), 0.5, 1.0], sudden),
+            Self::Reverse => ([0.5, k, 1.0], 1.0),
+            Self::Brake => ([k * 0.9, 0.4, 1.0], sudden),
+            Self::Chorus => ([0.35, k, 1.0], quick),
+            Self::Rotary => ([k, 0.8, 0.3], quick),
+            Self::Shifter => ([0.5 + 0.5 * k, 0.3 * k, 0.0], quick),
+            Self::Pitch => ([0.5 + 0.5 * k, 0.5, 1.0], quick),
+            Self::Filter => ([0.5 - 0.5 * k, 0.4, 0.1], quick),
+            Self::AutoWah => ([k, 0.5, 0.3], quick),
+            Self::Formant => ([k, 0.0, 1.0], quick),
+            Self::Resonator => ([0.45, 0.3 + 0.6 * k, 0.7], k),
+            Self::Telephone => ([0.45, 1.0 - 0.7 * k, 0.1 + 0.4 * k], quick),
+            Self::Folder => ([k, 0.8, 0.5], quick),
+            Self::Punch => ([k, 0.5 - 0.3 * k, 0.5], quick),
+            Self::Glue => ([k, 0.4, 0.5], quick),
+            Self::Width => ([0.5 + 0.5 * k, 0.4, 1.0], quick),
         }
     }
 
     /// Añade algo al sonido en vez de transformarlo: al apagarlo, lo que quedaba
     /// sonando se extingue solo.
     fn is_send(self) -> bool {
-        matches!(self, Self::Delay | Self::PingPong | Self::Reverb)
+        matches!(self, Self::Delay | Self::PingPong | Self::TapeEcho | Self::DuckEcho | Self::Reverb | Self::Shimmer)
+    }
+
+    /// Al encenderlo necesita saber qué acaba de sonar.
+    fn remembers(self) -> bool {
+        matches!(self, Self::Roll | Self::Slicer | Self::Reverse | Self::Freeze | Self::Brake)
     }
 }
 
@@ -199,6 +265,23 @@ impl UnitControls {
 pub struct Beat {
     pub at: f64,
     pub step: f64,
+}
+
+impl Beat {
+    fn step(&self) -> f64 {
+        self.step.max(1e-7)
+    }
+
+    /// Muestras que dura un golpe.
+    fn length(&self) -> f32 {
+        (1.0 / self.step()) as f32
+    }
+
+    /// Por dónde va, de 0 a 1, algo que dura tantos golpes, en la muestra `i` del tramo.
+    #[inline]
+    fn phase(&self, i: usize, beats: f32) -> f32 {
+        ((self.at + i as f64 * self.step()) / beats as f64).rem_euclid(1.0) as f32
+    }
 }
 
 /// Memoria de lo que ha sonado. Lo que no se ha escrito desde el último reinicio es silencio.
@@ -293,6 +376,11 @@ impl Room {
         self.cut = Tone::default();
     }
 
+    /// Lo que baja cada eco para que todo se apague en esos segundos.
+    fn gains(&self, seconds: f32, rate: f32) -> [f32; PATHS] {
+        self.lengths.map(|l| 10f32.powf(-3.0 * l as f32 / (seconds * rate)))
+    }
+
     #[inline]
     fn process(&mut self, x: Frame, gains: &[f32; PATHS], damp: f32, cut: f32) -> Frame {
         let low = self.cut.low(x, cut);
@@ -322,7 +410,7 @@ impl Room {
     }
 }
 
-/// Captura que repite Roll.
+/// Lo que se ha quedado grabado al encender Roll, Freeze o Brake.
 #[derive(Clone, Copy)]
 struct Grab {
     /// Golpe en el que empieza y muestras capturadas desde entonces.
@@ -339,13 +427,19 @@ struct Slot {
     line: Line,
     room: Room,
     tone: Tone,
-    filter: Svf,
+    bass: Tone,
+    bands: [Svf; 3],
+    quadrature: [Quadrature; 2],
     stages: [Frame; 6],
     last: Frame,
     held: Frame,
     hold: f32,
+    /// Otro contador que da vueltas, para los que necesitan dos.
+    head: f32,
     /// Retardo o ganancia que se mueve despacio.
     glide: f32,
+    /// Volumen de lo que entra.
+    level: f32,
     grab: Option<Grab>,
     /// Último número al azar, para el ruido.
     seed: u32,
@@ -366,12 +460,16 @@ impl Slot {
             line: Line::new((rate * 1.25) as usize),
             room: Room::new(rate),
             tone: Tone::default(),
-            filter: Svf::default(),
+            bass: Tone::default(),
+            bands: Default::default(),
+            quadrature: Default::default(),
             stages: [[0.0; 2]; 6],
             last: [0.0; 2],
             held: [0.0; 2],
             hold: 0.0,
+            head: 0.0,
             glide: -1.0,
+            level: 0.0,
             grab: None,
             seed: 0x9E37_79B9,
             next: None,
@@ -382,10 +480,11 @@ impl Slot {
     fn reset(&mut self) {
         self.line.reset();
         self.room.reset();
-        self.tone = Tone::default();
-        self.filter = Svf::default();
+        (self.tone, self.bass) = Default::default();
+        (self.bands, self.quadrature) = Default::default();
         self.stages = [[0.0; 2]; 6];
-        (self.last, self.held, self.hold, self.glide, self.grab) = ([0.0; 2], [0.0; 2], 0.0, -1.0, None);
+        (self.last, self.held, self.grab) = ([0.0; 2], [0.0; 2], None);
+        (self.hold, self.head, self.glide, self.level) = (0.0, 0.0, -1.0, 0.0);
     }
 
     fn set(&mut self, kind: Kind, on: bool, params: [f32; 3], wet: f32) {
@@ -413,18 +512,44 @@ impl Slot {
         self.on.target > 0.0 || self.next.is_some()
     }
 
+    /// Coeficiente de [`Tone`] para esa frecuencia.
+    fn coef(&self, hz: f32) -> f32 {
+        1.0 - (-TAU * (hz / self.rate).min(0.45)).exp()
+    }
+
+    /// Parte del camino que se recorre en cada muestra para llegar en unos `seconds`.
+    fn ease(&self, seconds: f32) -> f32 {
+        1.0 - self.fall(seconds)
+    }
+
+    /// Lo que queda de algo tras una muestra si se apaga en unos `seconds`.
+    fn fall(&self, seconds: f32) -> f32 {
+        (-1.0 / (seconds * self.rate)).exp()
+    }
+
+    /// Pasa del sonido de antes al del efecto según lo encendido que esté.
+    #[inline]
+    fn blend(&mut self, x: &mut Frame, y: Frame) {
+        let mix = self.on.next() * self.wet.next();
+        *x = [0, 1].map(|c| x[c] + (y[c] - x[c]) * mix);
+    }
+
     /// Procesa un tramo. Los mandos se leen una vez por tramo, salvo los que
     /// darían saltos en el sonido.
     fn process(&mut self, sound: &mut [Frame], beat: Beat) {
-        let [a, b, c] = self.params.map(|p| p.target);
+        let send = self.kind.is_send();
+        if !send && self.on.is_off() && self.next.is_none() {
+            self.rest(sound);
+            return;
+        }
+        let params = self.params.map(|p| p.target);
+        let [a, b, c] = params;
         let rate = self.rate;
         let coef = |hz: f32| 1.0 - (-TAU * (hz / rate).min(0.45)).exp();
-        let step = beat.step.max(1e-7);
-        let per_beat = (1.0 / step) as f32;
-        let phase_of = |i: usize, beats: f32| ((beat.at + i as f64 * step) / beats as f64).rem_euclid(1.0) as f32;
+        let per_beat = beat.length();
+        let phase_of = |i: usize, beats: f32| beat.phase(i, beats);
         // Un acercamiento de unos 30 ms para los retardos.
-        let slow = 1.0 - (-1.0 / (0.03 * rate)).exp();
-        let send = self.kind.is_send();
+        let slow = self.ease(0.03);
         let tone = coef(300.0 * 60f32.powf(c));
         let rates = choose([1.0, 2.0, 4.0, 8.0, 16.0, 32.0], a);
 
@@ -452,7 +577,7 @@ impl Slot {
             }
             Kind::Reverb => {
                 let seconds = 0.4 + 7.0 * a * a;
-                let gains = self.room.lengths.map(|l| 10f32.powf(-3.0 * l as f32 / (seconds * rate)));
+                let gains = self.room.gains(seconds, rate);
                 let (damp, cut) = (coef(16_000.0 * 0.08f32.powf(b)), coef(20.0 * 30f32.powf(c)));
                 for x in sound {
                     let feed = self.on.next();
@@ -515,9 +640,9 @@ impl Slot {
                     if i % 16 == 0 {
                         let swing = 0.5 + 0.5 * (TAU * phase_of(i, rates)).cos();
                         let hz = 18_000.0 * 0.007f32.powf(depth * (1.0 - swing));
-                        self.filter.tune((PI * (hz / rate).min(0.45)).tan(), q);
+                        self.bands[0].tune((PI * (hz / rate).min(0.45)).tan(), q);
                     }
-                    let (low, _) = self.filter.process(*x);
+                    let (low, _) = self.bands[0].process(*x);
                     let mix = self.on.next() * self.wet.next();
                     *x = [0, 1].map(|c| x[c] + (low[c] - x[c]) * mix);
                 }
@@ -564,13 +689,7 @@ impl Slot {
                     self.glide = if peak > self.glide { self.glide + (peak - self.glide) * slow } else { self.glide * fall };
                     let dip = 1.0 - b * (1.0 - phase_of(i, 1.0)).powi(2);
                     let level = self.params[2].next() * self.on.next() * self.glide * dip * 0.8;
-                    let mut random = || {
-                        self.seed ^= self.seed << 13;
-                        self.seed ^= self.seed >> 17;
-                        self.seed ^= self.seed << 5;
-                        self.seed as i32 as f32 / i32::MAX as f32
-                    };
-                    let hiss = [random(), random()];
+                    let hiss = [self.random(), self.random()];
                     let hiss = self.tone.low(hiss, tone);
                     *x = [0, 1].map(|c| x[c] + hiss[c] * level);
                 }
@@ -586,9 +705,27 @@ impl Slot {
                     *x = [0, 1].map(|c| x[c] + (y[c] - x[c]) * mix);
                 }
             }
-        }
-        if !send && self.on.target == 0.0 && self.on.next() == 0.0 {
-            self.grab = None;
+            Kind::TapeEcho => self.tape_echo(sound, beat, params),
+            Kind::DuckEcho => self.duck_echo(sound, beat, params),
+            Kind::Shimmer => self.shimmer(sound, params),
+            Kind::Freeze => self.freeze(sound, beat, params),
+            Kind::Slicer => self.slicer(sound, beat, params),
+            Kind::Reverse => self.reverse(sound, beat, params),
+            Kind::Brake => self.brake(sound, beat, params),
+            Kind::Pitch => self.pitch(sound, params),
+            Kind::Chorus => self.chorus(sound, params),
+            Kind::Rotary => self.rotary(sound, params),
+            Kind::Tremolo => self.tremolo(sound, beat, params),
+            Kind::Shifter => self.shifter(sound, params),
+            Kind::Filter => self.filter(sound, params),
+            Kind::AutoWah => self.auto_wah(sound, params),
+            Kind::Formant => self.formant(sound, beat, params),
+            Kind::Resonator => self.resonator(sound, params),
+            Kind::Telephone => self.telephone(sound, params),
+            Kind::Folder => self.folder(sound, params),
+            Kind::Punch => self.punch(sound, params),
+            Kind::Width => self.width(sound, params),
+            Kind::Glue => self.glue(sound, params),
         }
         if self.on.is_off()
             && (!send || self.wet.is_off())
@@ -598,6 +735,27 @@ impl Slot {
             self.reset();
             self.set(kind, on, params, wet);
         }
+    }
+
+    /// Un número al azar entre -1 y 1.
+    #[inline]
+    fn random(&mut self) -> f32 {
+        self.seed ^= self.seed << 13;
+        self.seed ^= self.seed >> 17;
+        self.seed ^= self.seed << 5;
+        self.seed as i32 as f32 / i32::MAX as f32
+    }
+
+    /// Apagado, no gasta nada: solo recuerda lo que suena, si al encenderlo le hará falta.
+    fn rest(&mut self, sound: &[Frame]) {
+        self.grab = None;
+        if self.kind.remembers() {
+            sound.iter().for_each(|x| self.line.push(*x));
+        } else {
+            self.line.reset();
+        }
+        self.wet.snap();
+        self.params.iter_mut().for_each(Smooth::snap);
     }
 
     /// Repite lo que acaba de sonar, desde la última fracción de golpe.
@@ -629,7 +787,11 @@ impl Slot {
                         grab.captured += 1;
                     }
                     let passed = (now - grab.beat).max(0.0) / beats;
-                    if passed >= 1.0 {
+                    if passed < 1.0 {
+                        // Se aparta justo antes de la primera vuelta.
+                        let fade = ((1.0 - passed) * beats / beat.step / edge).min(1.0) as f32;
+                        y = y.map(|v| v * fade);
+                    } else {
                         let inside = passed.fract() * beats / beat.step;
                         let length = beats / beat.step;
                         let back = grab.captured as f64 - inside;
@@ -710,11 +872,8 @@ impl Unit {
     fn add(&mut self, sound: &mut [Frame], mut other: Option<&mut [Frame]>, beat: Beat, audible: bool) -> bool {
         let wanted = audible && self.assigned() && self.slots.iter().any(Slot::wanted);
         if !wanted && !self.running {
-            // Roll necesita saber qué acaba de sonar aunque esté apagado.
             if audible && self.assigned() {
-                for slot in self.slots.iter_mut().filter(|s| s.kind == Kind::Roll) {
-                    sound.iter().for_each(|x| slot.line.push(*x));
-                }
+                self.slots.iter_mut().filter(|s| s.kind.remembers()).for_each(|s| s.rest(sound));
             }
             return false;
         }

@@ -1030,7 +1030,7 @@ fn cada_efecto_cambia_el_sonido_y_a_cero_no_hace_nada() {
     let mut plain = rig_with(track.clone());
     plain.play(0);
     let clean = plain.render(4.0);
-    for kind in Kind::ALL {
+    for kind in Kind::all() {
         for (amount, single) in [(0.0, false), (0.6, false), (1.0, false), (0.0, true)] {
             let mut controls = unit(kind, amount);
             controls.mode = if single { Mode::One } else { Mode::Three };
@@ -1117,7 +1117,10 @@ fn roll_repite_la_ultima_fraccion_y_al_soltar_la_pista_no_se_ha_movido() {
 
 #[test]
 fn encender_y_apagar_efectos_no_da_chasquidos() {
-    for kind in [Kind::Delay, Kind::Reverb, Kind::Flanger, Kind::Phaser, Kind::AutoFilter, Kind::AutoPan, Kind::Drive] {
+    for kind in Kind::all() {
+        let mut rig = with_fx(tone(200.0, 20.0, RATE, 0.2), unit(kind, 0.7));
+        rig.play(0);
+        let steady = steepest(&rig.render(1.5)[RATE as usize / 5..]);
         let mut rig = with_fx(tone(200.0, 20.0, RATE, 0.2), UnitControls::new([kind; 3]));
         rig.play(0);
         let normal = steepest(&rig.render(0.5));
@@ -1131,7 +1134,9 @@ fn encender_y_apagar_efectos_no_da_chasquidos() {
         rig.remote.send(Command::FxAssign { deck: 0, unit: 0, on: false });
         out.extend(rig.render(0.3));
         let worst = steepest(&out);
-        assert!(worst < normal * 6.0, "{kind:?}: escalón de {worst}, y lo normal es {normal}");
+        // Hay efectos que dan escalones mientras suenan: encenderlos no debe añadir más.
+        let most = (normal * 6.0).max(steady * 1.3);
+        assert!(worst < most, "{kind:?}: escalón de {worst}; sin él, {normal}, y encendido, {steady}");
     }
 }
 

@@ -853,7 +853,8 @@ impl Deck {
 }
 
 pub struct Engine {
-    decks: [Deck; DECKS],
+    /// Fuera de la pila: ocupan mucho, y en Windows es pequeña.
+    decks: Box<[Deck; DECKS]>,
     interp: Interpolator,
     rate: f64,
     crossfader: f32,
@@ -899,8 +900,9 @@ impl Engine {
         let rate = sample_rate as f32;
         // Como en una mesa de cuatro canales: A y C a la izquierda, B y D a la derecha.
         let sides = [Side::Left, Side::Right, Side::Left, Side::Right];
+        let decks: Box<[Deck]> = sides.into_iter().map(|side| Deck::new(rate, side)).collect();
         let mut engine = Self {
-            decks: sides.map(|side| Deck::new(rate, side)),
+            decks: decks.try_into().ok().expect("hay cuatro lados"),
             interp: Interpolator::new(),
             rate: sample_rate as f64,
             crossfader: 0.5,
@@ -946,7 +948,7 @@ impl Engine {
         let rate = sample_rate as f32;
         self.rate = sample_rate as f64;
         let renew = |s: &mut Smooth| *s = Smooth::new(s.target, rate);
-        for deck in &mut self.decks {
+        for deck in self.decks.iter_mut() {
             let position = deck.position();
             deck.reader = Reader::new(rate, true);
             deck.parts = deck.parts.at_rate(rate);
@@ -986,7 +988,7 @@ impl Engine {
     }
 
     fn update_units(&mut self) {
-        for deck in &mut self.decks {
+        for deck in self.decks.iter_mut() {
             for (unit, controls) in deck.units.iter_mut().zip(&self.units) {
                 unit.set(controls);
             }
@@ -996,7 +998,7 @@ impl Engine {
     /// Curva de potencia constante: el volumen percibido no baja en el centro.
     fn update_faders(&mut self) {
         let angle = self.crossfader * std::f32::consts::FRAC_PI_2;
-        for deck in &mut self.decks {
+        for deck in self.decks.iter_mut() {
             deck.fader.target = match deck.side {
                 // En los extremos el coseno deja un resto diminuto; se quita.
                 Side::Left if self.crossfader >= 1.0 => 0.0,
@@ -1385,13 +1387,13 @@ impl Engine {
             }
             Command::EqModel(model) => {
                 self.eq_model = model;
-                for deck in &mut self.decks {
+                for deck in self.decks.iter_mut() {
                     deck.eq.choose(model);
                     deck.sent_eq.choose(model);
                 }
             }
             Command::FilterModel(model) => {
-                for deck in &mut self.decks {
+                for deck in self.decks.iter_mut() {
                     deck.channel.choose_filter(model);
                     deck.parts.choose_filter(model);
                     deck.remix.choose_filter(model);

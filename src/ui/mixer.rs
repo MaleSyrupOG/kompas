@@ -2,7 +2,7 @@
 
 use eframe::egui::{self, Align2, Rect, pos2, vec2};
 
-use super::{App, deck::key_label, fx::short, theme::*, widgets::*};
+use super::{App, deck::key_label, theme::*, widgets::*};
 use crate::{
     controls,
     engine::{Band, Command, Side},
@@ -130,7 +130,7 @@ impl App {
 
         let kind = self.settings.channels[deck];
         let light = Lit {
-            label: kind.map_or("FLTR", short),
+            label: kind.map_or("FLTR", fx::Kind::short),
             help: "Activar o quitar el filtro y su efecto. A la izquierda quita agudos; a la derecha, graves",
             lit: self.decks[deck].filter_on,
             color: ACCENT,
