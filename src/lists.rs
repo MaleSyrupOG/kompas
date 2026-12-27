@@ -39,7 +39,7 @@ impl Shelf {
 }
 
 /// Nombre que se puede dar a un archivo en Windows.
-fn safe(name: &str) -> String {
+pub(crate) fn safe(name: &str) -> String {
     let name: String = name.chars().map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { '-' } else { c }).collect();
     name.trim().trim_end_matches('.').chars().take(100).collect()
 }

@@ -62,6 +62,8 @@ pub enum Command {
     /// Convierte el plato en uno de remezcla, vacío. `grid` marca su tempo, en muestras de
     /// [`remix::RATE`].
     Remix { deck: usize, grid: Arc<Grid> },
+    /// Deja el plato vacío, listo para una pista.
+    Eject { deck: usize },
     /// Lanza un sonido en una columna. Si el plato está parado, arranca.
     Fire { deck: usize, column: usize, shot: Shot },
     /// Calla una columna en el próximo golpe.
@@ -1178,6 +1180,10 @@ impl Engine {
             Command::Remix { deck, grid } => {
                 self.vacate(deck, remix::RATE as f64 / self.rate, Some(grid));
                 self.decks[deck].remixing = true;
+            }
+            Command::Eject { deck } => {
+                self.vacate(deck, 1.0, None);
+                self.decks[deck].remixing = false;
             }
             Command::Fire { deck, column, shot } => {
                 let d = &mut self.decks[deck];

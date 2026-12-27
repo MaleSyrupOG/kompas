@@ -42,6 +42,18 @@ impl Stems {
         Self { kept, waveforms }
     }
 
+    /// Un trozo de la canción con cada parte a su volumen.
+    pub fn mixed(&self, track: &Track, span: std::ops::Range<usize>, levels: [f32; PARTS]) -> Vec<[i16; 2]> {
+        // Lo demás es lo que falta para completar la canción: se saca de ella.
+        let rest = levels[OTHER];
+        let blend = |i: usize, c: usize| {
+            let kept = KEPT.iter().zip(&self.kept).map(|(part, s)| s[i][c] as f32 * (levels[*part] - rest));
+            let sum = track.samples[i][c] as f32 * rest + kept.sum::<f32>();
+            sum.round().clamp(i16::MIN as f32, i16::MAX as f32) as i16
+        };
+        span.map(|i| [blend(i, 0), blend(i, 1)]).collect()
+    }
+
     /// Las cuatro partes en un punto. `whole` es la canción entera en ese mismo punto.
     #[inline]
     pub fn read(&self, interp: &Interpolator, whole: Frame, at: f64) -> [Frame; PARTS] {

@@ -62,6 +62,23 @@ impl App {
 
     fn grid_controls(&mut self, ui: &mut egui::Ui, deck: usize) {
         ui.label(RichText::new(format!("Plato {}", LETTER[deck])).font(font(15.0)).color(DECK[deck]));
+        if let Some(own) = self.decks[deck].remix.as_ref().map(|s| s.set.bpm) {
+            let mut bpm = own;
+            ui.horizontal(|ui| {
+                ui.label("BPM");
+                ui.add(DragValue::new(&mut bpm).speed(0.01).range(40.0..=250.0).fixed_decimals(2));
+                for (label, factor) in [("÷2", 0.5), ("×2", 2.0)] {
+                    if ui.button(label).clicked() {
+                        bpm *= factor;
+                    }
+                }
+            });
+            ui.label(RichText::new("Es el tempo del plato cuando no sigue a otro.").color(DIM));
+            if bpm != own {
+                self.set_base(deck, bpm);
+            }
+            return;
+        }
         let Some(track) = self.decks[deck].track.clone() else {
             ui.label("Carga una pista para ver su rejilla.");
             return;

@@ -3,8 +3,11 @@
 use std::{f32::consts::PI, sync::Arc};
 
 use eframe::egui::{
-    Align2, Color32, CursorIcon, DragAndDrop, Mesh, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind,
-    Ui, epaint::PathStroke, pos2, vec2,
+    Align2, Color32, CursorIcon, DragAndDrop, Id, Key, Mesh, Painter, Pos2, Rect, Response, Sense, Shape, Stroke,
+    StrokeKind, TextEdit, Ui, epaint::PathStroke, pos2,
+    text::{CCursor, CCursorRange},
+    text_edit::TextEditState,
+    vec2,
 };
 
 use super::theme::*;
@@ -246,9 +249,13 @@ pub fn arrow_button(ui: &mut Ui, rect: Rect, direction: f32, on: bool, color: Co
 }
 
 pub fn headphones(painter: &Painter, center: Pos2, color: Color32) {
-    arc(painter, center + vec2(0.0, 2.0), 7.5, -PI * 0.5, PI * 0.5, Stroke::new(1.8, color));
+    headphones_sized(painter, center, 1.0, color);
+}
+
+pub fn headphones_sized(painter: &Painter, center: Pos2, size: f32, color: Color32) {
+    arc(painter, center + vec2(0.0, 2.0) * size, 7.5 * size, -PI * 0.5, PI * 0.5, Stroke::new(1.8 * size, color));
     for side in [-1.0, 1.0] {
-        let cup = Rect::from_center_size(center + vec2(side * 6.5, 5.0), vec2(4.0, 7.0));
+        let cup = Rect::from_center_size(center + vec2(side * 6.5, 5.0) * size, vec2(4.0, 7.0) * size);
         painter.rect_filled(cup, 1.5, color);
     }
 }
@@ -267,6 +274,7 @@ pub enum Glyph {
     List,
     Recordings,
     History,
+    Remixes,
 }
 
 impl Glyph {
@@ -300,6 +308,11 @@ pub fn glyph(painter: &Painter, center: Pos2, glyph: Glyph, color: Color32) {
         Glyph::Recordings => {
             painter.circle_stroke(center, 5.5, stroke);
             painter.circle_filled(center, 2.6, color);
+        }
+        Glyph::Remixes => {
+            for (x, y) in [(-3.2, -3.2), (3.2, -3.2), (-3.2, 3.2), (3.2, 3.2)] {
+                painter.rect_filled(Rect::from_center_size(center + vec2(x, y), vec2(4.6, 4.6)), 1.0, color);
+            }
         }
         Glyph::History => {
             painter.circle_stroke(center, 5.5, stroke);
@@ -389,6 +402,26 @@ pub fn meter(painter: &Painter, rect: Rect, axis: Axis, level: f32) {
         let size = if vertical { vec2(rect.width(), PITCH - 1.0) } else { vec2(PITCH - 1.0, rect.height()) };
         painter.rect_filled(Rect::from_min_size(min, size), 0.5, color);
     }
+}
+
+/// Cuadro para cambiar un nombre, en `place` o donde toque. Al terminar devuelve el nombre
+/// nuevo, o `Some(None)` si se cancela.
+pub fn rename(ui: &mut Ui, id: Id, place: Option<Rect>, name: &mut String, fresh: &mut bool) -> Option<Option<String>> {
+    let edit = TextEdit::singleline(name).id(id).desired_width(f32::INFINITY);
+    let response = match place {
+        Some(rect) => ui.put(rect, edit),
+        None => ui.add(edit),
+    };
+    if std::mem::take(fresh) {
+        response.request_focus();
+        // Con todo elegido, lo que se escriba sustituye al nombre de antes.
+        let mut state = TextEditState::load(ui.ctx(), id).unwrap_or_default();
+        state.cursor.set_char_range(Some(CCursorRange::two(CCursor::default(), CCursor::new(name.chars().count()))));
+        state.store(ui.ctx(), id);
+        return None;
+    }
+    let done = response.lost_focus() || !response.has_focus();
+    done.then(|| Some(name.clone()).filter(|_| !ui.input(|i| i.key_pressed(Key::Escape))))
 }
 
 /// Texto en una línea, recortado al ancho disponible. Devuelve lo que ocupa.
