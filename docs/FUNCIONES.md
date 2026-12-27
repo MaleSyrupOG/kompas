@@ -11,13 +11,14 @@ Estados: **hecho**, **en parte**, **pendiente** y **fuera por ahora**.
 | Cuatro platos de pista | Hecho | |
 | Conservar el tono en los cuatro platos | Hecho | Signalsmith Stretch (licencia MIT) en lugar de Elastique |
 | Sincronía de tempo y de golpe | Hecho | |
-| Maestro automático y empujones | Hecho | El maestro pasa a otro plato que suene cuando el actual para |
+| Maestro automático y empujones | Hecho | AUTO pasa el maestro a otro plato que suene. MASTER usa un reloj propio |
 | Rejillas flexibles para tempo variable | Hecho | Se detectan solas; a mano se mueven enteras, no tramo a tramo |
-| Bucles ajustados al golpe | Pendiente | Entrega 2 |
-| Saltos por golpes | Pendiente | Entrega 2. Ya hay saltos de 5 segundos |
-| 8 puntos y bucles guardados por plato | Pendiente | Entrega 2. Ya hay un punto CUE por plato |
-| Flux y reproducción inversa | Pendiente | Entrega 2 |
-| Detectar y cambiar la tonalidad | Pendiente | Entrega 4 |
+| Bucles ajustados al golpe | Hecho | De 1/32 a 32 golpes, o a mano con IN y OUT |
+| Saltos por golpes | Hecho | De 1 a 64 golpes. Con un bucle activo, lo mueven |
+| 8 puntos y bucles guardados por pista | Hecho | Se recuerdan al volver a cargar la pista |
+| Flux y reproducción inversa | Hecho | |
+| Cambiar la tonalidad | Hecho | Hasta 12 semitonos, con KEY |
+| Detectar la tonalidad | Pendiente | Entrega 4 |
 | Platos de stems, de remezcla y de entrada en directo | Pendiente | Entrega 5 |
 
 ## Stems
@@ -33,7 +34,7 @@ Estados: **hecho**, **en parte**, **pendiente** y **fuera por ahora**.
 | Función | Estado | Notas |
 | --- | --- | --- |
 | Unidades de efectos asignables a cada plato | Pendiente | Entrega 3 |
-| Efectos de canal con un solo mando | Pendiente | Entrega 3 |
+| Efectos de canal con un solo mando | En parte | Hay uno, el filtro. El resto, en la entrega 3 |
 | Secuenciador de batería de 16 pasos con Duck | Pendiente | Entrega 5, con sonidos propios |
 
 ## Mezcla
@@ -41,7 +42,8 @@ Estados: **hecho**, **en parte**, **pendiente** y **fuera por ahora**.
 | Función | Estado | Notas |
 | --- | --- | --- |
 | Ecualizador de tres bandas que las elimina | Hecho | |
-| Varios modelos de ecualizador y de filtro | Pendiente | Entrega 3 |
+| Varios modelos de ecualizador y de filtro | Pendiente | Entrega 3. Hay uno de cada |
+| Igualar el volumen de las pistas | Hecho | Con la norma ITU-R BS.1770 |
 | Maximizar el volumen sin distorsión | En parte | Hay un limitador sencillo. El maximizador llega en la entrega 3 |
 | Grabar la sesión | Pendiente | Entrega 3 |
 | Modo de mesa externa | Pendiente | |
@@ -55,7 +57,7 @@ Estados: **hecho**, **en parte**, **pendiente** y **fuera por ahora**.
 | Listas, favoritos, inteligentes e historial | Pendiente | Entrega 4 |
 | Plato de escucha previa | Pendiente | Entrega 4. Ya se puede oír cualquier canal en los auriculares |
 | Cuatro colores de onda | En parte | Hay uno, por frecuencia |
-| Interfaz personalizable | En parte | Dos o cuatro platos, ondas juntas o separadas |
+| Interfaz personalizable | En parte | Dos o cuatro platos, ondas juntas o separadas. La disposición está en [DISPOSICION.md](DISPOSICION.md) |
 | Beatport | Fuera por ahora | Necesita un acuerdo con ellos. Aleix no lo necesita de momento |
 
 ## Sincronización
@@ -88,7 +90,7 @@ Estados: **hecho**, **en parte**, **pendiente** y **fuera por ahora**.
 ## Orden de las entregas
 
 1. **BPM, rejilla, sincronía y tono.** Hecha.
-2. **Bucles, saltos, puntos guardados, flux e inversa.**
+2. **Bucles, saltos, puntos guardados, flux, inversa, KEY y la disposición de la captura.** Hecha.
 3. **Efectos, filtros, maximizador y grabación.**
 4. **Biblioteca con listas, tonalidad y atajos a medida.**
 5. **Stems, secuenciador y platos de remezcla.**

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use eframe::egui::{self, DragValue, RichText};
 
 use super::{App, theme::*};
-use crate::{engine::Command, grid::Grid, notes};
+use crate::{engine::Command, grid::Grid};
 
 /// Golpes marcados a mano: posición de la pista en cada pulsación.
 #[derive(Default)]
@@ -41,16 +41,15 @@ impl Taps {
 
 impl App {
     pub(super) fn edit_grid(&mut self, deck: usize, grid: Grid) {
+        self.decks[deck].notes.grid = Some(grid.clone());
+        self.save_notes(deck);
         let grid = Arc::new(grid);
-        if let Some(key) = &self.decks[deck].key {
-            notes::save_grid(key, &grid);
-        }
         self.decks[deck].grid = Some(grid.clone());
         self.send(Command::Grid { deck, grid: Some(grid) });
     }
 
     pub(super) fn grid_window(&mut self, ctx: &egui::Context) {
-        let deck = self.focus;
+        let deck = self.grid_deck;
         let mut open = self.grid_open;
         egui::Window::new("Rejilla")
             .open(&mut open)
@@ -124,9 +123,8 @@ impl App {
                 edited = edited.take().or(grid);
             }
             if ui.button("Volver a detectar").clicked() {
-                if let Some(key) = &self.decks[deck].key {
-                    notes::forget_grid(key);
-                }
+                self.decks[deck].notes.grid = None;
+                self.save_notes(deck);
                 self.library.detect(deck, self.decks[deck].request, track.clone(), super::waker(ui.ctx()));
             }
         });

@@ -26,7 +26,7 @@ fn arc(painter: &Painter, center: Pos2, radius: f32, from: f32, to: f32, stroke:
 }
 
 /// Mando giratorio de 0 a 1. Doble clic lo devuelve a `rest`.
-pub fn knob(ui: &mut Ui, rect: Rect, v: &mut f32, rest: f32, label: &str, color: Color32) -> bool {
+pub fn knob(ui: &mut Ui, rect: Rect, v: &mut f32, rest: f32, color: Color32) -> (bool, Response) {
     let response = ui.allocate_rect(rect, Sense::click_and_drag());
     let before = *v;
     if response.dragged() {
@@ -37,9 +37,8 @@ pub fn knob(ui: &mut Ui, rect: Rect, v: &mut f32, rest: f32, label: &str, color:
         *v = rest;
     }
     let painter = ui.painter();
-    let label_height = 13.0;
-    let radius = (rect.width().min(rect.height() - label_height) / 2.0 - 2.0).min(22.0);
-    let center = pos2(rect.center().x, rect.top() + radius + 2.0);
+    let radius = rect.width().min(rect.height()) / 2.0 - 2.0;
+    let center = rect.center();
     const SWEEP: f32 = PI * 0.75;
     let angle = |v: f32| (v * 2.0 - 1.0) * SWEEP;
     arc(painter, center, radius, -SWEEP, SWEEP, Stroke::new(2.5, LINE));
@@ -47,21 +46,40 @@ pub fn knob(ui: &mut Ui, rect: Rect, v: &mut f32, rest: f32, label: &str, color:
         arc(painter, center, radius, angle(rest), angle(*v), Stroke::new(2.5, color));
     }
     let hot = response.hovered() || response.dragged();
-    painter.circle_filled(center, radius - 4.0, if hot { LINE } else { RAISED });
+    painter.circle_filled(center, radius - 3.5, if hot { LINE } else { RAISED });
     let dir = vec2(angle(*v).sin(), -angle(*v).cos());
     painter.line_segment(
-        [center + dir * (radius * 0.25), center + dir * (radius - 5.0)],
+        [center + dir * (radius * 0.2), center + dir * (radius - 5.0)],
         Stroke::new(2.0, TEXT),
     );
-    painter.text(
-        pos2(center.x, rect.bottom()),
-        Align2::CENTER_BOTTOM,
-        label,
+    (*v != before, response.on_hover_cursor(CursorIcon::ResizeVertical))
+}
+
+/// Mando con su nombre y su luz. Pulsar el nombre o la luz cambia `lit`.
+pub struct Lit<'a> {
+    pub label: &'a str,
+    pub help: &'a str,
+    pub lit: bool,
+    pub color: Color32,
+}
+
+/// Devuelve si se ha movido el mando y si se ha pulsado la luz.
+pub fn lit_knob(ui: &mut Ui, rect: Rect, v: &mut f32, light: Lit) -> (bool, bool) {
+    let (dial, name) = rect.split_top_bottom_at_y(rect.bottom() - 14.0);
+    let ring = if light.lit { light.color } else { DIM };
+    let (moved, _) = knob(ui, dial, v, 0.5, ring);
+    let toggle = ui.allocate_rect(name, Sense::click());
+    let hot = toggle.hovered();
+    ui.painter().text(
+        pos2(name.center().x - 4.0, name.center().y),
+        Align2::CENTER_CENTER,
+        light.label,
         font(10.5),
-        DIM,
+        if hot { TEXT } else { DIM },
     );
-    response.on_hover_cursor(CursorIcon::ResizeVertical);
-    *v != before
+    let at = pos2(name.center().x + 20.0, name.center().y);
+    ui.painter().circle_filled(at, 3.5, if light.lit { light.color } else if hot { DIM } else { LINE });
+    (moved, toggle.on_hover_text(light.help).clicked())
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -157,6 +175,38 @@ pub fn button(ui: &mut Ui, rect: Rect, label: &str, on: bool, color: Color32) ->
     response
 }
 
+/// Botón de solo texto, para la barra de transporte. Encendido se rellena.
+pub fn plain(ui: &mut Ui, rect: Rect, label: &str, on: bool, color: Color32) -> Response {
+    let response = ui.allocate_rect(rect, Sense::click_and_drag());
+    if on || response.hovered() {
+        ui.painter().rect_filled(rect, 2.0, if on { color } else { LINE });
+    }
+    let ink = if on { BACKGROUND } else { TEXT };
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, label, font(12.5), ink);
+    response
+}
+
+/// Botón con una flecha.
+pub fn arrow_button(ui: &mut Ui, rect: Rect, direction: f32, on: bool, color: Color32) -> Response {
+    let response = button(ui, rect, "", on, color);
+    arrow(ui.painter(), rect.center(), direction, if on { BACKGROUND } else { TEXT });
+    response
+}
+
+pub fn headphones(painter: &Painter, center: Pos2, color: Color32) {
+    arc(painter, center + vec2(0.0, 2.0), 7.5, -PI * 0.5, PI * 0.5, Stroke::new(1.8, color));
+    for side in [-1.0, 1.0] {
+        let cup = Rect::from_center_size(center + vec2(side * 6.5, 5.0), vec2(4.0, 7.0));
+        painter.rect_filled(cup, 1.5, color);
+    }
+}
+
+pub fn note(painter: &Painter, center: Pos2, color: Color32) {
+    painter.circle_filled(center + vec2(-2.0, 4.0), 2.8, color);
+    let stem = [center + vec2(0.4, 4.0), center + vec2(0.4, -5.0), center + vec2(4.5, -2.5)];
+    painter.add(Shape::line(stem.to_vec(), PathStroke::new(1.6, color)));
+}
+
 /// Triángulo que apunta a la izquierda (`-1.0`) o a la derecha (`1.0`).
 pub fn arrow(painter: &Painter, center: Pos2, direction: f32, color: Color32) {
     let (w, h) = (3.5 * direction, 4.5);
@@ -192,28 +242,37 @@ pub fn play_icon(painter: &Painter, center: Pos2, size: f32, playing: bool, colo
     }
 }
 
-/// Medidor vertical. `level` es el pico lineal; la escala va de -48 a 0 dB.
-pub fn meter(painter: &Painter, rect: Rect, level: f32) {
-    painter.rect_filled(rect, 1.0, WELL);
-    let position = |db: f32| ((db + 48.0) / 48.0).clamp(0.0, 1.0);
-    let top = position(20.0 * level.max(1e-6).log10());
-    let steps = [(f32::MIN, -12.0, GREEN), (-12.0, -3.0, YELLOW), (-3.0, 0.0, ACCENT)];
-    for (from, to, color) in steps {
-        let (from, to) = (position(from.max(-48.0)), position(to).min(top));
-        if to > from {
-            let y = |v: f32| rect.bottom() - v * rect.height();
-            let bar = Rect::from_min_max(pos2(rect.left(), y(to)), pos2(rect.right(), y(from)));
-            painter.rect_filled(bar, 0.0, color);
-        }
+/// Medidor de luces. `level` es el pico lineal; la escala va de -42 a 0 dB. Se llena
+/// hacia arriba o hacia la derecha.
+pub fn meter(painter: &Painter, rect: Rect, axis: Axis, level: f32) {
+    const PITCH: f32 = 4.0;
+    let vertical = axis == Axis::Vertical;
+    let length = if vertical { rect.height() } else { rect.width() };
+    let count = (length / PITCH) as usize;
+    let db = 20.0 * level.max(1e-6).log10();
+    let lit = ((db + 42.0) / 42.0).clamp(0.0, 1.0) * count as f32;
+    for i in 0..count {
+        let top = i as f32 / count as f32 * 42.0 - 42.0;
+        let color = match top {
+            _ if i as f32 >= lit => RAISED,
+            ..-9.0 => GREEN,
+            ..-2.0 => YELLOW,
+            _ => ACCENT,
+        };
+        let at = i as f32 * PITCH;
+        let min = if vertical { pos2(rect.left(), rect.bottom() - at - PITCH + 1.0) } else { pos2(rect.left() + at, rect.top()) };
+        let size = if vertical { vec2(rect.width(), PITCH - 1.0) } else { vec2(PITCH - 1.0, rect.height()) };
+        painter.rect_filled(Rect::from_min_size(min, size), 0.5, color);
     }
 }
 
-/// Texto en una línea, recortado al ancho disponible.
-pub fn line(painter: &Painter, rect: Rect, text: &str, size: f32, color: Color32) {
+/// Texto en una línea, recortado al ancho disponible. Devuelve lo que ocupa.
+pub fn line(painter: &Painter, rect: Rect, text: &str, size: f32, color: Color32) -> f32 {
     let mut job =
         eframe::egui::text::LayoutJob::simple_singleline(text.to_owned(), font(size), color);
     job.wrap = eframe::egui::text::TextWrapping::truncate_at_width(rect.width());
     let galley = painter.layout_job(job);
-    let y = rect.center().y - galley.size().y / 2.0;
-    painter.galley(pos2(rect.left(), y), galley, color);
+    let size = galley.size();
+    painter.galley(pos2(rect.left(), rect.center().y - size.y / 2.0), galley, color);
+    size.x
 }

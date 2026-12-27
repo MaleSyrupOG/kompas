@@ -7,17 +7,19 @@ Mezclador de DJ de escritorio para Windows 11, nativo y ligero, con hasta cuatro
 ## Qué hace ya
 
 - Dos o cuatro platos con archivos MP3, WAV, FLAC, M4A (AAC y ALAC), OGG Vorbis y AIFF.
-- Reproducir, pausar, punto CUE, empujones para cuadrar y tempo con margen de ±8, ±16 o ±50 %.
+- Reproducir, pausar, CUE, CUP, empujones para cuadrar y tempo con margen de ±8, ±16 o ±50 %.
+- Bucles de 1/32 a 32 golpes o a mano, saltos por golpes y ocho puntos guardados por pista, que también pueden ser bucles.
+- FLX: tras un bucle o un punto, la pista sigue por donde iría. REV: suena hacia atrás y luego vuelve a donde iría.
 - BPM y rejilla de tiempos detectados al cargar la pista, también si el tempo varía. Se pueden retocar a mano y se recuerdan.
-- Sincronía: un plato sigue el tempo y los golpes del maestro, que cambia solo cuando el actual para.
-- El tono se conserva al cambiar el tempo.
+- Sincronía: un plato sigue el tempo y los golpes del maestro. El maestro es un plato, que cambia solo cuando el actual para, o un reloj propio.
+- El tono se conserva al cambiar el tempo, y se puede subir o bajar hasta 12 semitonos.
 - Formas de onda coloreadas por frecuencia: dentro de cada plato, o juntas una sobre otra para comparar los golpes.
-- Por canal: ganancia, ecualizador de tres bandas que puede eliminarlas del todo, volumen, medidor y lado del crossfader.
+- Por canal: ganancia, que puede igualar sola el volumen de todas las pistas, filtro de un mando, ecualizador de tres bandas que puede eliminarlas del todo, volumen, medidor y lado del crossfader.
 - Crossfader, volumen general y limitador para que la suma de platos no sature.
 - Escucha previa por auriculares en las salidas 3 y 4 de la tarjeta, o con un cable en Y si solo tiene una salida.
 - Lista de canciones de una carpeta, con buscador. También se pueden arrastrar canciones a un plato.
 
-La comparación completa con Traktor Pro 4 está en [docs/FUNCIONES.md](docs/FUNCIONES.md).
+La comparación completa con Traktor Pro 4 está en [docs/FUNCIONES.md](docs/FUNCIONES.md), y la disposición de la pantalla, en [docs/DISPOSICION.md](docs/DISPOSICION.md).
 
 ## Abrirla en Windows 11
 
@@ -54,14 +56,22 @@ El programa queda en `target\release\kompas.exe`.
 | Y | Hacer maestro al plato activo |
 | U | Conservar el tono o no |
 | L | Retocar la rejilla de tiempos |
-| N | Ajustar los puntos CUE al golpe más cercano |
+| P | CUP: volver al punto CUE y sonar al soltar |
+| 5, 6, 7, 8, 9, 0 y las dos teclas siguientes | Puntos 1 a 8: guardar o saltar (con Mayús, borrar) |
+| M | Empezar o terminar el bucle |
+| Coma, punto | Bucle de la mitad o del doble |
+| I, O | Principio y final de un bucle a mano |
+| La tecla a la derecha del punto | FLX |
+| Retroceso | REV mientras se mantiene |
+| N | SNAP: fijar puntos y bucles en el golpe más cercano |
 | D, F, G | Quitar graves, medios o agudos |
 | V, B | Bajar o subir el volumen del canal |
 | H | Escuchar el canal en los auriculares |
-| J, K | Saltar 5 segundos atrás o adelante |
+| J, K | Saltar golpes atrás o adelante (con Mayús, cambiar cuántos) |
 | Izquierda, derecha | Crossfader (con Mayús, hasta el extremo) |
 | Arriba, abajo, Intro | Recorrer la lista y cargar en el plato activo |
 | Ctrl+F | Buscar en la lista (Esc para salir) |
+| F11 | Pantalla completa |
 | F12 | Ver los atajos en pantalla |
 
 CUE funciona como en un plato: con la pista parada fija el punto, en el punto suena mientras lo mantienes, y con la pista sonando vuelve al punto y para.
@@ -75,10 +85,11 @@ Se compila a código nativo y no tiene recolector de basura, así que nada detie
 | Archivo | Qué contiene |
 | --- | --- |
 | `src/engine.rs` | Motor de mezcla. Recibe órdenes (`Command`) y publica su estado (`Shared`) |
-| `src/dsp.rs` | Ecualizador, lectura a velocidad variable, limitador |
+| `src/dsp.rs` | Ecualizador, filtro, lectura a velocidad variable, limitador |
 | `src/stretch.rs`, `vendor/signalsmith/` | Cambio de tempo sin cambio de tono |
 | `src/analysis.rs`, `src/grid.rs` | Detección del BPM y rejilla de tiempos |
-| `src/notes.rs` | Retoques que se recuerdan de cada pista |
+| `src/loudness.rs` | Volumen percibido de cada pista, para igualarlas |
+| `src/notes.rs` | Rejilla retocada y puntos guardados de cada pista |
 | `src/controls.rs` | Recorrido de los mandos, de 0 a 1 |
 | `src/audio.rs` | Tarjeta de sonido (WASAPI en Windows) |
 | `src/track.rs`, `src/waveform.rs` | Descodificación y forma de onda |
@@ -93,21 +104,20 @@ Reglas que conviene mantener:
 
 ### Dónde encaja lo siguiente
 
-- **Bucles y puntos guardados:** en `Reader::fetch`, que lee la pista, y en `Deck::jump`, que ya salta con fundido.
-- **Efectos:** entre el ecualizador y el volumen, en `Engine::render`.
+- **Efectos:** después del filtro y antes del volumen, en `Engine::mix`.
 - **Más platos:** la constante `DECKS` dimensiona el motor; la interfaz necesita sitio para dibujarlos.
 - **Stems:** `Track` pasaría a tener varias pistas de muestras que suenan en paralelo.
 - **Controladoras MIDI:** traducir cada mensaje a un `Command` con las curvas de `controls.rs`.
 
 ## Pruebas
 
-`cargo test --release` carga pistas, las mezcla y mide el resultado: detección del BPM, sincronía, tono, reparto del crossfader, cuatro platos a la vez, tempo, ecualizador, CUE, auriculares, limitador, ausencia de chasquidos y lectura de cada formato.
+`cargo test --release` carga pistas, las mezcla y mide el resultado: detección del BPM, sincronía, tono, bucles, saltos, puntos guardados, inversa, filtro, reparto del crossfader, cuatro platos a la vez, tempo, ecualizador, CUE, auriculares, limitador, ausencia de chasquidos y lectura de cada formato.
 
 `cargo test --release -- --ignored --nocapture` mide cuánto procesador gasta el motor.
 
 ## Limitaciones conocidas
 
-- La detección del BPM se ha probado sobre todo con ritmos sintéticos. Con música real puede fallar en la mitad o el doble del BPM, o en el principio del compás: se corrige en "Rejilla".
+- La detección del BPM se ha probado sobre todo con ritmos sintéticos. Con música real puede fallar en la mitad o el doble del BPM, o en el principio del compás: se corrige al pulsar el BPM del plato.
 - La sincronía junta los golpes, pero no los compases ni las frases.
 - Los WAV muestran el nombre del archivo, no sus etiquetas de título y artista.
 - Cada pista ocupa unos 10 MB de memoria por minuto mientras está cargada.

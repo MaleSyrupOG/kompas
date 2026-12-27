@@ -36,6 +36,11 @@ void kompas_stretch_start(void *handle, const float *left, const float *right, i
     s->seek(in, count, speed);
 }
 
+// Cambia el tono. Por encima de `limit` (relativo a la frecuencia de muestreo) se
+// conserva el timbre de los agudos.
+void kompas_stretch_key(void *handle, double semitones, float limit) {
+    static_cast<Stretch *>(handle)->setTransposeSemitones(float(semitones), limit);
+}
 
 void kompas_stretch_process(void *handle, const float *in_left, const float *in_right, int in_count,
                             float *out_left, float *out_right, int out_count) {

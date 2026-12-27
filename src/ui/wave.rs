@@ -2,12 +2,13 @@
 
 use eframe::egui::{
     Align2, Color32, CursorIcon, Mesh, Painter, Rect, Rgba, Sense, Shape, Stroke, Ui,
-    epaint::Vertex, lerp, pos2,
+    epaint::Vertex, lerp, pos2, vec2,
 };
 
 use super::theme::*;
 use crate::{
     grid::Grid,
+    notes::{Hotcue, SLOTS},
     track::Track,
     waveform::{BIN, Column},
 };
@@ -36,8 +37,41 @@ fn bar(mesh: &mut Mesh, rect: Rect, x: [f32; 2], height: f32, color: Color32) {
 
 pub struct View {
     pub position: f64,
-    pub cue: f64,
     pub tempo: f64,
+    pub cue: f64,
+    pub hotcues: [Option<Hotcue>; SLOTS],
+    pub region: Option<[f64; 2]>,
+    pub loop_in: Option<f64>,
+    /// Por dónde iría la pista sin el bucle o la inversa.
+    pub ghost: Option<f64>,
+}
+
+/// Bucle, puntos guardados, punto CUE y sombra, sobre cualquiera de las dos ondas.
+fn marks(painter: &Painter, rect: Rect, deck: usize, view: &View, x_of: impl Fn(f64) -> f32) {
+    if let Some([start, end]) = view.region {
+        let area = Rect::from_min_max(pos2(x_of(start), rect.top()), pos2(x_of(end).max(x_of(start) + 2.0), rect.bottom()));
+        painter.rect_filled(area.intersect(rect), 0.0, GREEN.gamma_multiply(0.22));
+        for x in [area.left(), area.right()] {
+            painter.vline(x, rect.y_range(), Stroke::new(1.5, GREEN));
+        }
+    }
+    if let Some(frame) = view.loop_in {
+        painter.vline(x_of(frame), rect.y_range(), Stroke::new(1.5, GREEN));
+    }
+    if let Some(frame) = view.ghost {
+        painter.vline(x_of(frame), rect.y_range(), Stroke::new(2.0, TEXT.gamma_multiply(0.45)));
+    }
+    marker(painter, rect, x_of(view.cue), DECK[deck]);
+    for (i, cue) in view.hotcues.iter().enumerate() {
+        if let Some(cue) = cue {
+            let color = if cue.end.is_some() { GREEN } else { POINT };
+            let x = x_of(cue.frame);
+            painter.vline(x, rect.y_range(), Stroke::new(1.0, color));
+            let flag = Rect::from_min_size(pos2(x, rect.top()), vec2(11.0, 11.0));
+            painter.rect_filled(flag, 1.0, color);
+            painter.text(flag.center(), Align2::CENTER_CENTER, (i + 1).to_string(), font(9.5), BACKGROUND);
+        }
+    }
 }
 
 /// Vista ampliada que se desplaza bajo un cabezal fijo. Está escalada por el
@@ -81,24 +115,13 @@ pub fn scrolling(
             beat_lines(&painter, rect, grid, view.position - half, view.position + half, x_of);
         }
 
-        let cue = x_of(view.cue);
-        if rect.x_range().contains(cue) {
-            marker(&painter, rect, cue, DECK[deck]);
-        }
+        marks(&painter, rect, deck, view, x_of);
         painter.vline(middle, rect.y_range(), Stroke::new(2.0, TEXT));
         if response.dragged() {
             target = Some(view.position - response.drag_delta().x as f64 * frames_per_px);
         }
         response.on_hover_cursor(CursorIcon::Grab);
     }
-    painter.vline(rect.left() + 1.5, rect.y_range(), Stroke::new(3.0, DECK[deck]));
-    painter.text(
-        rect.left_top() + eframe::egui::vec2(9.0, 5.0),
-        Align2::LEFT_TOP,
-        LETTER[deck],
-        font(14.0),
-        DECK[deck],
-    );
     target
 }
 
@@ -156,7 +179,7 @@ pub fn overview(ui: &mut Ui, rect: Rect, deck: usize, track: &Track, view: &View
     }
     painter.add(Shape::mesh(mesh));
     let x_of = |frame: f64| lerp(rect.x_range(), (frame / total) as f32);
-    marker(&painter, rect, x_of(view.cue), DECK[deck]);
+    marks(&painter, rect, deck, view, x_of);
     painter.vline(x_of(view.position), rect.y_range(), Stroke::new(2.0, TEXT));
 
     let pointer = response.interact_pointer_pos()?;

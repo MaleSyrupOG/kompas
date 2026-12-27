@@ -1,0 +1,86 @@
+# Disposición de la pantalla
+
+Aleix fijó el 27 de diciembre de 2026 una captura de Traktor Pro 4 como la disposición que debe seguir Kompas. Aquí está descrita zona por zona. Se copia el sitio y la función de cada control. Los gráficos, los colores y la marca son de Kompas.
+
+Regla: un control no aparece hasta que funciona. La columna "Desde" dice en qué versión llega.
+
+## Franja superior
+
+| Control | Función | Desde |
+| --- | --- | --- |
+| Carga del motor y estado del sonido | Ver si el PC va sobrado y si la tarjeta responde | 0.3 |
+| Medidor horizontal, en el centro | Nivel de la mezcla | 0.3 |
+| Hora | | 0.3 |
+| Menú de disposición | Dos o cuatro platos, ondas juntas | 0.3 |
+| Ajustes, teclado y pantalla completa | | 0.3 |
+| Punto de grabación | Grabar la sesión | pendiente |
+
+## Unidades de efectos, a izquierda y derecha bajo la franja
+
+| Control | Función | Desde |
+| --- | --- | --- |
+| Unidad de tres efectos | D/W mezcla el sonido con y sin efecto. Tres menús eligen los efectos, por ejemplo Delay, Reverb y Gater. Cada uno tiene su mando y su ON/OFF | pendiente |
+| Secuenciador de batería | VOL, menú de sonidos, PLAY, dos filas de ocho pasos, mando de patrón, PITCH, DECAY, PREV y NEXT para cambiar de sonido, y DUCK para bajar la pista en cada golpe | pendiente |
+| Cambio de panel, en el borde | Alterna entre efectos y grabadora de bucles | pendiente |
+
+## Panel central
+
+| Control | Función | Desde |
+| --- | --- | --- |
+| SNAP | Los puntos y los bucles se fijan en el golpe más cercano | 0.3 |
+| QUANT | Los saltos no pierden el compás | 0.3 |
+| BPM general | Tempo de quien marca el ritmo | 0.3 |
+| AUTO | El maestro es un plato que esté sonando, elegido solo | 0.3 |
+| MASTER | El ritmo lo marca un reloj propio, con tempo fijo | 0.3 |
+| MAIN | Volumen general | 0.3 |
+| BOOST | Maximizador de la salida. Hoy hay un limitador: se ve cuándo actúa | en parte |
+| LINK | Necesita Ableton Link, de licencia GPL o de pago | sin decidir |
+
+## Canal de la mesa
+
+A y B arriba, C y D debajo. Cada canal tiene dos columnas con el medidor en medio. La columna de fuera es la de GAIN. La luz junto a cada mando es un botón.
+
+| Control | Función | Luz | Desde |
+| --- | --- | --- | --- |
+| GAIN | Ganancia de entrada | Igualar solo el volumen de todas las pistas | 0.3 |
+| FLTR | A la izquierda quita agudos, a la derecha quita graves | Activar o quitar | 0.3 |
+| Menú de FLTR | Elegir otro efecto de canal | | pendiente |
+| FX 1 y 2 | Qué unidad de efectos pasa por este canal | | pendiente |
+| KEY | Sube o baja el tono sin cambiar el tempo | Conservar el tono | 0.3 |
+| Auriculares | Escuchar el canal antes de mezclarlo | | 0.3 |
+| HI, MID y LO | Ecualizador | Quitar la banda entera | 0.3 |
+| Volumen | | | 0.3 |
+
+La captura no muestra el crossfader. En Kompas va debajo de los canales, con el volumen de los auriculares y su mezcla, porque se usa con las flechas del teclado.
+
+## Plato
+
+| Control | Función | Desde |
+| --- | --- | --- |
+| Título, a la izquierda | | 0.3 |
+| Tiempo restante, BPM y letra, a la derecha | | 0.3 |
+| SYNC y MASTER | Seguir al maestro, o serlo | 0.3 |
+| Medidor de fase | Distancia al golpe del maestro | 0.3 |
+| Empujones, con flechas | Frenar o acelerar un momento | 0.3 |
+| Onda ampliada | Con una línea por golpe y el cabezal en el centro | 0.3 |
+| Vuelta al principio | | 0.3 |
+| Onda completa | Con los puntos numerados y el bucle | 0.3 |
+| Nota musical con flechas | Subir o bajar el tono por semitonos. Pulsarla conserva el tono | 0.3 |
+| PLAY y CUE | | 0.3 |
+| CUP | Vuelve al punto CUE y suena al soltar | 0.3 |
+| FLX | Tras un bucle o un punto, la pista sigue por donde iría | 0.3 |
+| REV | Suena hacia atrás y vuelve a donde iría | 0.3 |
+| Tamaño de bucle con flechas | Pulsar el número empieza o termina el bucle | 0.3 |
+| Tempo, en el borde derecho | | 0.3 |
+| Fila avanzada | Ocho puntos guardados, IN, OUT y saltos por golpes. No sale en la captura | 0.3 |
+| Stems: DRUMS, BASS, OTHER, VOCALS | Volumen, filtro y efectos por parte, con cuatro ondas | pendiente |
+
+## Biblioteca
+
+| Control | Función | Desde |
+| --- | --- | --- |
+| Buscador | | 0.1 |
+| Árbol, a la izquierda | Colección, listas, explorador, grabaciones e historial | pendiente |
+| Favoritos, en dos filas | | pendiente |
+| Columnas | Color, número, candado, plato en el que está, ya pinchada, carátula, título, artista, BPM, tono, valoración y archivo | pendiente |
+| Tono en colores | Los colores vecinos combinan bien | pendiente |

@@ -1,136 +1,228 @@
-//! Mesa de mezclas: un canal por plato y el crossfader.
+//! Columna central: reloj de la mezcla, un canal por plato y el crossfader.
 
 use eframe::egui::{self, Align2, Rect, pos2, vec2};
 
-use super::{App, theme::*, widgets::*};
+use super::{App, deck::key_label, theme::*, widgets::*};
 use crate::{
     controls,
     engine::{Band, Command, Side},
+    loudness,
 };
+
+const PANEL_HEIGHT: f32 = 64.0;
+const FOOT_HEIGHT: f32 = 60.0;
 
 impl App {
     pub(super) fn mixer(&mut self, ui: &mut egui::Ui, rect: Rect) {
-        ui.painter().rect_filled(rect, 4.0, PANEL);
-        let area = rect.shrink(8.0);
-        // Cada canal queda junto a su plato: C y A a la izquierda, B y D a la derecha.
-        let order: &[usize] = if self.settings.four_decks { &[2, 0, 1, 3] } else { &[0, 1] };
-        self.clock(ui, area.with_max_y(area.top() + 26.0));
-        let strips = area.with_min_y(area.top() + 34.0).with_max_y(area.bottom() - 42.0);
-        let width = strips.width() / order.len() as f32;
-        for (i, deck) in order.iter().enumerate() {
-            let left = strips.left() + i as f32 * width;
-            let strip = Rect::from_min_size(pos2(left, strips.top()), vec2(width, strips.height()));
-            self.channel(ui, strip.shrink2(vec2(4.0, 0.0)), *deck);
+        let (panel, rest) = rect.split_top_bottom_at_y(rect.top() + PANEL_HEIGHT);
+        let (channels, foot) = rest.split_top_bottom_at_y(rest.bottom() - FOOT_HEIGHT);
+        self.clock(ui, panel);
+        // A y B arriba, C y D debajo, cada uno al lado de su plato.
+        let rows = self.visible_decks().len() / 2;
+        let size = vec2(channels.width() / 2.0, (channels.height() - 2.0) / rows as f32);
+        for deck in self.visible_decks() {
+            let min = channels.min + vec2((deck % 2) as f32 * size.x, 2.0 + (deck / 2) as f32 * size.y);
+            let cell = Rect::from_min_size(min, size - vec2(0.0, 2.0));
+            let cell = if deck % 2 == 0 { cell.with_max_x(cell.right() - 1.0) } else { cell.with_min_x(cell.left() + 1.0) };
+            self.channel(ui, cell, *deck);
         }
-
-        let row = area.with_min_y(area.bottom() - 32.0);
-        let slider = row.shrink2(vec2(24.0, 0.0));
-        for (x, direction) in [(row.left() + 8.0, -1.0), (row.right() - 8.0, 1.0)] {
-            arrow(ui.painter(), pos2(x, row.center().y), direction, DIM);
-        }
-        let mut v = self.crossfader;
-        if fader(ui, slider, Axis::Horizontal, &mut v, Some(0.5), TEXT) {
-            self.set_crossfader(v);
-        }
+        self.crossfade(ui, foot);
     }
 
-    /// Tempo de la mezcla: el del plato maestro.
+    /// SNAP, QUANT, tempo de la mezcla, quién lo marca y volumen general.
     fn clock(&mut self, ui: &mut egui::Ui, rect: Rect) {
-        let snap = Rect::from_min_size(rect.min, vec2(64.0, 22.0));
-        let on = self.settings.snap;
-        if button(ui, snap, "Ajustar", on, TEXT)
-            .on_hover_text("Los puntos CUE se fijan en el golpe más cercano")
-            .clicked()
-        {
+        ui.painter().rect_filled(rect, 2.0, WELL);
+        let area = rect.shrink(6.0);
+        let side = Rect::from_min_size(area.min, vec2(46.0, 18.0));
+        let snap = button(ui, side, "SNAP", self.settings.snap, TEXT)
+            .on_hover_text("Los puntos y los bucles se fijan en el golpe más cercano");
+        if snap.clicked() {
             self.toggle_snap();
         }
+        let quant = button(ui, side.translate(vec2(0.0, 21.0)), "QUANT", self.settings.quantize, TEXT)
+            .on_hover_text("Los saltos entran a tiempo, sin perder el compás");
+        if quant.clicked() {
+            self.toggle_quantize();
+        }
+
+        let main = area.with_min_x(area.right() - 46.0);
+        let dial = main.with_max_y(main.top() + 36.0);
+        let (moved, response) = knob(ui, dial, &mut self.master, 1.0, TEXT);
+        response.on_hover_text("Volumen general");
+        if moved {
+            self.send(Command::MasterVolume(controls::fader(self.master)));
+        }
+        // Se enciende cuando el limitador está bajando la salida.
+        let limiting = self.remote.shared.limiter.get() < 0.98;
+        let (label, ink) = if limiting { ("LIMIT", ACCENT) } else { ("MAIN", DIM) };
+        ui.painter().text(pos2(main.center().x, main.bottom() - 5.0), Align2::CENTER_CENTER, label, font(10.5), ink);
+
+        let middle = Rect::from_min_max(pos2(side.right() + 4.0, area.top()), pos2(main.left() - 4.0, area.bottom()));
+        let own = self.remote.shared.clock.get();
         let master = self.master();
-        let bpm = master.and_then(|m| self.decks[m].bpm());
+        let bpm = if own > 0.0 { Some(own) } else { master.and_then(|m| self.decks[m].bpm()) };
+        let number = middle.with_max_y(middle.bottom() - 21.0);
+        let response = ui.allocate_rect(number, egui::Sense::click_and_drag());
         let text = bpm.map_or("--".into(), |b| format!("{b:.2}"));
-        let center = pos2(rect.center().x + if rect.width() < 260.0 { 20.0 } else { 0.0 }, rect.center().y - 2.0);
-        let area = ui.painter().text(center, Align2::CENTER_CENTER, text, digits(21.0), TEXT);
-        if let Some(m) = master.filter(|_| bpm.is_some()) {
-            let at = pos2(area.right() + 8.0, center.y);
-            ui.painter().text(at, Align2::LEFT_CENTER, LETTER[m], font(15.0), DECK[m]);
+        let ink = master.map_or(TEXT, |m| DECK[m]);
+        ui.painter().text(number.center(), Align2::CENTER_CENTER, text, digits(21.0), ink);
+        if own > 0.0 {
+            let shift = ui.input(|i| i.modifiers.shift);
+            let change = -response.drag_delta().y as f64 * if shift { 0.01 } else { 0.1 };
+            if change != 0.0 {
+                self.send(Command::ClockTempo(own + change));
+            }
+            response.on_hover_text("Arrastra hacia arriba o hacia abajo para cambiar el tempo").on_hover_cursor(egui::CursorIcon::ResizeVertical);
+        }
+
+        let buttons = middle.with_min_y(middle.bottom() - 18.0);
+        let (left, right) = buttons.split_left_right_at_fraction(0.44);
+        let auto = button(ui, left.with_max_x(left.right() - 2.0), "AUTO", self.auto_master && own == 0.0, TEXT)
+            .on_hover_text("El tempo lo marca un plato que esté sonando, elegido solo");
+        if auto.clicked() {
+            let clocked = own > 0.0;
+            self.auto_master = clocked || !self.auto_master;
+            self.send(Command::Clock(false));
+            self.send(Command::AutoMaster(self.auto_master));
+        }
+        let clocked = button(ui, right, "MASTER", own > 0.0, TEXT)
+            .on_hover_text("El tempo lo marca un reloj propio, y no cambia aunque paren los platos");
+        if clocked.clicked() {
+            self.send(Command::Clock(own == 0.0));
         }
     }
 
     fn channel(&mut self, ui: &mut egui::Ui, rect: Rect, deck: usize) {
         let color = DECK[deck];
-        let bottom = 24.0;
-        let upper = rect.with_max_y(rect.bottom() - bottom - 6.0);
-        let (knobs, right) = upper.split_left_right_at_fraction(0.5);
-
-        let step = knobs.height() / 4.0;
-        let cell = |i: usize| {
-            let min = pos2(knobs.left(), knobs.top() + i as f32 * step);
-            Rect::from_min_size(min, vec2(knobs.width(), (step - 5.0).min(62.0)))
+        ui.painter().rect_filled(rect, 2.0, PANEL);
+        let area = rect.shrink2(vec2(3.0, 5.0));
+        // La columna de GAIN va siempre hacia fuera, junto al plato.
+        let half = (area.width() - 6.0) / 2.0;
+        let (left, right) = (area.with_max_x(area.left() + half), area.with_min_x(area.right() - half));
+        let (outer, inner) = if deck % 2 == 0 { (left, right) } else { (right, left) };
+        let step = (area.height() / 4.0).min(56.0);
+        let cell = |column: Rect, i: usize| {
+            Rect::from_min_size(pos2(column.left(), column.top() + i as f32 * step), vec2(column.width(), step - 4.0))
         };
-        if knob(ui, cell(0), &mut self.decks[deck].trim, 0.5, "Ganancia", color) {
-            let gain = controls::trim(self.decks[deck].trim);
-            self.send(Command::Gain { deck, gain });
+
+        let auto = self.decks[deck].auto_gain;
+        let help = match self.decks[deck].loudness {
+            Some(_) => format!(
+                "Igualar el volumen de todas las pistas. En esta: {:+.1} dB",
+                loudness::correction(self.decks[deck].loudness)
+            ),
+            None => "Igualar el volumen de todas las pistas".into(),
+        };
+        let light = Lit { label: "GAIN", help: &help, lit: auto, color };
+        let (moved, toggled) = lit_knob(ui, cell(outer, 0), &mut self.decks[deck].trim, light);
+        self.decks[deck].auto_gain ^= toggled;
+        if moved || toggled {
+            self.send_gain(deck);
         }
-        let bands = [("Agudos", Band::High), ("Medios", Band::Mid), ("Graves", Band::Low)];
+
+        let light = Lit {
+            label: "FLTR",
+            help: "Activar o quitar el filtro. A la izquierda quita agudos; a la derecha, graves",
+            lit: self.decks[deck].filter_on,
+            color: ACCENT,
+        };
+        let (moved, toggled) = lit_knob(ui, cell(outer, 1), &mut self.decks[deck].filter, light);
+        if moved {
+            self.turn_filter(deck);
+        } else if toggled {
+            self.toggle_filter(deck);
+        }
+
+        let key = self.decks[deck].key;
+        let label = if key == 0.0 { "KEY".to_string() } else { key_label(key) };
+        let light = Lit { label: &label, help: "Conservar el tono al cambiar el tempo", lit: self.decks[deck].keylock, color };
+        // El mando va de semitono en semitono; con Mayús, sin saltos.
+        let mut v = self.decks[deck].key_knob;
+        let (moved, toggled) = lit_knob(ui, cell(outer, 2), &mut v, light);
+        if moved {
+            let raw = (v as f64 - 0.5) * 24.0;
+            let fine = ui.input(|i| i.modifiers.shift);
+            self.set_key(deck, if fine { raw } else { raw.round() });
+            self.decks[deck].key_knob = v;
+        } else if toggled {
+            self.toggle_keylock(deck);
+        }
+
+        let listen = cell(outer, 3);
+        let listen = Rect::from_center_size(listen.center(), vec2(34.0, 24.0));
+        let on = self.decks[deck].monitor;
+        if button(ui, listen, "", on, color).on_hover_text("Escuchar este canal en los auriculares").clicked() {
+            self.toggle_listen(deck);
+        }
+        headphones(ui.painter(), listen.center(), if on { BACKGROUND } else { TEXT });
+
+        let bands = [("HI", Band::High), ("MID", Band::Mid), ("LO", Band::Low)];
         for (i, (label, band)) in bands.into_iter().enumerate() {
-            let cell = cell(i + 1);
             let killed = self.decks[deck].kill[band as usize];
-            let ink = if killed { LINE } else { color };
-            if knob(ui, cell, &mut self.decks[deck].eq[band as usize], 0.5, "", ink) {
+            let light = Lit { label, help: "Quitar o devolver esta banda", lit: killed, color: ACCENT };
+            let mut v = self.decks[deck].eq[band as usize];
+            let (moved, toggled) = lit_knob(ui, cell(inner, i), &mut v, light);
+            self.decks[deck].eq[band as usize] = v;
+            if moved {
                 self.send_eq(deck, band);
-            }
-            let name = Rect::from_min_max(pos2(cell.left() + 2.0, cell.bottom() - 13.0), cell.max);
-            let response = button(ui, name.with_max_x(cell.right() - 2.0), label, killed, ACCENT)
-                .on_hover_text("Quitar o devolver esta banda");
-            if response.clicked() {
+            } else if toggled {
                 self.toggle_kill(deck, band);
             }
         }
+        let low = cell(inner, 2);
+        let lights = Rect::from_min_max(pos2(area.center().x - 2.0, area.top() + 2.0), pos2(area.center().x + 2.0, low.bottom()));
+        meter(ui.painter(), lights, Axis::Vertical, self.decks[deck].level);
 
-        ui.painter().text(
-            pos2(right.center().x - 4.0, right.top() + 8.0),
-            Align2::CENTER_CENTER,
-            LETTER[deck],
-            font(15.0),
-            color,
-        );
-        let body = right.with_min_y(right.top() + 20.0);
-        let slot = Rect::from_min_max(body.min, pos2(body.right() - 11.0, body.bottom()));
-        let vu = Rect::from_min_max(pos2(body.right() - 6.0, body.top()), body.max);
-        meter(ui.painter(), vu, self.decks[deck].level);
+        let slot = Rect::from_min_max(pos2(inner.center().x - 15.0, low.bottom() + 4.0), pos2(inner.center().x + 15.0, area.bottom()));
         let mut volume = self.decks[deck].volume;
         if fader(ui, slot, Axis::Vertical, &mut volume, None, color) {
             self.set_volume(deck, volume);
         }
+    }
 
-        let foot = rect.with_min_y(rect.bottom() - bottom);
-        let (listen, assign) = foot.split_left_right_at_fraction(0.44);
-        let on = self.decks[deck].monitor;
-        let response = button(ui, listen.with_max_x(listen.right() - 4.0), "Oír", on, color)
-            .on_hover_text("Escuchar este canal en los auriculares");
-        if response.clicked() {
-            self.toggle_listen(deck);
+    /// Lado de cada canal, crossfader y mandos de los auriculares.
+    fn crossfade(&mut self, ui: &mut egui::Ui, rect: Rect) {
+        ui.painter().rect_filled(rect.with_min_y(rect.top() + 2.0), 2.0, PANEL);
+        let area = rect.with_min_y(rect.top() + 2.0).shrink(5.0);
+        let order: &[usize] = if self.settings.four_decks { &[2, 0, 1, 3] } else { &[0, 1] };
+        let width = area.width() / order.len() as f32;
+        for (i, deck) in order.iter().enumerate() {
+            let min = pos2(area.left() + i as f32 * width, area.top());
+            let chip = Rect::from_min_size(min, vec2(width - 2.0, 17.0));
+            let side = self.decks[*deck].side;
+            let (next, help) = match side {
+                Side::Left => (Side::Thru, "Suena con el crossfader a la izquierda. Pulsa para cambiarlo"),
+                Side::Thru => (Side::Right, "No pasa por el crossfader. Pulsa para cambiarlo"),
+                Side::Right => (Side::Left, "Suena con el crossfader a la derecha. Pulsa para cambiarlo"),
+            };
+            if button(ui, chip, "", false, TEXT).on_hover_text(help).clicked() {
+                self.decks[*deck].side = next;
+                self.send(Command::Assign { deck: *deck, side: next });
+            }
+            let c = chip.center();
+            ui.painter().text(c, Align2::CENTER_CENTER, LETTER[*deck], font(11.0), DECK[*deck]);
+            for (direction, idle) in [(-1.0, Side::Right), (1.0, Side::Left)] {
+                let ink = if side == idle { LINE } else { TEXT };
+                arrow(ui.painter(), c + vec2(direction * 13.0, 0.0), direction, ink);
+            }
         }
-        let third = assign.width() / 3.0;
-        let sides = [
-            (-1.0, Side::Left, "Lado izquierdo del crossfader"),
-            (0.0, Side::Thru, "Sin pasar por el crossfader"),
-            (1.0, Side::Right, "Lado derecho del crossfader"),
-        ];
-        for (i, (direction, side, help)) in sides.into_iter().enumerate() {
-            let min = pos2(assign.left() + i as f32 * third, assign.top());
-            let cell = Rect::from_min_size(min, vec2(third - 1.0, bottom));
-            let on = self.decks[deck].side == side;
-            let response = button(ui, cell, "", on, DIM).on_hover_text(help);
-            let ink = if on { BACKGROUND } else { TEXT };
-            if direction == 0.0 {
-                ui.painter().circle_filled(cell.center(), 2.5, ink);
-            } else {
-                arrow(ui.painter(), cell.center(), direction, ink);
-            }
-            if response.clicked() {
-                self.decks[deck].side = side;
-                self.send(Command::Assign { deck, side });
-            }
+
+        let row = area.with_min_y(area.bottom() - 28.0);
+        let (left, rest) = row.split_left_right_at_x(row.left() + 28.0);
+        let (slider, right) = rest.split_left_right_at_x(rest.right() - 28.0);
+        let (moved, response) = knob(ui, left, &mut self.monitor_mix, 0.0, TEXT);
+        response.on_hover_text("Auriculares: a la izquierda, los canales elegidos; a la derecha, la mezcla");
+        if moved {
+            self.send(Command::MonitorMix(self.monitor_mix));
+        }
+        let (moved, response) = knob(ui, right, &mut self.monitor_volume, 0.8, TEXT);
+        response.on_hover_text("Volumen de los auriculares");
+        if moved {
+            self.send(Command::MonitorVolume(controls::fader(self.monitor_volume)));
+        }
+        let mut v = self.crossfader;
+        if fader(ui, slider.shrink2(vec2(8.0, 1.0)), Axis::Horizontal, &mut v, Some(0.5), TEXT) {
+            self.set_crossfader(v);
         }
     }
 }

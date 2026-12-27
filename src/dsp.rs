@@ -45,6 +45,11 @@ impl Biquad {
         }
     }
 
+    /// Filtro con sus coeficientes ya calculados.
+    pub fn raw([b0, b1, b2]: [f64; 3], [a1, a2]: [f64; 2]) -> Self {
+        Self { b0, b1, b2, a1, a2, z: [[0.0; 2]; 2] }
+    }
+
     #[inline]
     pub fn process(&mut self, x: [f64; 2]) -> [f64; 2] {
         let mut out = [0.0; 2];
@@ -159,6 +164,99 @@ impl Smooth {
             self.value += diff * self.coef;
         }
         self.value
+    }
+}
+
+/// Filtro de segundo orden que admite cambiar de frecuencia mientras suena.
+#[derive(Clone, Copy, Default)]
+struct Svf {
+    k: f32,
+    a: [f32; 3],
+    z: [[f32; 2]; 2],
+}
+
+impl Svf {
+    fn tune(&mut self, g: f32, q: f32) {
+        self.k = 1.0 / q;
+        let a1 = 1.0 / (1.0 + g * (g + self.k));
+        self.a = [a1, g * a1, g * g * a1];
+    }
+
+    /// Devuelve lo que queda por debajo y por encima de la frecuencia de corte.
+    #[inline]
+    fn process(&mut self, x: Frame) -> (Frame, Frame) {
+        let (mut low, mut high) = ([0.0; 2], [0.0; 2]);
+        for ch in 0..2 {
+            let z = &mut self.z[ch];
+            let v3 = x[ch] - z[1];
+            let v1 = self.a[0] * z[0] + self.a[1] * v3;
+            let v2 = z[1] + self.a[1] * z[0] + self.a[2] * v3;
+            *z = [2.0 * v1 - z[0], 2.0 * v2 - z[1]];
+            (low[ch], high[ch]) = (v2, x[ch] - self.k * v1 - v2);
+        }
+        (low, high)
+    }
+}
+
+/// Filtro de un solo mando: del centro a la izquierda quita agudos; a la derecha,
+/// graves. En el centro o apagado no toca la señal.
+#[derive(Clone, Copy)]
+pub struct Sweep {
+    /// De -1 a 1.
+    pub amount: Smooth,
+    /// 1 activado, 0 apagado.
+    pub on: Smooth,
+    stages: [Svf; 2],
+    rate: f32,
+    until_tune: u32,
+}
+
+impl Sweep {
+    /// Un poco de resonancia para que se note el corte.
+    const Q: [f32; 2] = [0.6, 1.9];
+
+    pub fn new(sample_rate: f32) -> Self {
+        Self {
+            amount: Smooth::new(0.0, sample_rate),
+            on: Smooth::new(0.0, sample_rate),
+            stages: [Svf::default(); 2],
+            rate: sample_rate,
+            until_tune: 0,
+        }
+    }
+
+    pub fn set_sample_rate(&mut self, sample_rate: f32) {
+        let (amount, on) = (self.amount.target, self.on.target);
+        *self = Self::new(sample_rate);
+        self.amount = Smooth::new(amount, sample_rate);
+        self.on = Smooth::new(on, sample_rate);
+    }
+
+    #[inline]
+    pub fn process(&mut self, x: Frame) -> Frame {
+        let amount = self.amount.next();
+        let wet = self.on.next() * ((amount.abs() - 0.01) / 0.05).clamp(0.0, 1.0);
+        if wet <= 0.0 {
+            self.until_tune = 0;
+            self.stages.iter_mut().for_each(|s| s.z = [[0.0; 2]; 2]);
+            return x;
+        }
+        if self.until_tune == 0 {
+            self.until_tune = 16;
+            let reach = amount.abs();
+            let hz = if amount < 0.0 { 20_000.0 * 0.003f32.powf(reach) } else { 20.0 * 450f32.powf(reach) };
+            let g = (std::f32::consts::PI * (hz / self.rate).min(0.45)).tan();
+            for (stage, q) in self.stages.iter_mut().zip(Self::Q) {
+                stage.tune(g, q);
+            }
+        }
+        self.until_tune -= 1;
+        let mut y = x;
+        for stage in &mut self.stages {
+            let (low, high) = stage.process(y);
+            y = if amount < 0.0 { low } else { high };
+        }
+        [0, 1].map(|c| x[c] + (y[c] - x[c]) * wet)
     }
 }
 

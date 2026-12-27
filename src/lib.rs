@@ -8,6 +8,7 @@ pub mod dsp;
 pub mod engine;
 pub mod grid;
 pub mod library;
+pub mod loudness;
 pub mod notes;
 pub mod settings;
 pub mod stretch;

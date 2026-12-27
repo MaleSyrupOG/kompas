@@ -11,7 +11,8 @@ use std::{
 use crate::{
     analysis,
     grid::Grid,
-    notes,
+    loudness::{self, Loudness},
+    notes::{self, Notes},
     track::{EXTENSIONS, Track},
 };
 
@@ -29,8 +30,11 @@ pub struct Entry {
 /// Pista lista para un plato, con lo que se sabe de ella.
 pub struct Loaded {
     pub track: Arc<Track>,
+    pub path: PathBuf,
     pub grid: Option<Arc<Grid>>,
-    /// Con esta clave se guardan sus retoques.
+    pub loudness: Option<Loudness>,
+    pub notes: Notes,
+    /// Con esta clave se guardan sus notas.
     pub key: Option<String>,
 }
 
@@ -99,11 +103,13 @@ pub fn scan(root: &Path) -> Vec<Entry> {
 fn load(path: &Path) -> Result<Loaded, String> {
     let track = Track::load(path)?;
     let key = notes::key(path);
-    let grid = key
-        .as_deref()
-        .and_then(notes::load_grid)
-        .or_else(|| analysis::detect(&track.samples, track.sample_rate));
-    Ok(Loaded { track, grid: grid.map(Arc::new), key })
+    let notes = key.as_deref().map_or_else(Notes::default, Notes::load);
+    let (grid, loudness) = std::thread::scope(|s| {
+        let loudness = s.spawn(|| loudness::measure(&track.samples, track.sample_rate));
+        let detect = || analysis::detect(&track.samples, track.sample_rate);
+        (notes.grid.clone().or_else(detect), loudness.join().ok().flatten())
+    });
+    Ok(Loaded { track, path: path.to_path_buf(), grid: grid.map(Arc::new), loudness, notes, key })
 }
 
 impl Library {

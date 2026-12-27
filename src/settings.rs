@@ -9,6 +9,8 @@ pub struct Settings {
     pub waves_together: bool,
     /// Los puntos CUE se ajustan al golpe más cercano.
     pub snap: bool,
+    /// Los saltos no pierden el compás.
+    pub quantize: bool,
     pub folder: Option<PathBuf>,
     pub device: Option<String>,
     /// Muestras por bloque; `None` deja el valor de la tarjeta.
@@ -22,6 +24,7 @@ impl Default for Settings {
             four_decks: false,
             waves_together: false,
             snap: true,
+            quantize: true,
             folder: None,
             device: None,
             buffer: None,
@@ -58,6 +61,7 @@ impl Settings {
                 "cuatro_platos" => s.four_decks = value == "si",
                 "ondas_juntas" => s.waves_together = value == "si",
                 "ajustar_cue" => s.snap = value == "si",
+                "saltos_a_tiempo" => s.quantize = value == "si",
                 "carpeta" => s.folder = Some(value.into()),
                 "tarjeta" => s.device = Some(value.into()),
                 "bufer" => s.buffer = value.parse().ok(),
@@ -71,10 +75,11 @@ impl Settings {
     pub fn to_text(&self) -> String {
         let yes = |v: bool| if v { "si" } else { "no" };
         let mut text = format!(
-            "cuatro_platos={}\nondas_juntas={}\najustar_cue={}\nsalida_dividida={}\n",
+            "cuatro_platos={}\nondas_juntas={}\najustar_cue={}\nsaltos_a_tiempo={}\nsalida_dividida={}\n",
             yes(self.four_decks),
             yes(self.waves_together),
             yes(self.snap),
+            yes(self.quantize),
             yes(self.split_output)
         );
         if let Some(folder) = &self.folder {
@@ -110,6 +115,7 @@ mod tests {
             four_decks: true,
             waves_together: true,
             snap: false,
+            quantize: false,
             folder: Some("C:\\Música\\a=b".into()),
             device: Some("wasapi:{0.0.0}".into()),
             buffer: Some(256),

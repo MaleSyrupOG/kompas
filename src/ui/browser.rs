@@ -104,6 +104,13 @@ impl App {
         let decks = self.visible_decks();
         let buttons = decks.len() as f32 * 28.0 + 8.0;
         let text = rect.with_max_x(rect.right() - buttons - 8.0).shrink2(vec2(8.0, 0.0));
+        // Letra de los platos que la tienen cargada.
+        let mut x = text.left();
+        for deck in decks.iter().filter(|d| self.decks[**d].path.as_ref() == Some(&path)) {
+            ui.painter().text(pos2(x, text.center().y), Align2::LEFT_CENTER, LETTER[*deck], font(13.5), DECK[*deck]);
+            x += 14.0;
+        }
+        let text = text.with_min_x(text.left() + 34.0);
         let (left, right) = text.split_left_right_at_fraction(0.62);
         line(ui.painter(), left.with_max_x(left.right() - 12.0), &name, 13.5, TEXT);
         line(ui.painter(), right, &folder, 12.0, DIM);

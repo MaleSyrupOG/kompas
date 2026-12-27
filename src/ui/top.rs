@@ -1,89 +1,99 @@
 //! Barra superior y ajustes de sonido.
 
-use eframe::egui::{self, Align2, ComboBox, Rect, pos2, vec2};
+use eframe::egui::{self, Align2, ComboBox, Rect, Stroke, pos2, vec2};
 
 use super::{App, theme::*, widgets::*};
 use crate::{
     audio::Audio,
-    controls,
     engine::{Command, Output},
 };
 
 impl App {
     pub(super) fn top_bar(&mut self, ui: &mut egui::Ui, rect: Rect) {
         let middle = rect.center().y;
-        let slot = |x: f32, w: f32, h: f32| Rect::from_min_size(pos2(x, middle - h / 2.0), vec2(w, h));
-        ui.painter().text(
-            pos2(rect.left() + 4.0, middle),
-            Align2::LEFT_CENTER,
-            "Kompas",
-            font(22.0),
-            TEXT,
-        );
+        let slot = |x: f32, w: f32| Rect::from_min_size(pos2(x, middle - 12.0), vec2(w, 24.0));
+        let name = pos2(rect.left() + 6.0, middle);
+        let name = ui.painter().text(name, Align2::LEFT_CENTER, "Kompas", font(20.0), TEXT);
 
-        let mut x = rect.left() + 100.0;
-        for (four, label) in [(false, "2 platos"), (true, "4 platos")] {
-            let on = self.settings.four_decks == four;
-            if button(ui, slot(x, 68.0, 26.0), label, on, TEXT).clicked() && !on {
-                self.set_four_decks(four);
+        // Estado del sonido y carga del motor.
+        let (text, ink, load) = match &self.audio.opened {
+            None => ("Sin sonido".to_string(), ACCENT, 0.0),
+            Some(o) => {
+                (format!("{} kHz", o.sample_rate as f32 / 1000.0), DIM, self.remote.shared.load.get())
             }
-            x += 70.0;
-        }
-        x += 8.0;
-        if button(ui, slot(x, 68.0, 26.0), "Sonido", self.sound_open, TEXT).clicked() {
+        };
+        let sound = slot(name.right() + 16.0, 78.0);
+        let response = button(ui, sound, "", self.sound_open, TEXT).on_hover_text(format!(
+            "Elegir la tarjeta de sonido. El motor usa el {:.0} % de su tiempo",
+            load * 100.0
+        ));
+        let ink = if self.sound_open { BACKGROUND } else { ink };
+        ui.painter().text(sound.center() - vec2(0.0, 2.0), Align2::CENTER_CENTER, text, font(12.0), ink);
+        let bar = Rect::from_min_size(pos2(sound.left() + 8.0, sound.bottom() - 5.0), vec2(sound.width() - 16.0, 2.0));
+        ui.painter().rect_filled(bar, 1.0, LINE);
+        let used = bar.with_max_x(bar.left() + bar.width() * load.min(1.0));
+        ui.painter().rect_filled(used, 1.0, if load > 0.7 { ACCENT } else { GREEN });
+        if response.clicked() {
             self.sound_open = !self.sound_open;
             if self.sound_open {
                 self.devices = Audio::devices();
             }
         }
-        x += 70.0;
-        if button(ui, slot(x, 68.0, 26.0), "Teclado", self.help_open, TEXT).clicked() {
+
+        // Nivel de la mezcla, encima de la mesa.
+        let width = (rect.width() * 0.22).clamp(200.0, 340.0);
+        let lights = Rect::from_center_size(rect.center(), vec2(width, 11.0));
+        for (level, y) in self.master_level.into_iter().zip([lights.top(), lights.top() + 6.0]) {
+            let row = Rect::from_min_size(pos2(lights.left(), y), vec2(width, 5.0));
+            meter(ui.painter(), row, Axis::Horizontal, level);
+        }
+
+        // De derecha a izquierda.
+        let mut right = rect.right();
+        let mut place = |w: f32| {
+            right -= w + 4.0;
+            slot(right + 4.0, w)
+        };
+        let full = ui.input(|i| i.viewport().fullscreen == Some(true));
+        let cell = place(30.0);
+        if button(ui, cell, "", full, TEXT).on_hover_text("Pantalla completa (F11)").clicked() {
+            self.toggle_fullscreen(ui.ctx());
+        }
+        let ink = Stroke::new(1.6, if full { BACKGROUND } else { TEXT });
+        let frame = Rect::from_center_size(cell.center(), vec2(13.0, 11.0));
+        for (corner, dx, dy) in [
+            (frame.left_top(), 4.0, 4.0),
+            (frame.right_top(), -4.0, 4.0),
+            (frame.left_bottom(), 4.0, -4.0),
+            (frame.right_bottom(), -4.0, -4.0),
+        ] {
+            ui.painter().line_segment([corner, corner + vec2(dx, 0.0)], ink);
+            ui.painter().line_segment([corner, corner + vec2(0.0, dy)], ink);
+        }
+        if button(ui, place(64.0), "Teclado", self.help_open, TEXT).clicked() {
             self.help_open = !self.help_open;
         }
-        x += 78.0;
-        let together = self.settings.waves_together;
-        if button(ui, slot(x, 100.0, 26.0), "Ondas juntas", together, TEXT).clicked() {
-            self.settings.waves_together = !together;
-            self.settings.save();
+        let layouts = [
+            ((false, false), "2 platos"),
+            ((false, true), "2 platos, ondas juntas"),
+            ((true, false), "4 platos"),
+            ((true, true), "4 platos, ondas juntas"),
+        ];
+        let current = (self.settings.four_decks, self.settings.waves_together);
+        let mut chosen = current;
+        let shown = layouts.iter().find(|(l, _)| *l == current).map_or("", |(_, name)| *name);
+        super::inside(ui, place(196.0), "disposicion", |ui| {
+            ComboBox::from_id_salt("disposicion").width(190.0).selected_text(shown).show_ui(ui, |ui| {
+                for (layout, name) in layouts {
+                    ui.selectable_value(&mut chosen, layout, name);
+                }
+            });
+        });
+        if chosen != current {
+            self.set_layout(chosen);
         }
-
-        // Mandos generales, de derecha a izquierda.
-        let mut right = rect.right();
-        for (level, _) in self.master_level.iter().rev().zip(0..) {
-            meter(ui.painter(), Rect::from_min_size(pos2(right - 6.0, rect.top()), vec2(6.0, 46.0)), *level);
-            right -= 8.0;
-        }
-        let mut place = |w: f32| {
-            right -= w;
-            Rect::from_min_size(pos2(right, rect.top()), vec2(w, rect.height()))
-        };
-        if knob(ui, place(58.0), &mut self.master, 1.0, "General", TEXT) {
-            self.send(Command::MasterVolume(controls::fader(self.master)));
-        }
-        let limiting = self.remote.shared.limiter.get() < 0.98;
-        ui.painter().text(
-            place(62.0).center(),
-            Align2::CENTER_CENTER,
-            "Limitador",
-            font(11.0),
-            if limiting { ACCENT } else { LINE },
-        );
-        if knob(ui, place(66.0), &mut self.monitor_volume, 0.8, "Auriculares", TEXT) {
-            self.send(Command::MonitorVolume(controls::fader(self.monitor_volume)));
-        }
-        if knob(ui, place(66.0), &mut self.monitor_mix, 0.0, "Previa/mezcla", TEXT) {
-            self.send(Command::MonitorMix(self.monitor_mix));
-        }
-        let status = place(150.0);
-
-        let sound = match &self.audio.opened {
-            None => ("Sin tarjeta de sonido".to_string(), ACCENT),
-            Some(o) => {
-                let load = self.remote.shared.load.get() * 100.0;
-                (format!("{} kHz, motor al {load:.0} %", o.sample_rate as f32 / 1000.0), DIM)
-            }
-        };
-        line(ui.painter(), status, &sound.0, 11.5, sound.1);
+        let time = chrono::Local::now().format("%H:%M").to_string();
+        ui.painter().text(place(48.0).center(), Align2::CENTER_CENTER, time, digits(14.0), TEXT);
     }
 
     /// Aviso temporal, abajo y por encima de todo.
