@@ -12,10 +12,11 @@ Mezclador de DJ de escritorio para Windows 11, nativo y ligero, con hasta cuatro
 - FLX: tras un bucle o un punto, la pista sigue por donde iría. REV: suena hacia atrás y luego vuelve a donde iría.
 - BPM y rejilla de tiempos detectados al cargar la pista, también si el tempo varía. Se pueden retocar a mano y se recuerdan.
 - Sincronía: un plato sigue el tempo y los golpes del maestro. El maestro es un plato, que cambia solo cuando el actual para, o un reloj propio.
+- MIDI Clock: marca el tempo a cajas de ritmos, sintetizadores y otros programas, o sigue el suyo.
 - El tono se conserva al cambiar el tempo, y se puede subir o bajar hasta 12 semitonos.
 - Formas de onda coloreadas por frecuencia: dentro de cada plato, o juntas una sobre otra para comparar los golpes.
 - Por canal: ganancia, que puede igualar sola el volumen de todas las pistas, filtro de un mando, con tres modelos, ecualizador de tres o cuatro bandas, con cuatro modelos, volumen, medidor y lado del crossfader.
-- Stems: separa cualquier canción en batería, bajo, voz y lo demás, sin conexión y sin preparar nada antes. Cada parte tiene su onda, volumen, filtro y envío a efectos, y se puede callar o dejar sola.
+- Stems: separa cualquier canción en batería, bajo, voz y lo demás, sin conexión y sin preparar nada antes. Cada parte tiene su onda, volumen, filtro y envío a efectos, y se puede callar o dejar sola. También abre archivos `.stem.mp4`, que ya traen las cuatro partes.
 - Platos de remezcla: cualquier plato puede lanzar bucles y sonidos cortos en lugar de una pista, 64 repartidos en cuatro columnas, siempre a tiempo con la mezcla. Se capturan de otro plato con un clic o se traen de un archivo.
 - Dos o cuatro unidades de efectos que se asignan a cada canal, con 34 efectos propios, muchos al compás de la mezcla. Cada unidad lleva tres efectos a la vez, o uno con tres mandos.
 - Cada unidad puede ser también una batería de 16 pasos, a tiempo con la mezcla, con seis kits propios. DUCK baja la pista en cada golpe.
@@ -25,6 +26,7 @@ Mezclador de DJ de escritorio para Windows 11, nativo y ligero, con hasta cuatro
 - Crossfader, volumen general y limitador para que la suma de platos no sature. BOOST sube la mezcla sin deformarla.
 - Grabación de la mezcla en WAV de 24 bits.
 - Auriculares aparte de la mezcla: en otro dispositivo del PC, sin tarjeta externa, en las salidas 3 y 4 de la misma tarjeta, o con un cable en Y.
+- En Windows, la tarjeta de sonido puede ir en modo rápido o exclusivo para que Kompas responda antes.
 - Con una tarjeta de cuatro salidas o más, cada plato puede salir por su par para mezclar en una mesa de verdad.
 - Escucha previa: cualquier canción de la lista suena en los auriculares sin cargarla en un plato.
 - Biblioteca con carátula, título, artista, BPM, tono, duración y valoración de cada canción, que se ordena por cualquier columna. Las canciones se analizan solas mientras no suena nada, y lo encontrado se recuerda.
@@ -102,6 +104,8 @@ Para guardar una disposición, escribe un nombre al final del menú y pulsa "Gua
 
 Cada canción se separa una sola vez. El resultado se guarda en `%LOCALAPPDATA%\kompas\stems` y aparece solo la próxima vez que la cargas. Ocupa unos 10 MB por minuto de música. Para tener varias preparadas, haz clic con el botón derecho sobre ellas en la lista y elige "Separar sus stems". Las canciones de más de 20 minutos no se separan.
 
+Un archivo `.stem.mp4` no hay que separarlo: al cargarlo aparecen sus cuatro partes, con los nombres que traiga.
+
 ## Platos de remezcla
 
 Un plato de remezcla no lleva una pista, sino celdas con bucles y sonidos cortos. Tiene cuatro columnas, y en cada una suena una celda a la vez.
@@ -166,6 +170,27 @@ Sigue el tempo del maestro. Si no suena nada, va al último tempo que haya habid
 2. La onda enseña lo que llega, aunque esté cerrada. Pulsa PLAY para que suene.
 
 Lo que entra se oye con un pequeño retraso, el del búfer de la tarjeta más unas milésimas. Si el micrófono oye los altavoces, pitará: usa auriculares o baja el volumen de ese canal. Si Windows no deja usar el micrófono, se permite en Configuración, Privacidad y seguridad, Micrófono.
+
+## Modo de la tarjeta
+
+En la ventana de sonido, "Modo de la tarjeta" decide cuánto tarda en oírse lo que haces. Debajo se ve si la tarjeta lo admite. Si no, Kompas suena en modo normal.
+
+| Modo | Qué hace |
+| --- | --- |
+| Normal | Funciona con cualquier tarjeta |
+| Rápido | Bloques de unos 5 ms en lugar de 10. Los demás programas siguen sonando |
+| Exclusivo | Kompas se queda con la tarjeta y los demás programas callan. El sonido no pasa por el mezclador de Windows |
+
+Si se oyen cortes, sube el tamaño del búfer o vuelve al modo normal. No hay modo ASIO: usarlo obliga a firmar un acuerdo con Steinberg o a publicar Kompas con licencia GPL.
+
+## MIDI Clock
+
+El botón MIDI, arriba a la izquierda, abre su ventana.
+
+- **Que otros sigan a Kompas:** elige su puerto en "Mandar el tempo de la mezcla a". Junto al tempo de la mezcla aparece un botón que los arranca en el próximo compás y los para. Con Mayús los vuelve a colocar en el compás. Si no suenan a la vez que los platos, ajusta el retraso.
+- **Que Kompas siga a otro:** elige su puerto en "Seguir el tempo de". El botón MASTER de encima de la mesa pasa a llamarse EXT, y los platos con SYNC van con lo que llega. Si la señal se corta, siguen al último tempo.
+
+Para sincronizar con otro programa del mismo PC hace falta un puerto MIDI virtual, como los que crea loopMIDI. No hay que elegir el mismo puerto para mandar y para seguir.
 
 ## Mesa externa
 
@@ -241,7 +266,7 @@ Se compila a código nativo y no tiene recolector de basura, así que nada detie
 | `src/dsp.rs` | Lectura a velocidad variable, limitador y maximizador |
 | `src/fx.rs`, `src/fx/` | Efectos, sus unidades y los de canal |
 | `src/stems.rs`, `src/parts.rs` | Las cuatro partes de una canción y sus mandos |
-| `src/stems/` | Separación: la red neuronal, el taller que trabaja en segundo plano y el guardado en FLAC |
+| `src/stems/` | Separación: la red neuronal, el taller que trabaja en segundo plano y el guardado en FLAC. Lectura de `.stem.mp4` |
 | `modelo/` | Lo que ha aprendido la red, de dónde sale y su licencia |
 | `src/remix.rs`, `src/sets.rs` | Platos de remezcla: las columnas, y los conjuntos con sus sonidos |
 | `src/recorder.rs` | Grabación de la mezcla |
@@ -254,6 +279,8 @@ Se compila a código nativo y no tiene recolector de basura, así que nada detie
 | `src/notes.rs` | Rejilla retocada y puntos guardados de cada pista |
 | `src/controls.rs` | Recorrido de los mandos, de 0 a 1 |
 | `src/audio.rs`, `src/phones.rs` | Dispositivos de sonido (WASAPI en Windows), y paso de sonido entre dos con relojes distintos: auriculares y entrada |
+| `src/direct.rs` | Modos rápido y exclusivo de la tarjeta en Windows |
+| `src/clock.rs`, `src/midi.rs` | MIDI Clock: los pulsos que se mandan, el tempo que se sigue y los puertos |
 | `src/preview.rs` | Escucha previa |
 | `src/track.rs`, `src/waveform.rs` | Descodificación y forma de onda |
 | `src/tonality.rs` | Detección del tono |
@@ -275,7 +302,7 @@ Reglas que conviene mantener:
 
 ## Pruebas
 
-`cargo test --release` carga pistas, las mezcla y mide el resultado: detección del BPM y de la tonalidad, sincronía, tono, biblioteca, listas corrientes e inteligentes, bucles, saltos, puntos guardados, inversa, filtro, efectos, stems, platos de remezcla, batería, reparto del crossfader, cuatro platos a la vez, tempo, ecualizador, CUE, auriculares, dos dispositivos con relojes distintos, escucha previa, grabadora de bucles, entrada en directo, mesa externa, atajos cambiados, limitador, grabación, ausencia de chasquidos y lectura de cada formato.
+`cargo test --release` carga pistas, las mezcla y mide el resultado: detección del BPM y de la tonalidad, sincronía, tono, biblioteca, listas corrientes e inteligentes, bucles, saltos, puntos guardados, inversa, filtro, efectos, stems, platos de remezcla, batería, reparto del crossfader, cuatro platos a la vez, tempo, ecualizador, CUE, auriculares, dos dispositivos con relojes distintos, escucha previa, grabadora de bucles, entrada en directo, mesa externa, MIDI Clock, atajos cambiados, limitador, grabación, ausencia de chasquidos y lectura de cada formato.
 
 `cargo test --release -- --ignored --nocapture` mide cuánto procesador gasta el motor.
 
@@ -287,6 +314,9 @@ Reglas que conviene mantener:
 - Los efectos nuevos se han comprobado midiendo su sonido, no escuchándolos. Puede que alguno pida retoques al oírlo con música.
 - Los auriculares en otro dispositivo se han probado con dispositivos simulados. Van unas centésimas de segundo por detrás de los altavoces, y más si son Bluetooth.
 - La entrada en directo y la mesa externa se han probado con dispositivos simulados, no con un micrófono ni con una tarjeta de varias salidas.
+- MIDI Clock se ha probado con señales simuladas, no con un puerto MIDI ni con otro aparato.
+- Los modos rápido y exclusivo de la tarjeta no se han probado en un Windows de verdad. Sí se ha comprobado que, si la tarjeta no los admite, Kompas suena en modo normal.
+- Los archivos `.stem.mp4` se han probado con archivos propios, no con los de una tienda. Suena la suma de sus partes, sin el compresor que algunos piden.
 - Todos los platos de entrada comparten el mismo dispositivo y los mismos canales.
 - La sincronía junta los golpes, pero no los compases ni las frases.
 - Los WAV muestran el nombre del archivo, no sus etiquetas de título y artista.

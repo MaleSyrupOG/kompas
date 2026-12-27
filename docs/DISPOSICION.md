@@ -9,6 +9,7 @@ Regla: un control no aparece hasta que funciona. La columna "Desde" dice en qué
 | Control | Función | Desde |
 | --- | --- | --- |
 | Carga del motor y estado del sonido | Ver si el PC va sobrado y si la tarjeta responde | 0.3 |
+| MIDI | Elegir a qué aparato se manda el tempo y a cuál se sigue. No sale en la captura | 0.14 |
 | Medidor horizontal, en el centro | Nivel de la mezcla | 0.3 |
 | Hora | | 0.3 |
 | Menú de disposición | Platos, ondas, efectos, mesa, biblioteca grande, color de onda y disposiciones guardadas | 0.3, completo en la 0.13 |
@@ -35,7 +36,8 @@ Regla: un control no aparece hasta que funciona. La columna "Desde" dice en qué
 | QUANT | Los saltos no pierden el compás | 0.3 |
 | BPM general | Tempo de quien marca el ritmo | 0.3 |
 | AUTO | El maestro es un plato que esté sonando, elegido solo | 0.3 |
-| MASTER | El ritmo lo marca un reloj propio, con tempo fijo | 0.3 |
+| MASTER | El ritmo lo marca un reloj propio, con tempo fijo. Se llama EXT si se ha elegido un aparato MIDI al que seguir | 0.3, EXT en la 0.14 |
+| Arrancar y parar los aparatos MIDI | A la izquierda del BPM general, solo si se ha elegido a cuál mandar el tempo | 0.14 |
 | MAIN | Volumen general | 0.3 |
 | BOOST | Maximizador de la salida. MAIN pasa a LIMIT cuando el limitador actúa | 0.5 |
 | LINK | Necesita Ableton Link, de licencia GPL o de pago | sin decidir |

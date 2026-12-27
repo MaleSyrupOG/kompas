@@ -27,7 +27,7 @@ use crate::{
     lists::safe,
     loudness,
     remix::{CELLS, COLUMNS, RATE, Shot},
-    stems::NAMES,
+    stems::PARTS,
     sets::{Cell, Knobs, News, QUANTA, Set, Take, guess_beats},
     waveform::{BIN, Column},
 };
@@ -324,8 +324,11 @@ impl App {
         };
         let levels = self.part_levels(source);
         // Si solo se oye una parte, el nombre lo dice.
-        let heard: Vec<&str> = NAMES.into_iter().zip(levels).filter(|(_, l)| *l > 0.0).map(|(name, _)| name).collect();
-        let part = if d.stems.is_some() && heard.len() == 1 { format!(" ({})", heard[0].to_lowercase()) } else { String::new() };
+        let mut heard = (0..PARTS).filter(|part| levels[*part] > 0.0);
+        let part = match (&d.stems, heard.next(), heard.next()) {
+            (Some(stems), Some(only), None) => format!(" ({})", stems.name(only).to_lowercase()),
+            _ => String::new(),
+        };
         let take = Take {
             name: track.title.clone() + &part,
             track,

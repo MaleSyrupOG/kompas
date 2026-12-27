@@ -11,7 +11,7 @@ use std::{
     thread,
 };
 
-use super::{KEPT, Stems, flac, math::Team, net::Net, separate::separate};
+use super::{KEPT, Stems, file, flac, math::Team, net::Net, separate::separate};
 use crate::{
     notes,
     track::{Decoder, Track},
@@ -102,6 +102,10 @@ fn work(job: &Job, net: &mut Option<Net>, folder: Option<&Path>, tell: &dyn Fn(N
         Some(track) => track.clone(),
         None => Track::load(&job.path)?,
     };
+    if let Some(stems) = file::read(&job.path, &track) {
+        tell(News::Ready { track, stems: Arc::new(stems) });
+        return Ok(());
+    }
     if track.seconds() > LONGEST {
         return Err("Dura más de 20 minutos, demasiado para separarla".into());
     }
@@ -176,13 +180,14 @@ impl Shop {
         sender
     }
 
-    /// Busca los stems guardados de una pista recién cargada en un plato.
+    /// Busca los stems de una pista recién cargada en un plato: los que trae el archivo o los guardados.
     pub fn recall(&self, path: PathBuf, track: Arc<Track>) {
-        let Some(folder) = self.folder.clone() else { return };
+        let folder = self.folder.clone();
         let tell = self.teller();
         thread::spawn(move || {
-            let place = notes::key(&path).map(|key| folder.join(key)).filter(|place| place.is_dir());
-            let found = std::panic::catch_unwind(|| read(&place?, &track).map(Arc::new)).ok().flatten();
+            let saved = || read(&folder?.join(notes::key(&path)?), &track);
+            let find = std::panic::AssertUnwindSafe(|| file::read(&path, &track).or_else(saved).map(Arc::new));
+            let found = std::panic::catch_unwind(find).ok().flatten();
             if let Some(stems) = found {
                 tell(News::Ready { track, stems });
             }
