@@ -13,6 +13,7 @@ use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::{
     dsp::{Eq3, Frame, Interpolator, Limiter, Smooth, Sweep},
+    fx::{self, Beat, UNITS, Unit, UnitControls},
     grid::Grid,
     stretch::{Planar, Stretcher},
     track::Track,
@@ -100,6 +101,10 @@ pub enum Command {
     /// De -1 (solo graves) a 1 (solo agudos). En 0 no filtra.
     Filter { deck: usize, amount: f32 },
     FilterOn { deck: usize, on: bool },
+    /// Pasa o no el plato por una unidad de efectos.
+    FxAssign { deck: usize, unit: usize, on: bool },
+    /// Mandos de una unidad de efectos, todos a la vez.
+    Fx { unit: usize, controls: UnitControls },
     Volume { deck: usize, gain: f32 },
     Assign { deck: usize, side: Side },
     Monitor { deck: usize, on: bool },
@@ -205,7 +210,7 @@ impl Remote {
 }
 
 /// El motor avanza de tramo en tramo; las velocidades se revisan al empezar cada uno.
-const SLICE: usize = 128;
+pub const SLICE: usize = 128;
 const FADE_OUT: usize = 256;
 const FADE_IN: usize = 64;
 /// Fundido al pasar de conservar el tono a no hacerlo, o al revés.
@@ -429,6 +434,9 @@ struct Deck {
     eq: Eq3,
     bands: [Smooth; 3],
     filter: Sweep,
+    units: [Unit; UNITS],
+    /// Golpes para los efectos: siguen contando con el plato parado y no saltan.
+    pulse: f64,
     gain: Smooth,
     volume: Smooth,
     fader: Smooth,
@@ -474,6 +482,8 @@ impl Deck {
             eq: Eq3::new(rate as f64),
             bands: [Smooth::new(1.0, rate); 3],
             filter: Sweep::new(rate),
+            units: std::array::from_fn(|_| Unit::new(rate)),
+            pulse: 0.0,
             gain: Smooth::new(1.0, rate),
             volume: Smooth::new(1.0, rate),
             fader: Smooth::new(1.0, rate),
@@ -595,6 +605,7 @@ impl Deck {
     fn start(&mut self, interp: &Interpolator) {
         if !self.playing && self.track.is_some() {
             self.clock = self.beat().unwrap_or(0.0);
+            self.pulse = self.clock;
             self.switch(interp, self.position(), FADE_IN, FADE_OUT);
             self.playing = true;
         }
@@ -790,6 +801,21 @@ impl Deck {
         self.grid.as_ref().filter(|_| snap).map_or(frame, |g| g.nearest_beat(frame))
     }
 
+    /// Golpes del tramo que se acaba de leer, para los efectos.
+    fn fx_beat(&mut self, count: usize, rate: f64) -> Beat {
+        let step = match &self.grid {
+            Some(grid) => self.speed * self.ratio / grid.beat_length(self.position()),
+            None => 2.0 / rate,
+        };
+        let length = step * count as f64;
+        if self.playing && let Some(beat) = self.beat() {
+            self.pulse += wrap(beat - length - self.pulse);
+        }
+        let at = self.pulse;
+        self.pulse += length;
+        Beat { at, step }
+    }
+
     /// Llena `buffer` con el siguiente tramo, sin ecualizar. Devuelve si hay algo que oír.
     fn render(&mut self, interp: &Interpolator, count: usize) -> bool {
         let Some(track) = self.track.clone() else { return false };
@@ -849,6 +875,7 @@ pub struct Engine {
     monitor_volume: Smooth,
     limiter: Limiter,
     monitor_limiter: Limiter,
+    units: [UnitControls; UNITS],
     output: Output,
     tempo_master: Option<usize>,
     auto_master: bool,
@@ -883,6 +910,7 @@ impl Engine {
             monitor_volume: Smooth::new(1.0, rate),
             limiter: Limiter::new(rate),
             monitor_limiter: Limiter::new(rate),
+            units: fx::FIRST.map(UnitControls::new),
             output: Output::Stereo,
             tempo_master: None,
             auto_master: true,
@@ -895,6 +923,7 @@ impl Engine {
             shared: shared.clone(),
         };
         engine.update_faders();
+        engine.update_units();
         let remote = Remote {
             commands: commands_in,
             waiting: Default::default(),
@@ -922,6 +951,12 @@ impl Engine {
             deck.set_position(position);
             deck.eq = Eq3::new(self.rate);
             deck.filter.set_sample_rate(rate);
+            let assigned = deck.units.each_ref().map(Unit::assigned);
+            deck.units = assigned.map(|on| {
+                let mut unit = Unit::new(rate);
+                unit.assign(on);
+                unit
+            });
             deck.bands.iter_mut().for_each(renew);
             [&mut deck.gain, &mut deck.volume, &mut deck.fader, &mut deck.monitor]
                 .into_iter()
@@ -932,6 +967,15 @@ impl Engine {
             .for_each(renew);
         self.limiter = Limiter::new(rate);
         self.monitor_limiter = Limiter::new(rate);
+        self.update_units();
+    }
+
+    fn update_units(&mut self) {
+        for deck in &mut self.decks {
+            for (unit, controls) in deck.units.iter_mut().zip(&self.units) {
+                unit.set(controls);
+            }
+        }
     }
 
     /// Curva de potencia constante: el volumen percibido no baja en el centro.
@@ -1231,6 +1275,11 @@ impl Engine {
             Command::FilterOn { deck, on } => {
                 self.decks[deck].filter.on.target = if on { 1.0 } else { 0.0 };
             }
+            Command::FxAssign { deck, unit, on } => self.decks[deck].units[unit].assign(on),
+            Command::Fx { unit, controls } => {
+                self.units[unit] = controls;
+                self.update_units();
+            }
             Command::Volume { deck, gain } => self.decks[deck].volume.target = gain,
             Command::Assign { deck, side } => {
                 self.decks[deck].side = side;
@@ -1300,10 +1349,12 @@ impl Engine {
         levels: &mut [f32; DECKS],
         master_level: &mut [f32; 2],
     ) {
-        for (n, frame) in out.chunks_mut(channels).enumerate() {
-            let mut mix = [0.0f32; 2];
-            let mut phones = [0.0f32; 2];
-            for ((deck, level), audible) in self.decks.iter_mut().zip(levels.iter_mut()).zip(audible) {
+        let count = out.len().div_ceil(channels);
+        let mut main = [[0.0f32; 2]; SLICE];
+        let mut cued = [[0.0f32; 2]; SLICE];
+        for ((deck, level), audible) in self.decks.iter_mut().zip(levels.iter_mut()).zip(audible) {
+            let mut sound = [[0.0f32; 2]; SLICE];
+            for (n, sound) in sound[..count].iter_mut().enumerate() {
                 let gain = deck.gain.next();
                 let gains = [deck.bands[0].next(), deck.bands[1].next(), deck.bands[2].next()];
                 let volume = deck.volume.next() * deck.fader.next();
@@ -1312,17 +1363,30 @@ impl Engine {
                     continue;
                 }
                 let bands = deck.eq.split(deck.buffer[n]);
-                let sound = [0, 1].map(|ch| {
+                let v = deck.filter.process([0, 1].map(|ch| {
                     let eq: f64 = bands.iter().zip(gains).map(|(b, g)| b[ch] * g as f64).sum();
                     eq as f32 * gain
-                });
-                for (ch, v) in deck.filter.process(sound).into_iter().enumerate() {
-                    *level = level.max(v.abs());
-                    mix[ch] += v * volume;
-                    phones[ch] += v * monitor;
+                }));
+                for ch in 0..2 {
+                    *level = level.max(v[ch].abs());
+                    sound[ch] = v[ch] * volume;
+                    cued[n][ch] += v[ch] * monitor;
                 }
             }
+            // Los efectos van después del volumen: al bajarlo, los ecos siguen sonando.
+            let beat = deck.fx_beat(count, self.rate);
+            let mut heard = audible;
+            for unit in &mut deck.units {
+                heard |= unit.process(&mut sound[..count], beat, heard);
+            }
+            if heard {
+                for (slot, v) in main.iter_mut().zip(sound) {
+                    *slot = [slot[0] + v[0], slot[1] + v[1]];
+                }
+            }
+        }
 
+        for ((frame, mix), phones) in out.chunks_mut(channels).zip(main).zip(cued) {
             let master = self.master.next();
             let mix = self.limiter.process(mix.map(|v| v * master));
             let blend = self.monitor_mix.next();

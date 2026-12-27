@@ -24,6 +24,8 @@ pub const DECK: [Color32; 4] = [
     Color32::from_rgb(0x93, 0xA0, 0xFF),
     Color32::from_rgb(0xF0, 0x7A, 0x93),
 ];
+/// Un color por unidad de efectos.
+pub const UNIT: [Color32; 2] = [Color32::from_rgb(0x5B, 0xD8, 0x9C), Color32::from_rgb(0xF5, 0x86, 0x3D)];
 pub const LETTER: [&str; 4] = ["A", "B", "C", "D"];
 
 pub fn font(size: f32) -> FontId {

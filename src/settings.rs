@@ -2,6 +2,8 @@
 
 use std::path::PathBuf;
 
+use crate::fx::{self, Kind, SLOTS, UNITS};
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub four_decks: bool,
@@ -11,6 +13,10 @@ pub struct Settings {
     pub snap: bool,
     /// Los saltos no pierden el compás.
     pub quantize: bool,
+    /// Unidades de efectos a la vista.
+    pub show_fx: bool,
+    /// Efectos elegidos en cada unidad.
+    pub fx: [[Kind; SLOTS]; UNITS],
     pub folder: Option<PathBuf>,
     pub device: Option<String>,
     /// Muestras por bloque; `None` deja el valor de la tarjeta.
@@ -25,6 +31,8 @@ impl Default for Settings {
             waves_together: false,
             snap: true,
             quantize: true,
+            show_fx: true,
+            fx: fx::FIRST,
             folder: None,
             device: None,
             buffer: None,
@@ -49,6 +57,14 @@ fn path() -> Option<PathBuf> {
     Some(folder()?.join("ajustes.txt"))
 }
 
+fn read_kinds(kinds: &mut [Kind; SLOTS], text: &str) {
+    for (slot, name) in kinds.iter_mut().zip(text.split(',')) {
+        if let Some(kind) = Kind::ALL.into_iter().find(|k| k.name() == name) {
+            *slot = kind;
+        }
+    }
+}
+
 impl Settings {
     pub fn load() -> Self {
         path().and_then(|p| std::fs::read_to_string(p).ok()).map_or_else(Self::default, |t| Self::parse(&t))
@@ -62,6 +78,9 @@ impl Settings {
                 "ondas_juntas" => s.waves_together = value == "si",
                 "ajustar_cue" => s.snap = value == "si",
                 "saltos_a_tiempo" => s.quantize = value == "si",
+                "ver_efectos" => s.show_fx = value == "si",
+                "efectos_1" => read_kinds(&mut s.fx[0], value),
+                "efectos_2" => read_kinds(&mut s.fx[1], value),
                 "carpeta" => s.folder = Some(value.into()),
                 "tarjeta" => s.device = Some(value.into()),
                 "bufer" => s.buffer = value.parse().ok(),
@@ -75,13 +94,17 @@ impl Settings {
     pub fn to_text(&self) -> String {
         let yes = |v: bool| if v { "si" } else { "no" };
         let mut text = format!(
-            "cuatro_platos={}\nondas_juntas={}\najustar_cue={}\nsaltos_a_tiempo={}\nsalida_dividida={}\n",
+            "cuatro_platos={}\nondas_juntas={}\najustar_cue={}\nsaltos_a_tiempo={}\nver_efectos={}\nsalida_dividida={}\n",
             yes(self.four_decks),
             yes(self.waves_together),
             yes(self.snap),
             yes(self.quantize),
+            yes(self.show_fx),
             yes(self.split_output)
         );
+        for (i, kinds) in self.fx.iter().enumerate() {
+            text += &format!("efectos_{}={}\n", i + 1, kinds.map(Kind::name).join(","));
+        }
         if let Some(folder) = &self.folder {
             text += &format!("carpeta={}\n", folder.display());
         }
@@ -116,6 +139,8 @@ mod tests {
             waves_together: true,
             snap: false,
             quantize: false,
+            show_fx: false,
+            fx: [[Kind::Drive, Kind::LoFi, Kind::PingPong], [Kind::RingMod; SLOTS]],
             folder: Some("C:\\Música\\a=b".into()),
             device: Some("wasapi:{0.0.0}".into()),
             buffer: Some(256),

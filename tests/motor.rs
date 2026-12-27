@@ -11,6 +11,7 @@ use std::{
 
 use kompas::{
     controls,
+    fx::{Kind, SlotControls, UnitControls},
     engine::{Band, Command, DECKS, Engine, Output, Remote, Side},
     grid::{Grid, Marker},
     track::Track,
@@ -381,6 +382,9 @@ fn el_hilo_de_audio_no_reserva_ni_libera_memoria() {
                 30 => Command::Reverse { deck, on: false },
                 35 => Command::Loop { deck, beats: None },
                 40 => Command::Filter { deck, amount: 0.5 },
+                42 => Command::FxAssign { deck, unit: deck % 2, on: true },
+                43 => Command::Fx { unit: 0, controls: unit(Kind::Roll, 0.5) },
+                44 => Command::Fx { unit: 1, controls: unit(Kind::Reverb, 0.9) },
                 45 => Command::CuePlay { deck, down: true },
                 50 => Command::CuePlay { deck, down: false },
                 _ => continue,
@@ -967,6 +971,139 @@ fn sin_auto_el_maestro_no_cambia_solo() {
     assert_eq!(rig.remote.shared.master.load(Relaxed), 1);
 }
 
+/// Unidad con un solo hueco encendido, en modo de tres efectos.
+fn unit(kind: Kind, amount: f32) -> UnitControls {
+    let mut controls = UnitControls::new([kind, Kind::Delay, Kind::Delay]);
+    controls.slots[0] = SlotControls { kind, on: true, amount };
+    controls.mix = 1.0;
+    controls
+}
+
+fn with_fx(track: Arc<Track>, controls: UnitControls) -> Rig {
+    let mut rig = rig_with(track);
+    rig.remote.send(Command::Fx { unit: 0, controls });
+    rig.remote.send(Command::FxAssign { deck: 0, unit: 0, on: true });
+    rig
+}
+
+/// Diferencia media entre dos señales, respecto a la primera.
+fn difference(a: &[[f32; 2]], b: &[[f32; 2]]) -> f64 {
+    let power = |v: f32| (v as f64).powi(2);
+    let change: f64 = a.iter().zip(b).map(|(a, b)| power(a[0] - b[0])).sum();
+    (change / a.iter().map(|a| power(a[0])).sum::<f64>()).sqrt()
+}
+
+#[test]
+fn cada_efecto_cambia_el_sonido_y_a_cero_no_hace_nada() {
+    let track = staircase(20);
+    let mut plain = rig_with(track.clone());
+    plain.play(0);
+    let clean = plain.render(4.0);
+    for kind in Kind::ALL {
+        for (amount, single) in [(0.0, false), (0.6, false), (1.0, false), (0.0, true)] {
+            let mut controls = unit(kind, amount);
+            controls.single = single;
+            let mut rig = with_fx(track.clone(), controls);
+            rig.play(0);
+            let out = rig.render(4.0);
+            let change = difference(&clean, &out);
+            let peak = out.iter().flatten().fold(0.0f32, |a, v| a.max(v.abs()));
+            assert!(peak <= 0.98 && peak.is_finite(), "{kind:?} al {amount}: pico de {peak}");
+            if amount == 0.0 && !single {
+                assert!(change < 1e-3, "{kind:?} apagado cambia un {change}");
+            } else {
+                assert!(change > 0.05, "{kind:?} al {amount} (solo: {single}) apenas se nota: {change}");
+            }
+            // Sin asignar el plato, no se oye.
+            rig.remote.send(Command::FxAssign { deck: 0, unit: 0, on: false });
+            rig.remote.send(Command::Fx { unit: 0, controls: UnitControls::new([Kind::Gater; 3]) });
+        }
+    }
+}
+
+#[test]
+fn el_delay_repite_a_tiempo_y_sigue_sonando_al_parar() {
+    let g = grid(120.0, 0.0, RATE);
+    // Un único golpe corto al principio.
+    let mut samples = vec![[0i16; 2]; 20 * RATE as usize];
+    for (i, s) in samples.iter_mut().take(200).enumerate() {
+        *s = [((i as f64 * 0.4).sin() * 20_000.0) as i16; 2];
+    }
+    let track = Arc::new(Track::from_samples("golpe", samples, RATE));
+    let mut rig = with_fx(track.clone(), unit(Kind::Delay, 0.8));
+    rig.load_with_grid(0, track, &g);
+    rig.play(0);
+    let mut out = rig.render(0.1);
+    rig.remote.send(Command::Play { deck: 0, on: false });
+    out.extend(rig.render(1.5));
+    // Repite cada tres cuartos de golpe: a 120 BPM, 375 ms.
+    let peak = |from: f64| {
+        let start = (from * RATE as f64) as usize;
+        out[start..start + 480].iter().fold(0.0f32, |a, s| a.max(s[0].abs()))
+    };
+    assert!(peak(0.375) > 0.1 && peak(0.75) > 0.03, "{} y {}", peak(0.375), peak(0.75));
+    assert!(peak(0.30) < 1e-3 && peak(0.6) < 1e-3);
+    // Al final se extingue del todo.
+    rig.render(12.0);
+    assert!(rig.render(0.5).iter().flatten().all(|v| v.abs() < 1e-4));
+}
+
+#[test]
+fn el_gater_corta_al_ritmo() {
+    let mut rig = with_fx(tone(1000.0, 10.0, RATE, 0.5), unit(Kind::Gater, 1.0));
+    rig.play(0);
+    rig.render(1.0);
+    let out = rig.render(1.0);
+    // Cuatro cortes por golpe: 62,5 ms abierto y 62,5 cerrado.
+    for (i, part) in out.chunks(3000).enumerate() {
+        let level = part[600..2400].iter().fold(0.0f32, |a, s| a.max(s[0].abs()));
+        if i % 2 == 0 {
+            assert!(level > 0.45, "tramo {i}: {level}");
+        } else {
+            assert!(level < 0.01, "tramo {i}: {level}");
+        }
+    }
+}
+
+#[test]
+fn roll_repite_la_ultima_fraccion_y_al_soltar_la_pista_no_se_ha_movido() {
+    let mut controls = unit(Kind::Roll, 0.2);
+    controls.slots[0].on = false;
+    let mut rig = with_fx(staircase(20), controls);
+    rig.play(0);
+    rig.render(2.05);
+    controls.slots[0].on = true;
+    rig.remote.send(Command::Fx { unit: 0, controls });
+    rig.render(1.0);
+    // Medio golpe, el que empezaba en el segundo 2, a 800 Hz. La pista va ya por el 6.
+    near(amplitude(&rig.render(0.2), 800.0), 0.5, 0.05);
+    controls.slots[0].on = false;
+    rig.remote.send(Command::Fx { unit: 0, controls });
+    rig.render(0.3);
+    near(rig.position(0), 3.55 * RATE as f64, 0.01);
+    near(amplitude(&rig.render(0.2), 1100.0), 0.5, 0.05);
+}
+
+#[test]
+fn encender_y_apagar_efectos_no_da_chasquidos() {
+    for kind in [Kind::Delay, Kind::Reverb, Kind::Flanger, Kind::Phaser, Kind::AutoFilter, Kind::AutoPan, Kind::Drive] {
+        let mut rig = with_fx(tone(200.0, 20.0, RATE, 0.2), UnitControls::new([kind; 3]));
+        rig.play(0);
+        let normal = steepest(&rig.render(0.5));
+        let mut out = Vec::new();
+        for on in [true, false, true, false] {
+            let mut controls = unit(kind, 0.7);
+            controls.slots[0].on = on;
+            rig.remote.send(Command::Fx { unit: 0, controls });
+            out.extend(rig.render(0.33));
+        }
+        rig.remote.send(Command::FxAssign { deck: 0, unit: 0, on: false });
+        out.extend(rig.render(0.3));
+        let worst = steepest(&out);
+        assert!(worst < normal * 6.0, "{kind:?}: escalón de {worst}, y lo normal es {normal}");
+    }
+}
+
 #[test]
 #[ignore = "medición, no comprobación"]
 fn rendimiento() {
@@ -976,9 +1113,17 @@ fn rendimiento() {
         rig.remote.send(Command::Tempo { deck, ratio: 1.03 });
         rig.play(deck);
     }
-    for keylock in [false, true] {
+    for (keylock, fx) in [(false, false), (true, false), (true, true)] {
         for deck in 0..DECKS {
             rig.remote.send(Command::Keylock { deck, on: keylock });
+            for unit in 0..2 {
+                rig.remote.send(Command::FxAssign { deck, unit, on: fx });
+            }
+        }
+        for unit in 0..2 {
+            let mut controls = UnitControls::new([Kind::Delay, Kind::Reverb, Kind::Flanger]);
+            controls.slots.iter_mut().for_each(|s| s.on = true);
+            rig.remote.send(Command::Fx { unit, controls });
         }
         let started = Instant::now();
         let mut worst = 0.0f64;
@@ -988,6 +1133,6 @@ fn rendimiento() {
             worst = worst.max(block.elapsed().as_secs_f64() / 0.01 * 100.0);
         }
         let used = started.elapsed().as_secs_f64() / 15.0 * 100.0;
-        println!("Cuatro platos, tono fijo {keylock}: {used:.2} % de un núcleo; peor bloque, {worst:.0} %");
+        println!("Cuatro platos, tono fijo {keylock}, seis efectos cada uno {fx}: {used:.2} % de un núcleo; peor bloque, {worst:.0} %");
     }
 }

@@ -2,6 +2,7 @@
 
 mod browser;
 mod deck;
+mod fx;
 mod grid;
 mod keys;
 mod mixer;
@@ -26,6 +27,7 @@ use crate::{
     audio::{Audio, DeviceInfo},
     controls,
     engine::{Band, Command, DECKS, Output, Remote, Side},
+    fx::{UNITS, UnitControls},
     grid::Grid,
     library::{Event, Library, Loaded, is_audio},
     loudness::{self, Loudness},
@@ -76,6 +78,8 @@ struct Deck {
     auto_gain: bool,
     filter: f32,
     filter_on: bool,
+    /// Unidades de efectos por las que pasa.
+    fx: [bool; UNITS],
     eq: [f32; 3],
     kill: [bool; 3],
     volume: f32,
@@ -111,6 +115,7 @@ impl Deck {
             auto_gain: true,
             filter: 0.5,
             filter_on: false,
+            fx: [false; UNITS],
             eq: [0.5; 3],
             kill: [false; 3],
             volume: 1.0,
@@ -143,6 +148,7 @@ pub struct App {
     library: Library,
     settings: Settings,
     decks: [Deck; DECKS],
+    units: [UnitControls; UNITS],
     crossfader: f32,
     master: f32,
     monitor_mix: f32,
@@ -188,6 +194,7 @@ impl App {
             remote,
             library: Library::default(),
             decks: [Side::Left, Side::Right, Side::Left, Side::Right].map(Deck::new),
+            units: settings.fx.map(UnitControls::new),
             crossfader: 0.5,
             master: 1.0,
             monitor_mix: 0.0,
@@ -218,6 +225,9 @@ impl App {
         app.open_audio();
         app.remote.send(Command::Snap(app.settings.snap));
         app.remote.send(Command::Quantize(app.settings.quantize));
+        for unit in 0..UNITS {
+            app.send_unit(unit);
+        }
         app.remote.send(Command::MonitorVolume(controls::fader(app.monitor_volume)));
         if let Some(folder) = app.settings.folder.clone().filter(|f| f.is_dir()) {
             app.library.open_folder(folder, waker(&cc.egui_ctx));
@@ -776,10 +786,10 @@ impl eframe::App for App {
         // Platos a los lados y mesa en el centro.
         let free = area.bottom() - y;
         let height = match (four, together) {
-            (true, false) => (free * 0.64).clamp(492.0, 720.0),
-            (true, true) => 468.0,
-            (false, false) => (free * 0.46).clamp(340.0, 440.0),
-            (false, true) => 330.0,
+            (true, false) => (free * 0.68).clamp(516.0, 780.0),
+            (true, true) => 492.0,
+            (false, false) => (free * 0.5).clamp(356.0, 480.0),
+            (false, true) => 340.0,
         };
         const GAP: f32 = 3.0;
         let main = row(y, height);
@@ -787,10 +797,18 @@ impl eframe::App for App {
         let mixer = Rect::from_center_size(main.center(), vec2(mixer_width, main.height()));
         self.mixer(ui, mixer);
         let side_width = (main.width() - mixer_width) / 2.0 - GAP;
-        let deck_height = if four { (main.height() - GAP) / 2.0 } else { main.height() };
+        // Las unidades de efectos van a la altura del panel central.
+        let top = if self.settings.show_fx { fx::HEIGHT + GAP } else { 0.0 };
+        if self.settings.show_fx {
+            for (unit, x) in [main.left(), main.right() - side_width].into_iter().enumerate() {
+                self.fx_unit(ui, Rect::from_min_size(pos2(x, main.top()), vec2(side_width, fx::HEIGHT)), unit);
+            }
+        }
+        let area_height = main.height() - top;
+        let deck_height = if four { (area_height - GAP) / 2.0 } else { area_height };
         for deck in decks {
             let x = if deck % 2 == 0 { main.left() } else { main.right() - side_width };
-            let y = main.top() + (deck / 2) as f32 * (deck_height + GAP);
+            let y = main.top() + top + (deck / 2) as f32 * (deck_height + GAP);
             let rect = Rect::from_min_size(pos2(x, y), vec2(side_width, deck_height));
             self.deck(ui, rect, *deck);
         }

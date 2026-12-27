@@ -19,7 +19,8 @@ Regla: un control no aparece hasta que funciona. La columna "Desde" dice en qué
 
 | Control | Función | Desde |
 | --- | --- | --- |
-| Unidad de tres efectos | D/W mezcla el sonido con y sin efecto. Tres menús eligen los efectos, por ejemplo Delay, Reverb y Gater. Cada uno tiene su mando y su ON/OFF | pendiente |
+| Unidad de tres efectos | D/W mezcla el sonido con y sin efecto. Tres menús eligen los efectos, por ejemplo Delay, Reverb y Gater. Cada uno tiene su mando y su ON/OFF. Se pueden ocultar con FX, en la franja | 0.4 |
+| La misma unidad con un solo efecto | Un menú y tres mandos con los ajustes de ese efecto, más RST para devolverlos a su sitio | 0.4 |
 | Secuenciador de batería | VOL, menú de sonidos, PLAY, dos filas de ocho pasos, mando de patrón, PITCH, DECAY, PREV y NEXT para cambiar de sonido, y DUCK para bajar la pista en cada golpe | pendiente |
 | Cambio de panel, en el borde | Alterna entre efectos y grabadora de bucles | pendiente |
 
@@ -45,7 +46,7 @@ A y B arriba, C y D debajo. Cada canal tiene dos columnas con el medidor en medi
 | GAIN | Ganancia de entrada | Igualar solo el volumen de todas las pistas | 0.3 |
 | FLTR | A la izquierda quita agudos, a la derecha quita graves | Activar o quitar | 0.3 |
 | Menú de FLTR | Elegir otro efecto de canal | | pendiente |
-| FX 1 y 2 | Qué unidad de efectos pasa por este canal | | pendiente |
+| FX 1 y 2 | Qué unidad de efectos pasa por este canal | | 0.4 |
 | KEY | Sube o baja el tono sin cambiar el tempo | Conservar el tono | 0.3 |
 | Auriculares | Escuchar el canal antes de mezclarlo | | 0.3 |
 | HI, MID y LO | Ecualizador | Quitar la banda entera | 0.3 |

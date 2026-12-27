@@ -15,6 +15,7 @@ Mezclador de DJ de escritorio para Windows 11, nativo y ligero, con hasta cuatro
 - El tono se conserva al cambiar el tempo, y se puede subir o bajar hasta 12 semitonos.
 - Formas de onda coloreadas por frecuencia: dentro de cada plato, o juntas una sobre otra para comparar los golpes.
 - Por canal: ganancia, que puede igualar sola el volumen de todas las pistas, filtro de un mando, ecualizador de tres bandas que puede eliminarlas del todo, volumen, medidor y lado del crossfader.
+- Dos unidades de efectos que se asignan a cada canal, con 12 efectos al compás de la mezcla. Cada unidad lleva tres efectos a la vez, o uno con tres mandos.
 - Crossfader, volumen general y limitador para que la suma de platos no sature.
 - Escucha previa por auriculares en las salidas 3 y 4 de la tarjeta, o con un cable en Y si solo tiene una salida.
 - Lista de canciones de una carpeta, con buscador. También se pueden arrastrar canciones a un plato.
@@ -71,6 +72,9 @@ El programa queda en `target\release\kompas.exe`.
 | Izquierda, derecha | Crossfader (con Mayús, hasta el extremo) |
 | Arriba, abajo, Intro | Recorrer la lista y cargar en el plato activo |
 | Ctrl+F | Buscar en la lista (Esc para salir) |
+| F5, F6, F7 | Encender o apagar los efectos de la unidad 1 |
+| F8, F9, F10 | Encender o apagar los efectos de la unidad 2 |
+| Las dos teclas a la derecha de la P | Pasar el plato activo por la unidad de efectos 1 o 2 |
 | F11 | Pantalla completa |
 | F12 | Ver los atajos en pantalla |
 
@@ -78,7 +82,7 @@ CUE funciona como en un plato: con la pista parada fija el punto, en el punto su
 
 ## Por qué Rust
 
-Se compila a código nativo y no tiene recolector de basura, así que nada detiene el audio en mitad de una mezcla. Las bibliotecas que necesita son libres. Mezclar cuatro platos a la vez gasta alrededor del 1 % de un núcleo en la máquina de pruebas, y el 6 % si los cuatro cambian de tempo conservando el tono.
+Se compila a código nativo y no tiene recolector de basura, así que nada detiene el audio en mitad de una mezcla. Las bibliotecas que necesita son libres. Mezclar cuatro platos a la vez gasta alrededor del 1 % de un núcleo en la máquina de pruebas, el 6 % si los cuatro cambian de tempo conservando el tono, y el 7 % si además cada uno lleva seis efectos.
 
 ## Cómo está hecho
 
@@ -86,6 +90,7 @@ Se compila a código nativo y no tiene recolector de basura, así que nada detie
 | --- | --- |
 | `src/engine.rs` | Motor de mezcla. Recibe órdenes (`Command`) y publica su estado (`Shared`) |
 | `src/dsp.rs` | Ecualizador, filtro, lectura a velocidad variable, limitador |
+| `src/fx.rs` | Efectos y sus dos unidades |
 | `src/stretch.rs`, `vendor/signalsmith/` | Cambio de tempo sin cambio de tono |
 | `src/analysis.rs`, `src/grid.rs` | Detección del BPM y rejilla de tiempos |
 | `src/loudness.rs` | Volumen percibido de cada pista, para igualarlas |
@@ -104,14 +109,14 @@ Reglas que conviene mantener:
 
 ### Dónde encaja lo siguiente
 
-- **Efectos:** después del filtro y antes del volumen, en `Engine::mix`.
+- **Más efectos:** una variante nueva de `fx::Kind`.
 - **Más platos:** la constante `DECKS` dimensiona el motor; la interfaz necesita sitio para dibujarlos.
 - **Stems:** `Track` pasaría a tener varias pistas de muestras que suenan en paralelo.
 - **Controladoras MIDI:** traducir cada mensaje a un `Command` con las curvas de `controls.rs`.
 
 ## Pruebas
 
-`cargo test --release` carga pistas, las mezcla y mide el resultado: detección del BPM, sincronía, tono, bucles, saltos, puntos guardados, inversa, filtro, reparto del crossfader, cuatro platos a la vez, tempo, ecualizador, CUE, auriculares, limitador, ausencia de chasquidos y lectura de cada formato.
+`cargo test --release` carga pistas, las mezcla y mide el resultado: detección del BPM, sincronía, tono, bucles, saltos, puntos guardados, inversa, filtro, efectos, reparto del crossfader, cuatro platos a la vez, tempo, ecualizador, CUE, auriculares, limitador, ausencia de chasquidos y lectura de cada formato.
 
 `cargo test --release -- --ignored --nocapture` mide cuánto procesador gasta el motor.
 

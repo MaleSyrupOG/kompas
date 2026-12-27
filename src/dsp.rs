@@ -169,14 +169,15 @@ impl Smooth {
 
 /// Filtro de segundo orden que admite cambiar de frecuencia mientras suena.
 #[derive(Clone, Copy, Default)]
-struct Svf {
+pub struct Svf {
     k: f32,
     a: [f32; 3],
     z: [[f32; 2]; 2],
 }
 
 impl Svf {
-    fn tune(&mut self, g: f32, q: f32) {
+    /// `g` es la tangente de π por la frecuencia relativa.
+    pub fn tune(&mut self, g: f32, q: f32) {
         self.k = 1.0 / q;
         let a1 = 1.0 / (1.0 + g * (g + self.k));
         self.a = [a1, g * a1, g * g * a1];
@@ -184,7 +185,7 @@ impl Svf {
 
     /// Devuelve lo que queda por debajo y por encima de la frecuencia de corte.
     #[inline]
-    fn process(&mut self, x: Frame) -> (Frame, Frame) {
+    pub fn process(&mut self, x: Frame) -> (Frame, Frame) {
         let (mut low, mut high) = ([0.0; 2], [0.0; 2]);
         for ch in 0..2 {
             let z = &mut self.z[ch];
