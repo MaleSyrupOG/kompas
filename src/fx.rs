@@ -2,6 +2,7 @@
 //! unidad a varios platos no los mezcla entre sí. Nada de aquí reserva memoria
 //! mientras suena.
 
+mod build;
 #[cfg(test)]
 mod tests;
 mod time;
@@ -34,9 +35,11 @@ pub enum Kind {
     PingPong,
     TapeEcho,
     DuckEcho,
+    ClimbEcho,
     Reverb,
     Shimmer,
     Freeze,
+    Grains,
     Gater,
     Tremolo,
     AutoPan,
@@ -44,10 +47,15 @@ pub enum Kind {
     Slicer,
     Reverse,
     Brake,
+    Backspin,
+    Bounce,
+    Stretch,
     Flanger,
     Phaser,
     Chorus,
     Rotary,
+    Vibrato,
+    Barber,
     Shifter,
     Pitch,
     RingMod,
@@ -63,7 +71,11 @@ pub enum Kind {
     Punch,
     Glue,
     Width,
+    Exciter,
+    SubOctave,
     Noise,
+    Riser,
+    Laser,
 }
 
 /// Lo que se ve de un efecto.
@@ -97,12 +109,13 @@ pub fn channel_name(kind: Option<Kind>) -> &'static str {
 
 impl Kind {
     /// Todos, por familias.
-    pub const FAMILIES: [(&'static str, &'static [Self]); 5] = [
-        ("Ecos", &[Self::Delay, Self::PingPong, Self::TapeEcho, Self::DuckEcho, Self::Reverb, Self::Shimmer, Self::Freeze]),
-        ("Ritmo", &[Self::Gater, Self::Tremolo, Self::AutoPan, Self::Roll, Self::Slicer, Self::Reverse, Self::Brake]),
-        ("Modulación", &[Self::Flanger, Self::Phaser, Self::Chorus, Self::Rotary, Self::Shifter, Self::Pitch, Self::RingMod]),
+    pub const FAMILIES: [(&'static str, &'static [Self]); 6] = [
+        ("Ecos", &[Self::Delay, Self::PingPong, Self::TapeEcho, Self::DuckEcho, Self::ClimbEcho, Self::Reverb, Self::Shimmer, Self::Freeze, Self::Grains]),
+        ("Ritmo", &[Self::Gater, Self::Tremolo, Self::AutoPan, Self::Roll, Self::Slicer, Self::Bounce, Self::Stretch, Self::Reverse, Self::Brake, Self::Backspin]),
+        ("Modulación", &[Self::Flanger, Self::Phaser, Self::Barber, Self::Chorus, Self::Rotary, Self::Vibrato, Self::Shifter, Self::Pitch, Self::RingMod]),
         ("Filtros", &[Self::Filter, Self::AutoFilter, Self::AutoWah, Self::Formant, Self::Resonator, Self::Telephone]),
-        ("Color", &[Self::LoFi, Self::Drive, Self::Folder, Self::Punch, Self::Glue, Self::Width, Self::Noise]),
+        ("Color", &[Self::LoFi, Self::Drive, Self::Folder, Self::Punch, Self::Glue, Self::Width, Self::Exciter]),
+        ("Añadidos", &[Self::Noise, Self::Riser, Self::Laser, Self::SubOctave]),
     ];
 
     pub fn all() -> impl Iterator<Item = Self> {
@@ -116,9 +129,11 @@ impl Kind {
             Self::PingPong => face("Ping Pong", "PING", ["TIME", "FEEDB", "TONE"], [0.8, 0.5, 0.7]),
             Self::TapeEcho => face("Tape Echo", "TAPE", ["TIME", "FEEDB", "WOW"], [0.8, 0.6, 0.5]),
             Self::DuckEcho => face("Duck Echo", "DUCKE", ["TIME", "FEEDB", "DUCK"], [0.5, 0.6, 1.0]),
+            Self::ClimbEcho => face("Climb Echo", "CLIMB", ["TIME", "FEEDB", "PITCH"], [0.5, 0.7, 0.79]),
             Self::Reverb => face("Reverb", "REVRB", ["SIZE", "DAMP", "LOCUT"], [0.5, 0.4, 0.3]),
             Self::Shimmer => face("Shimmer", "SHIMR", ["SIZE", "SHINE", "LOCUT"], [0.6, 0.6, 0.5]),
             Self::Freeze => face("Freeze", "FREEZ", ["SIZE", "DRIFT", "TONE"], [0.5, 0.3, 1.0]),
+            Self::Grains => face("Grains", "GRAIN", ["SIZE", "SPREAD", "PITCH"], [0.5, 0.6, 0.5]),
             Self::Gater => face("Gater", "GATER", ["RATE", "LENGTH", "DEPTH"], [0.5, 0.5, 1.0]),
             Self::Tremolo => face("Tremolo", "TREM", ["RATE", "DEPTH", "SHAPE"], [0.4, 0.8, 0.2]),
             Self::AutoPan => face("Auto Pan", "PAN", ["RATE", "DEPTH", "SHAPE"], [0.2, 1.0, 0.0]),
@@ -126,10 +141,15 @@ impl Kind {
             Self::Slicer => face("Slicer", "SLICE", ["ORDER", "SIZE", "LENGTH"], [0.3, 0.5, 1.0]),
             Self::Reverse => face("Reverse", "REVRS", ["SIZE", "DEPTH", "TONE"], [0.5, 1.0, 1.0]),
             Self::Brake => face("Brake", "BRAKE", ["TIME", "CURVE", "DEPTH"], [0.5, 0.4, 1.0]),
+            Self::Backspin => face("Backspin", "SPIN", ["TIME", "SPEED", "DEPTH"], [0.6, 0.6, 1.0]),
+            Self::Bounce => face("Bounce", "BOUNC", ["SIZE", "CURVE", "PITCH"], [0.2, 0.4, 0.5]),
+            Self::Stretch => face("Stretch", "STRCH", ["SLOW", "SIZE", "GRAIN"], [0.6, 0.4, 0.4]),
             Self::Flanger => face("Flanger", "FLNGR", ["RATE", "DEPTH", "FEEDB"], [0.6, 0.7, 0.5]),
             Self::Phaser => face("Phaser", "PHASR", ["RATE", "DEPTH", "FEEDB"], [0.4, 0.8, 0.5]),
             Self::Chorus => face("Chorus", "CHOR", ["RATE", "DEPTH", "WIDTH"], [0.35, 0.7, 1.0]),
             Self::Rotary => face("Rotary", "ROTRY", ["SPEED", "DEPTH", "DRIVE"], [0.8, 0.7, 0.3]),
+            Self::Vibrato => face("Vibrato", "VIBR", ["RATE", "DEPTH", "WOW"], [0.6, 0.6, 0.3]),
+            Self::Barber => face("Barber Pole", "BARBR", ["RATE", "DIR", "FEEDB"], [0.5, 1.0, 0.6]),
             Self::Shifter => face("Shifter", "SHIFT", ["SHIFT", "FEEDB", "WIDTH"], [0.65, 0.2, 0.0]),
             Self::Pitch => face("Pitch", "PITCH", ["PITCH", "GRAIN", "DEPTH"], [0.79, 0.5, 1.0]),
             Self::RingMod => face("Ring Mod", "RING", ["PITCH", "DEPTH", "WIDTH"], [0.5, 1.0, 0.0]),
@@ -145,6 +165,10 @@ impl Kind {
             Self::Punch => face("Punch", "PUNCH", ["ATTACK", "SUSTAIN", "LEVEL"], [0.7, 0.35, 0.5]),
             Self::Glue => face("Glue", "GLUE", ["AMOUNT", "RELEASE", "LEVEL"], [0.6, 0.4, 0.5]),
             Self::Width => face("Width", "WIDTH", ["WIDTH", "LOMONO", "DEPTH"], [0.85, 0.4, 1.0]),
+            Self::Exciter => face("Exciter", "EXCIT", ["FROM", "DRIVE", "LEVEL"], [0.4, 0.5, 0.6]),
+            Self::SubOctave => face("Sub Octave", "SUB", ["TUNE", "DRIVE", "LEVEL"], [0.4, 0.3, 0.6]),
+            Self::Riser => face("Riser", "RISER", ["LENGTH", "TONE", "LEVEL"], [0.6, 0.3, 0.7]),
+            Self::Laser => face("Laser", "LASER", ["RATE", "RANGE", "LEVEL"], [0.5, 0.6, 0.6]),
             Self::Noise => face("Noise", "NOISE", ["COLOR", "PULSE", "LEVEL"], [0.8, 0.0, 0.5]),
         }
     }
@@ -204,18 +228,32 @@ impl Kind {
             Self::Punch => ([k, 0.5 - 0.3 * k, 0.5], quick),
             Self::Glue => ([k, 0.4, 0.5], quick),
             Self::Width => ([0.5 + 0.5 * k, 0.4, 1.0], quick),
+            Self::ClimbEcho => ([0.5, 0.3 + 0.6 * k, 0.79], (k * 1.6).min(1.0)),
+            Self::Grains => ([0.5, k, 0.5], quick),
+            Self::Backspin => ([0.8 - 0.6 * k, 0.6, 1.0], sudden),
+            Self::Bounce => ([0.2, k, 0.5], sudden),
+            Self::Stretch => ([k, 0.4, 0.4], quick),
+            Self::Vibrato => ([0.6, k, 0.3], quick),
+            Self::Barber => ([0.5, 1.0, k * 0.9], quick),
+            Self::Exciter => ([0.4, k, 0.3 + 0.5 * k], quick),
+            Self::SubOctave => ([0.4, 0.3, k], 1.0),
+            Self::Riser => ([0.6, 0.3, k], 1.0),
+            Self::Laser => ([0.5, 0.6, k], 1.0),
         }
     }
 
     /// Añade algo al sonido en vez de transformarlo: al apagarlo, lo que quedaba
     /// sonando se extingue solo.
     fn is_send(self) -> bool {
-        matches!(self, Self::Delay | Self::PingPong | Self::TapeEcho | Self::DuckEcho | Self::Reverb | Self::Shimmer)
+        matches!(self, Self::Delay | Self::PingPong | Self::TapeEcho | Self::DuckEcho | Self::ClimbEcho | Self::Reverb | Self::Shimmer)
     }
 
     /// Al encenderlo necesita saber qué acaba de sonar.
     fn remembers(self) -> bool {
-        matches!(self, Self::Roll | Self::Slicer | Self::Reverse | Self::Freeze | Self::Brake)
+        matches!(
+            self,
+            Self::Roll | Self::Slicer | Self::Reverse | Self::Freeze | Self::Brake | Self::Backspin | Self::Bounce | Self::Stretch | Self::Grains
+        )
     }
 }
 
@@ -731,6 +769,17 @@ impl Slot {
             Kind::Punch => self.punch(sound, params),
             Kind::Width => self.width(sound, params),
             Kind::Glue => self.glue(sound, params),
+            Kind::ClimbEcho => self.climb_echo(sound, beat, params),
+            Kind::Grains => self.grains(sound, params),
+            Kind::Bounce => self.bounce(sound, beat, params),
+            Kind::Stretch => self.stretch(sound, beat, params),
+            Kind::Backspin => self.backspin(sound, beat, params),
+            Kind::Vibrato => self.vibrato(sound, params),
+            Kind::Barber => self.barber(sound, beat, params),
+            Kind::Exciter => self.exciter(sound, params),
+            Kind::SubOctave => self.sub_octave(sound, params),
+            Kind::Riser => self.riser(sound, beat, params),
+            Kind::Laser => self.laser(sound, beat, params),
         }
         if self.on.is_off()
             && (!send || self.wet.is_off())

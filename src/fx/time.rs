@@ -6,7 +6,7 @@ use super::{Beat, Grab, Slot, choose};
 use crate::dsp::Frame;
 
 /// Ecos en golpes que se pueden elegir.
-const TIMES: [f32; 6] = [0.125, 0.25, 0.375, 0.5, 0.75, 1.0];
+pub(super) const TIMES: [f32; 6] = [0.125, 0.25, 0.375, 0.5, 0.75, 1.0];
 
 /// Trozos que reordena Slicer: cuántos hacia atrás se lee en cada paso.
 const SLICES: [[u8; 16]; 8] = [
@@ -22,25 +22,26 @@ const SLICES: [[u8; 16]; 8] = [
 
 /// Ventana que, sumada a la misma desplazada media vuelta, da siempre 1.
 #[inline]
-fn window(phase: f32) -> f32 {
+pub(super) fn window(phase: f32) -> f32 {
     (PI * phase).sin().powi(2)
 }
 
 impl Slot {
     /// Lo que suena leyendo la memoria con dos cabezales que se relevan. `ratio` es la
-    /// velocidad de lectura y `length`, las muestras que recorre cada uno.
+    /// velocidad de lectura, `length`, las muestras que recorre cada uno, y `from`, desde cuántas
+    /// muestras atrás.
     #[inline]
-    fn heads(&mut self, ratio: f32, length: f32) -> Frame {
+    pub(super) fn heads(&mut self, ratio: f32, length: f32, from: f32) -> Frame {
         self.head = (self.head + (1.0 - ratio) / length).rem_euclid(1.0);
         let other = (self.head + 0.5).fract();
-        let (a, b) = (self.line.read(1.0 + self.head * length), self.line.read(1.0 + other * length));
+        let (a, b) = (self.line.read(from + self.head * length), self.line.read(from + other * length));
         let (g, h) = (window(self.head), window(other));
         [0, 1].map(|c| a[c] * g + b[c] * h)
     }
 
     /// Volumen de lo que suena: sube al momento y baja despacio.
     #[inline]
-    fn loud(&mut self, x: &Frame, fall: f32) -> f32 {
+    pub(super) fn loud(&mut self, x: &Frame, fall: f32) -> f32 {
         let peak = x[0].abs().max(x[1].abs());
         self.level = peak.max(self.level * fall);
         self.level
@@ -100,7 +101,7 @@ impl Slot {
             let high = self.tone.low(self.last, soft);
             let echo = self.room.process([0, 1].map(|c| x[c] * feed + (high[c] * b).tanh()), &gains, damp, cut);
             self.line.push(echo);
-            self.last = self.heads(2.0, length);
+            self.last = self.heads(2.0, length, 1.0);
             let wet = self.wet.next();
             *x = [0, 1].map(|c| x[c] + echo[c] * wet);
         }
@@ -216,7 +217,7 @@ impl Slot {
         let length = (0.03 + 0.09 * b) * self.rate;
         for x in sound {
             self.line.push(*x);
-            let y = if semitones == 0.0 { *x } else { self.heads(ratio, length) };
+            let y = if semitones == 0.0 { *x } else { self.heads(ratio, length, 1.0) };
             let depth = self.params[2].next();
             let y = [0, 1].map(|c| x[c] + (y[c] - x[c]) * depth);
             self.blend(x, y);

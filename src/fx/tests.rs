@@ -178,6 +178,98 @@ fn glue_acerca_lo_flojo_a_lo_fuerte_y_punch_marca_los_golpes() {
     assert!(punched > plain * 1.4, "{punched} frente a {plain}");
 }
 
+/// La frecuencia que más suena, entre unas cuantas.
+fn strongest(out: &[Frame], from: f64, to: f64, step: f64) -> f64 {
+    let count = ((to - from) / step) as usize;
+    (0..=count).map(|i| from + i as f64 * step).max_by(|a, b| level(out, 0, *a).total_cmp(&level(out, 0, *b))).unwrap()
+}
+
+#[test]
+fn climb_echo_sube_en_cada_vuelta_y_llega_a_tiempo() {
+    // Ecos de medio golpe, un cuarto de segundo, siete semitonos más agudos cada uno.
+    let burst = |n: usize| if n < at(0.12) { sine(400.0, 0.5)(n) } else { [0.0; 2] };
+    let out = run(Kind::ClimbEcho, [0.5, 0.9, 0.5 + 7.0 / 24.0], 3.0, 0, burst);
+    for turn in 1..=3 {
+        let start = 0.25 * turn as f32;
+        let hz = 400.0 * 2f64.powf(turn as f64 * 7.0 / 12.0);
+        let found = strongest(&out[at(start + 0.02)..at(start + 0.11)], 300.0, 1800.0, 10.0);
+        assert!((found / hz - 1.0).abs() < 0.05, "la vuelta {turn} suena a {found} Hz en vez de {hz}");
+        assert!(power(&out[at(start - 0.06)..at(start - 0.04)]) < power(&out[at(start + 0.04)..at(start + 0.06)]) * 0.5);
+    }
+}
+
+#[test]
+fn bounce_repite_cada_vez_mas_deprisa_y_stretch_conserva_el_tono() {
+    // Un golpe seco al principio de cada dos: los botes duran la mitad cada vez.
+    let click = |n: usize| if n % at(1.0) < 40 { [0.8; 2] } else { [0.0; 2] };
+    let out = run(Kind::Bounce, [0.0, 1.0, 0.5], 3.0, at(1.0), click);
+    for start in [0.5f32, 0.75, 0.875] {
+        let near = &out[at(2.0 + start - 0.004)..at(2.0 + start + 0.004)];
+        assert!(near.iter().any(|x| x[0] > 0.3), "no bota a los {start} s");
+    }
+    assert!(power(&out[at(2.55)..at(2.7)]) < 1e-3);
+
+    // A la mitad de velocidad, la nota es la misma, pero cada cambio llega tarde.
+    let notes = |n: usize| sine([400.0, 700.0][n / at(0.25) % 2], 0.5)(n);
+    let out = run(Kind::Stretch, [0.5 / 0.85, 0.3, 0.2], 4.0, at(1.0), notes);
+    for (from, to, hz) in [(2.05, 2.45, 400.0), (2.6, 2.95, 700.0)] {
+        let found = strongest(&out[at(from)..at(to)], 200.0, 900.0, 10.0);
+        assert!((found - hz).abs() <= 20.0, "entre {from} y {to} s suenan {found} Hz en vez de {hz}");
+    }
+}
+
+#[test]
+fn backspin_vuelve_atras_y_se_para() {
+    // La nota sube sin parar: al ir hacia atrás, baja.
+    let climb = |n: usize| {
+        let t = n as f64 / RATE as f64;
+        [0.5 * (std::f64::consts::TAU * (300.0 * t + 100.0 * t * t)).sin() as f32; 2]
+    };
+    let out = run(Kind::Backspin, [0.4, 0.0, 1.0], 3.0, at(1.0), climb);
+    let [early, later] = [(1.02, 1.07), (1.2, 1.25)].map(|(a, b)| strongest(&out[at(a)..at(b)], 60.0, 900.0, 10.0));
+    assert!(early > later * 1.2, "{early} y luego {later}");
+    assert!(power(&out[at(2.1)..]) < 1e-4);
+}
+
+#[test]
+fn barber_no_deja_de_subir_y_vibrato_tiembla_sin_desafinar() {
+    let noise = |n: usize| [((n * 7919) % 1000) as f32 / 1000.0 - 0.5; 2];
+    let out = run(Kind::Barber, [0.9, 1.0, 0.0], 5.0, 0, noise);
+    // Dos vueltas seguidas suenan igual: no se nota dónde empieza.
+    let [a, b] = [(1.0, 2.0), (3.0, 4.0)].map(|(a, b)| power(&out[at(a)..at(b)]));
+    assert!((a / b - 1.0).abs() < 0.05, "{a} y {b}");
+
+    let out = run(Kind::Vibrato, [0.6, 0.0, 0.0], 2.0, 0, sine(500.0, 0.5));
+    assert!((level(&out[at(1.0)..], 0, 500.0) - 0.5).abs() < 0.01);
+    let out = run(Kind::Vibrato, [0.6, 1.0, 0.0], 2.0, 0, sine(500.0, 0.5));
+    assert!(level(&out[at(1.0)..], 0, 500.0) < 0.45);
+    assert!((power(&out[at(1.0)..]) - 0.354).abs() < 0.01);
+}
+
+#[test]
+fn los_que_anaden_sonido_siguen_a_la_musica() {
+    // Una octava por debajo, y nada si no hay graves.
+    let out = run(Kind::SubOctave, [0.5, 0.0, 0.8], 2.0, 0, sine(90.0, 0.4));
+    assert!(level(&out[at(1.0)..], 0, 45.0) > 0.1, "{}", level(&out[at(1.0)..], 0, 45.0));
+    let out = run(Kind::SubOctave, [0.5, 0.0, 0.8], 2.0, 0, sine(2000.0, 0.4));
+    assert!(level(&out[at(1.0)..], 0, 1000.0) < 0.01);
+
+    // Exciter añade agudos que no estaban.
+    let out = run(Kind::Exciter, [0.4, 0.5, 0.8], 1.0, 0, sine(4000.0, 0.3));
+    let new = [8000.0, 12_000.0].map(|hz| level(&out[at(0.5)..], 0, hz));
+    assert!(new.iter().any(|v| *v > 0.01), "{new:?}");
+
+    // Riser crece hasta el compás, y sin música calla, como Laser.
+    let out = run(Kind::Riser, [0.99, 0.0, 1.0], 4.0, 0, sine(60.0, 0.4));
+    let above = |a: f32, b: f32| level(&out[at(a)..at(b)], 0, 3000.0).max(power(&out[at(a)..at(b)]) - 0.283);
+    assert!(above(3.6, 3.95) > above(2.1, 2.5) * 2.0, "{} y {}", above(3.6, 3.95), above(2.1, 2.5));
+    for kind in [Kind::Riser, Kind::Laser] {
+        let brief = |n: usize| if n < at(1.0) { sine(60.0, 0.4)(n) } else { [0.0; 2] };
+        let out = run(kind, [0.5, 0.5, 1.0], 8.0, 0, brief);
+        assert!(power(&out[at(7.0)..]) < 1e-4, "{kind:?}: {}", power(&out[at(7.0)..]));
+    }
+}
+
 #[test]
 #[ignore = "medición, no comprobación"]
 fn lo_que_gasta_cada_efecto() {

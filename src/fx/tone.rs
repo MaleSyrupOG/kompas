@@ -290,8 +290,68 @@ impl Slot {
         }
     }
 
+    /// El tono tiembla, como en una cinta gastada.
+    pub(super) fn vibrato(&mut self, sound: &mut [Frame], [a, _, c]: [f32; 3]) {
+        let hz = 0.4 * 20f32.powf(a);
+        // Cuanto más deprisa, menos recorrido hace falta para el mismo temblor.
+        let reach = 0.0045 / hz.sqrt() * self.rate;
+        let slow = self.ease(0.15);
+        for x in sound {
+            self.line.push(*x);
+            self.hold = (self.hold + hz / self.rate).fract();
+            // Un paseo al azar, muy suave, para que no suene a máquina.
+            self.level += (self.random() * 40.0 - self.level) * slow;
+            self.glide += (self.level - self.glide) * slow;
+            let depth = self.params[1].next();
+            let turn = 0.5 + 0.5 * (TAU * self.hold).sin() * (1.0 - 0.5 * c) + 0.25 * c * self.glide.clamp(-1.0, 1.0);
+            let y = self.line.read(1.0 + depth * reach * turn);
+            self.blend(x, y);
+        }
+    }
+
+    /// Un barrido que parece subir o bajar sin acabar nunca.
+    pub(super) fn barber(&mut self, sound: &mut [Frame], beat: Beat, [a, b, _]: [f32; 3]) {
+        const TAPS: usize = 4;
+        let beats = choose([32.0, 16.0, 8.0, 4.0, 2.0], a);
+        let up = b >= 0.5;
+        for (i, x) in sound.iter_mut().enumerate() {
+            let mut heard = [0.0; 2];
+            for tap in 0..TAPS {
+                let phase = (beat.phase(i, beats) + tap as f32 / TAPS as f32).fract();
+                let turn = if up { 1.0 - phase } else { phase };
+                // Cada uno entra y sale en silencio, así que no se oye por dónde vuelve a empezar.
+                let g = (PI * phase).sin().powi(2) * 2.0 / TAPS as f32;
+                let old = self.line.read(0.0004 * 22f32.powf(turn) * self.rate + 1.0);
+                heard = [0, 1].map(|c| heard[c] + old[c] * g);
+            }
+            let back = self.params[2].next() * 0.8;
+            self.line.push([0, 1].map(|c| x[c] + heard[c] * back));
+            let y = [0, 1].map(|c| (x[c] + heard[c]) * 0.7);
+            self.blend(x, y);
+        }
+    }
+
+    /// Añade brillo: agudos nuevos, hechos con los que ya había.
+    pub(super) fn exciter(&mut self, sound: &mut [Frame], [a, b, _]: [f32; 3]) {
+        let hz = 900.0 * 7f32.powf(a);
+        // Los armónicos salen de más abajo, así que también brilla lo que apenas tiene agudos.
+        let (from, to) = (self.tangent(hz * 0.25), self.tangent(hz));
+        self.bands[0].tune(from, 0.7);
+        self.bands[1].tune(to, 0.7);
+        let gain = 2.0 + 30.0 * b * b;
+        for x in sound {
+            let (_, high) = self.bands[0].process(*x);
+            // Doblar un poco más un lado que el otro da armónicos pares, que suenan más dulces.
+            let bent = high.map(|v| (v * gain + 0.3).tanh() - 0.291_312_6);
+            let (_, new) = self.bands[1].process(bent.map(|v| v / gain.powf(0.5)));
+            let level = self.params[2].next() * 1.2;
+            let y = [0, 1].map(|c| x[c] + new[c] * level);
+            self.blend(x, y);
+        }
+    }
+
     /// Tangente que piden los filtros para cortar en esa frecuencia.
-    fn tangent(&self, hz: f32) -> f32 {
+    pub(super) fn tangent(&self, hz: f32) -> f32 {
         (PI * (hz / self.rate).min(0.45)).tan()
     }
 }
