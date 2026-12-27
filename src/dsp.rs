@@ -26,9 +26,13 @@ pub enum FilterKind {
 impl Biquad {
     /// Filtro Butterworth (Q = 1/√2) a la frecuencia dada.
     pub fn new(kind: FilterKind, freq: f64, sample_rate: f64) -> Self {
+        Self::with_q(kind, freq, sample_rate, FRAC_1_SQRT_2)
+    }
+
+    pub fn with_q(kind: FilterKind, freq: f64, sample_rate: f64, q: f64) -> Self {
         let w = 2.0 * PI * (freq / sample_rate).min(0.49);
         let (sin, cos) = w.sin_cos();
-        let alpha = sin / (2.0 * FRAC_1_SQRT_2);
+        let alpha = sin / (2.0 * q);
         let (b0, b1, b2) = match kind {
             FilterKind::LowPass => ((1.0 - cos) / 2.0, 1.0 - cos, (1.0 - cos) / 2.0),
             FilterKind::HighPass => ((1.0 + cos) / 2.0, -(1.0 + cos), (1.0 + cos) / 2.0),
@@ -74,69 +78,6 @@ impl Biquad {
 
     pub fn reset(&mut self) {
         self.z = [[0.0; 2]; 2];
-    }
-}
-
-/// Ecualizador de tres bandas que separa la señal con cruces Linkwitz-Riley de
-/// cuarto orden. Con las tres bandas a 1 la respuesta es plana, y a 0 la banda
-/// desaparece por completo.
-#[derive(Clone, Copy)]
-pub struct Eq3 {
-    low: [Biquad; 2],
-    rest: [Biquad; 2],
-    mid: [Biquad; 2],
-    high: [Biquad; 2],
-    low_phase: Biquad,
-}
-
-impl Eq3 {
-    pub const LOW_HZ: f64 = 220.0;
-    pub const HIGH_HZ: f64 = 2600.0;
-
-    pub fn new(sample_rate: f64) -> Self {
-        use FilterKind::*;
-        let f = |kind, hz| Biquad::new(kind, hz, sample_rate);
-        Self {
-            low: [f(LowPass, Self::LOW_HZ); 2],
-            rest: [f(HighPass, Self::LOW_HZ); 2],
-            mid: [f(LowPass, Self::HIGH_HZ); 2],
-            high: [f(HighPass, Self::HIGH_HZ); 2],
-            // Iguala la fase de los graves con la que añade el segundo cruce.
-            low_phase: f(AllPass, Self::HIGH_HZ),
-        }
-    }
-
-    /// Devuelve las bandas `[graves, medios, agudos]` por separado.
-    #[inline]
-    pub fn split(&mut self, x: Frame) -> [[f64; 2]; 3] {
-        let x = [x[0] as f64, x[1] as f64];
-        let run = |f: &mut [Biquad; 2], x| {
-            let y = f[0].process(x);
-            f[1].process(y)
-        };
-        let low = run(&mut self.low, x);
-        let low = self.low_phase.process(low);
-        let rest = run(&mut self.rest, x);
-        let mid = run(&mut self.mid, rest);
-        let high = run(&mut self.high, rest);
-        [low, mid, high]
-    }
-
-    fn filters(&mut self) -> impl Iterator<Item = &mut Biquad> {
-        self.low
-            .iter_mut()
-            .chain(&mut self.rest)
-            .chain(&mut self.mid)
-            .chain(&mut self.high)
-            .chain(std::iter::once(&mut self.low_phase))
-    }
-
-    pub fn flush(&mut self) {
-        self.filters().for_each(Biquad::flush);
-    }
-
-    pub fn reset(&mut self) {
-        self.filters().for_each(Biquad::reset);
     }
 }
 
@@ -198,6 +139,10 @@ impl Svf {
         self.a = [a1, g * a1, g * g * a1];
     }
 
+    pub fn reset(&mut self) {
+        self.z = [[0.0; 2]; 2];
+    }
+
     /// Devuelve lo que queda por debajo y por encima de la frecuencia de corte.
     #[inline]
     pub fn process(&mut self, x: Frame) -> (Frame, Frame) {
@@ -211,68 +156,6 @@ impl Svf {
             (low[ch], high[ch]) = (v2, x[ch] - self.k * v1 - v2);
         }
         (low, high)
-    }
-}
-
-/// Filtro de un solo mando: del centro a la izquierda quita agudos; a la derecha,
-/// graves. En el centro o apagado no toca la señal.
-#[derive(Clone, Copy)]
-pub struct Sweep {
-    /// De -1 a 1.
-    pub amount: Smooth,
-    /// 1 activado, 0 apagado.
-    pub on: Smooth,
-    stages: [Svf; 2],
-    rate: f32,
-    until_tune: u32,
-}
-
-impl Sweep {
-    /// Un poco de resonancia para que se note el corte.
-    const Q: [f32; 2] = [0.6, 1.9];
-
-    pub fn new(sample_rate: f32) -> Self {
-        Self {
-            amount: Smooth::new(0.0, sample_rate),
-            on: Smooth::new(0.0, sample_rate),
-            stages: [Svf::default(); 2],
-            rate: sample_rate,
-            until_tune: 0,
-        }
-    }
-
-    pub fn set_sample_rate(&mut self, sample_rate: f32) {
-        let (amount, on) = (self.amount.target, self.on.target);
-        *self = Self::new(sample_rate);
-        self.amount = Smooth::new(amount, sample_rate);
-        self.on = Smooth::new(on, sample_rate);
-    }
-
-    #[inline]
-    pub fn process(&mut self, x: Frame) -> Frame {
-        let amount = self.amount.next();
-        let wet = self.on.next() * ((amount.abs() - 0.01) / 0.05).clamp(0.0, 1.0);
-        if wet <= 0.0 {
-            self.until_tune = 0;
-            self.stages.iter_mut().for_each(|s| s.z = [[0.0; 2]; 2]);
-            return x;
-        }
-        if self.until_tune == 0 {
-            self.until_tune = 16;
-            let reach = amount.abs();
-            let hz = if amount < 0.0 { 20_000.0 * 0.003f32.powf(reach) } else { 20.0 * 450f32.powf(reach) };
-            let g = (std::f32::consts::PI * (hz / self.rate).min(0.45)).tan();
-            for (stage, q) in self.stages.iter_mut().zip(Self::Q) {
-                stage.tune(g, q);
-            }
-        }
-        self.until_tune -= 1;
-        let mut y = x;
-        for stage in &mut self.stages {
-            let (low, high) = stage.process(y);
-            y = if amount < 0.0 { low } else { high };
-        }
-        [0, 1].map(|c| x[c] + (y[c] - x[c]) * wet)
     }
 }
 

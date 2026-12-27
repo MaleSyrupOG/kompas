@@ -445,7 +445,7 @@ impl App {
                 self.grid_deck = deck;
             }
             SnapCue if first => self.toggle_snap(),
-            Kill(band) if first => self.toggle_kill(deck, band),
+            Kill(band) if first => self.kill_key(deck, band),
             Listen if first => self.toggle_listen(deck),
             Back | Forward if hits > 0 => {
                 let sign = if action == Forward { 1 } else { -1 };

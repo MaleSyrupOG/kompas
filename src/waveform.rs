@@ -1,6 +1,6 @@
 //! Resumen de la pista para dibujarla: pico y energía por bandas cada pocas muestras.
 
-use crate::dsp::Eq3;
+use crate::eq::{BANDS, Eq, EqModel};
 
 /// Muestras de audio que resume cada columna.
 pub const BIN: usize = 256;
@@ -34,18 +34,18 @@ pub struct Waveform {
 
 /// Resume el sonido por trozos seguidos.
 pub struct Painter {
-    eq: Eq3,
+    eq: Eq,
 }
 
 impl Painter {
     pub fn new(sample_rate: u32) -> Self {
-        Self { eq: Eq3::new(sample_rate as f64) }
+        Self { eq: Eq::new(EqModel::Total, sample_rate as f64) }
     }
 
     /// Resume el siguiente trozo.
     pub fn column(&mut self, samples: &[[i16; 2]]) -> Column {
         let mut peak = 0.0f32;
-        let mut bands = [0.0f64; 3];
+        let mut bands = [0.0f64; BANDS];
         for s in samples {
             let x = [s[0] as f32 / 32768.0, s[1] as f32 / 32768.0];
             peak = peak.max(x[0].abs()).max(x[1].abs());

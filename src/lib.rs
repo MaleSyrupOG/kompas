@@ -8,6 +8,8 @@ pub mod controls;
 pub mod drums;
 pub mod dsp;
 pub mod engine;
+pub mod eq;
+pub mod filter;
 pub mod fx;
 pub mod grid;
 pub mod kits;

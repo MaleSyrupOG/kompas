@@ -4,8 +4,9 @@
 use std::sync::Arc;
 
 use crate::{
-    dsp::{Frame, Interpolator, Smooth, Sweep},
+    dsp::{Frame, Interpolator, Smooth},
     engine::SLICE,
+    filter::{FilterModel, Sweep},
     fx::Beat,
     parts::{Lanes, WHOLE},
     reader::{Mode, PLAIN, Reader, Region, SHORTEST, STRETCH_RANGE, Song, Start},
@@ -433,6 +434,7 @@ impl Remix {
     pub fn at_rate(self, rate: f32) -> Self {
         let mut new = Self { quantum: self.quantum, ..Self::new(rate) };
         for (new, old) in new.columns.iter_mut().zip(self.columns) {
+            new.filter = old.filter.at_rate(rate);
             new.set(old.controls);
             new.gain.target = old.gain.target;
             new.reader.position = old.reader.position;
@@ -455,6 +457,10 @@ impl Remix {
     /// Alguna columna se oye en los auriculares por su cuenta.
     pub fn monitored(&self) -> bool {
         self.monitored
+    }
+
+    pub fn choose_filter(&mut self, model: FilterModel) {
+        self.columns.iter_mut().for_each(|c| c.filter.choose(model));
     }
 
     pub fn control(&mut self, column: usize, controls: ColumnControls) {

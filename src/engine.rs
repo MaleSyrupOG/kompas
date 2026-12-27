@@ -13,7 +13,9 @@ use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::{
     drums::{DrumControls, Player, STEPS},
-    dsp::{Eq3, Frame, Interpolator, Limiter, Maximizer, Smooth},
+    dsp::{Frame, Interpolator, Limiter, Maximizer, Smooth},
+    eq::{BANDS, Eq, EqModel},
+    filter::FilterModel,
     fx::{self, Beat, Channel, Kind, UNITS, Unit, UnitControls},
     grid::Grid,
     parts::{Lanes, PartControls, Parts},
@@ -45,12 +47,7 @@ pub enum Output {
     Split,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Band {
-    Low,
-    Mid,
-    High,
-}
+pub use crate::eq::Band;
 
 /// Órdenes para el motor. `deck` va de 0 a 3 (A, B, C, D).
 pub enum Command {
@@ -125,6 +122,11 @@ pub enum Command {
     Nudge { deck: usize, amount: f64 },
     Gain { deck: usize, gain: f32 },
     Eq { deck: usize, band: Band, gain: f32 },
+    /// Modelo de ecualizador de todos los canales. Cada uno tiene su recorrido: hay que
+    /// mandar otra vez las ganancias.
+    EqModel(EqModel),
+    /// Modelo de todos los filtros de un mando.
+    FilterModel(FilterModel),
     /// De -1 (solo graves) a 1 (solo agudos). En 0 no filtra.
     Filter { deck: usize, amount: f32 },
     FilterOn { deck: usize, on: bool },
@@ -340,8 +342,8 @@ struct Deck {
     speed: f64,
     /// Muestras de pista por cada muestra de la tarjeta, a velocidad normal.
     ratio: f64,
-    eq: Eq3,
-    bands: [Smooth; 3],
+    eq: Eq,
+    bands: [Smooth; BANDS],
     channel: Channel,
     units: [Unit; UNITS],
     /// Cuánto le afecta el DUCK de cada unidad.
@@ -361,7 +363,7 @@ struct Deck {
     /// Lo que va a los auriculares aunque el canal no los tenga encendidos.
     cued: [Frame; SLICE],
     /// Ecualizador de lo que va a los efectos.
-    sent_eq: Eq3,
+    sent_eq: Eq,
 }
 
 /// Lo que tarda de sobra en apagarse el ecualizador.
@@ -400,8 +402,8 @@ impl Deck {
             phase: 0.0,
             speed: 1.0,
             ratio: 1.0,
-            eq: Eq3::new(rate as f64),
-            bands: [Smooth::new(1.0, rate); 3],
+            eq: Eq::new(EqModel::default(), rate as f64),
+            bands: [Smooth::new(1.0, rate); BANDS],
             channel: Channel::new(rate),
             units: std::array::from_fn(|_| Unit::new(rate)),
             ducked: [Smooth::new(0.0, rate); UNITS],
@@ -415,7 +417,7 @@ impl Deck {
             buffer: [[0.0; 2]; SLICE],
             sent: [[0.0; 2]; SLICE],
             cued: [[0.0; 2]; SLICE],
-            sent_eq: Eq3::new(rate as f64),
+            sent_eq: Eq::new(EqModel::default(), rate as f64),
         }
     }
 
@@ -861,6 +863,7 @@ pub struct Engine {
     limiter: Maximizer,
     tape: Option<Tape>,
     monitor_limiter: Limiter,
+    eq_model: EqModel,
     units: [UnitControls; UNITS],
     drums: [Player; UNITS],
     /// Golpe por el que van las cajas de ritmos, y golpes por segundo. Si no suena
@@ -907,6 +910,7 @@ impl Engine {
             limiter: Maximizer::new(rate),
             tape: None,
             monitor_limiter: Limiter::new(rate),
+            eq_model: EqModel::default(),
             units: fx::FIRST.map(UnitControls::new),
             drums: std::array::from_fn(|_| Player::new(rate)),
             drum_beat: 0.0,
@@ -954,7 +958,7 @@ impl Engine {
                 deck.ratio = units / self.rate;
             }
             deck.set_position(position);
-            deck.eq = Eq3::new(self.rate);
+            deck.eq = Eq::new(self.eq_model, self.rate);
             deck.sent_eq = deck.eq;
             deck.channel = deck.channel.at_rate(rate);
             let assigned = deck.units.each_ref().map(Unit::assigned);
@@ -1379,6 +1383,20 @@ impl Engine {
             Command::Eq { deck, band, gain } => {
                 self.decks[deck].bands[band as usize].target = gain;
             }
+            Command::EqModel(model) => {
+                self.eq_model = model;
+                for deck in &mut self.decks {
+                    deck.eq.choose(model);
+                    deck.sent_eq.choose(model);
+                }
+            }
+            Command::FilterModel(model) => {
+                for deck in &mut self.decks {
+                    deck.channel.choose_filter(model);
+                    deck.parts.choose_filter(model);
+                    deck.remix.choose_filter(model);
+                }
+            }
             Command::Filter { deck, amount } => self.decks[deck].channel.turn(amount),
             Command::FilterOn { deck, on } => self.decks[deck].channel.switch(on),
             Command::ChannelFx { deck, kind } => self.decks[deck].channel.choose(kind),
@@ -1528,14 +1546,8 @@ impl Engine {
             }
             for n in 0..count {
                 let gain = deck.gain.next();
-                let gains = [deck.bands[0].next(), deck.bands[1].next(), deck.bands[2].next()];
-                let shape = |eq: &mut Eq3, x: Frame| {
-                    let bands = eq.split(x);
-                    [0, 1].map(|ch| {
-                        let eq: f64 = bands.iter().zip(gains).map(|(b, g)| b[ch] * g as f64).sum();
-                        eq as f32 * gain
-                    })
-                };
+                let gains = deck.bands.each_mut().map(Smooth::next);
+                let shape = |eq: &mut Eq, x: Frame| eq.process(x, &gains).map(|v| v as f32 * gain);
                 if audible {
                     sound[n] = shape(&mut deck.eq, deck.buffer[n]);
                 }

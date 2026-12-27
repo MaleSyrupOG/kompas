@@ -103,25 +103,34 @@ pub struct Lit<'a> {
 
 /// Devuelve si se ha movido el mando y si se ha pulsado la luz.
 pub fn lit_knob(ui: &mut Ui, rect: Rect, v: &mut f32, light: Lit) -> (bool, bool) {
-    let (dial, name) = rect.split_top_bottom_at_y(rect.bottom() - 14.0);
+    // Sin altura para poner el nombre debajo, va al lado.
+    let beside = rect.height() < 32.0;
+    let (dial, name) = if beside {
+        rect.split_left_right_at_x(rect.left() + 22.0)
+    } else {
+        rect.split_top_bottom_at_y(rect.bottom() - 14.0)
+    };
     let ring = if light.lit { light.color } else { DIM };
-    let (moved, _) = knob(ui, dial, v, 0.5, ring);
+    let (moved, _) = knob(ui, if beside { dial.expand(1.0) } else { dial }, v, 0.5, ring);
     let toggle = ui.allocate_rect(name, Sense::click());
     let hot = toggle.hovered();
-    lamp(ui.painter(), name, light.lit, hot, light.color);
-    ui.painter().text(
-        pos2(name.center().x - 4.0, name.center().y),
-        Align2::CENTER_CENTER,
-        light.label,
-        font(10.5),
-        if hot { TEXT } else { DIM },
-    );
+    let (at, align, size) = if beside {
+        (name.left_center() + vec2(1.0, 0.0), Align2::LEFT_CENTER, 9.5)
+    } else {
+        (name.center() - vec2(4.0, 0.0), Align2::CENTER_CENTER, 10.5)
+    };
+    let bulb = if beside { name.right_center() - vec2(5.0, 0.0) } else { beside_name(name) };
+    lamp(ui.painter(), bulb, light.lit, hot, light.color);
+    ui.painter().text(at, align, light.label, font(size), if hot { TEXT } else { DIM });
     (moved, toggle.on_hover_text(light.help).clicked())
 }
 
-/// Luz a la derecha del nombre de un mando.
-fn lamp(painter: &Painter, name: Rect, lit: bool, hot: bool, color: Color32) {
-    let at = pos2(name.center().x + 20.0, name.center().y);
+/// Sitio de la luz, a la derecha del nombre de un mando.
+fn beside_name(name: Rect) -> Pos2 {
+    name.center() + vec2(20.0, 0.0)
+}
+
+fn lamp(painter: &Painter, at: Pos2, lit: bool, hot: bool, color: Color32) {
     painter.circle_filled(at, 3.5, if lit { color } else if hot { DIM } else { LINE });
 }
 
@@ -133,7 +142,7 @@ pub fn menu_knob(ui: &mut Ui, rect: Rect, v: &mut f32, light: Lit) -> (bool, boo
     let label = Rect::from_center_size(pos2(name.center().x - 4.0, name.center().y), vec2(38.0, 14.0));
     let menu = button(ui, label, light.label, false, TEXT);
     let toggle = ui.allocate_rect(name.with_min_x(label.right()).expand2(vec2(2.0, 1.0)), Sense::click());
-    lamp(ui.painter(), name, light.lit, toggle.hovered(), light.color);
+    lamp(ui.painter(), beside_name(name), light.lit, toggle.hovered(), light.color);
     (moved, toggle.on_hover_text(light.help).clicked(), menu)
 }
 

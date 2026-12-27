@@ -1,7 +1,8 @@
 //! Mandos de las cuatro partes de una canción: volumen, silencio, filtro y envío a efectos.
 
 use crate::{
-    dsp::{Frame, Smooth, Sweep},
+    dsp::{Frame, Smooth},
+    filter::{FilterModel, Sweep},
     stems::PARTS,
 };
 
@@ -74,8 +75,7 @@ impl Parts {
         for (new, old) in other.parts.iter_mut().zip(&self.parts) {
             new.volume = Smooth::new(old.volume.target, rate);
             new.send = Smooth::new(old.send.target, rate);
-            new.filter = old.filter;
-            new.filter.set_sample_rate(rate);
+            new.filter = old.filter.at_rate(rate);
         }
         other
     }
@@ -86,6 +86,10 @@ impl Parts {
         part.send.target = if controls.send_on { controls.send } else { 0.0 };
         part.filter.amount.target = controls.filter.clamp(-1.0, 1.0);
         part.filter.on.target = if controls.filter_on { 1.0 } else { 0.0 };
+    }
+
+    pub fn choose_filter(&mut self, model: FilterModel) {
+        self.parts.iter_mut().for_each(|p| p.filter.choose(model));
     }
 
     /// Hace falta leer las partes por separado. Con todos los mandos en su sitio se lee la
