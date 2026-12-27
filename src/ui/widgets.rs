@@ -412,12 +412,16 @@ pub fn rename(ui: &mut Ui, id: Id, place: Option<Rect>, name: &mut String, fresh
         Some(rect) => ui.put(rect, edit),
         None => ui.add(edit),
     };
-    if std::mem::take(fresh) {
-        response.request_focus();
-        // Con todo elegido, lo que se escriba sustituye al nombre de antes.
+    let fresh = std::mem::take(fresh);
+    if fresh || response.double_clicked() {
+        // Con todo elegido, lo que se escriba sustituye al nombre de antes. Quien abre el
+        // cuadro con un doble clic da el segundo ya dentro.
         let mut state = TextEditState::load(ui.ctx(), id).unwrap_or_default();
         state.cursor.set_char_range(Some(CCursorRange::two(CCursor::default(), CCursor::new(name.chars().count()))));
         state.store(ui.ctx(), id);
+    }
+    if fresh {
+        response.request_focus();
         return None;
     }
     let done = response.lost_focus() || !response.has_focus();

@@ -16,6 +16,7 @@ Mezclador de DJ de escritorio para Windows 11, nativo y ligero, con hasta cuatro
 - Formas de onda coloreadas por frecuencia: dentro de cada plato, o juntas una sobre otra para comparar los golpes.
 - Por canal: ganancia, que puede igualar sola el volumen de todas las pistas, filtro de un mando, ecualizador de tres bandas que puede eliminarlas del todo, volumen, medidor y lado del crossfader.
 - Stems: separa cualquier canción en batería, bajo, voz y lo demás, sin conexión y sin preparar nada antes. Cada parte tiene su onda, volumen, filtro y envío a efectos, y se puede callar o dejar sola.
+- Platos de remezcla: cualquier plato puede lanzar bucles y sonidos cortos en lugar de una pista, 64 repartidos en cuatro columnas, siempre a tiempo con la mezcla. Se capturan de otro plato con un clic o se traen de un archivo.
 - Dos unidades de efectos que se asignan a cada canal, con 13 efectos al compás de la mezcla. Cada unidad lleva tres efectos a la vez, o uno con tres mandos.
 - Cada unidad puede ser también una batería de 16 pasos, a tiempo con la mezcla, con seis kits propios. DUCK baja la pista en cada golpe.
 - El filtro de cada canal puede llevar un efecto detrás del mismo mando: Reverb, Delay, Noise, Gater, Flanger, Phaser o Lo-Fi.
@@ -79,6 +80,22 @@ Los auriculares Bluetooth llegan con retraso, así que para comparar golpes conv
 
 Cada canción se separa una sola vez. El resultado se guarda en `%LOCALAPPDATA%\kompas\stems` y aparece solo la próxima vez que la cargas. Ocupa unos 10 MB por minuto de música. Para tener varias preparadas, haz clic con el botón derecho sobre ellas en la lista y elige "Separar sus stems". Las canciones de más de 20 minutos no se separan.
 
+## Platos de remezcla
+
+Un plato de remezcla no lleva una pista, sino celdas con bucles y sonidos cortos. Tiene cuatro columnas, y en cada una suena una celda a la vez.
+
+1. Pulsa la letra de un plato (A, B, C o D) y elige "Plato de remezcla". Así también vuelve a ser de pista.
+2. Pon una canción en otro plato y pulsa una celda libre. Kompas copia en ella el bucle que tenga ese plato o, si no tiene, los golpes que duraría. Si allí hay stems con alguna parte callada, captura solo lo que se oye. El botón DE elige de qué plato se captura.
+3. También puedes arrastrar a una celda una canción de la lista o el título de otro plato, o elegir un archivo con el botón derecho. Lo que dura menos de 40 segundos se repite, salvo los golpes sueltos. Las canciones enteras suenan una vez. Se cambia en la fila de abajo.
+4. Pulsa una celda para lanzarla. Entra en el siguiente golpe, o cada cuantos golpes diga QUANT; si pulsas el número de QUANT, entra al momento. Volver a pulsarla la empieza de nuevo.
+5. Pulsa la onda de una columna para silenciarla y otra vez para que vuelva. STOP para las cuatro.
+
+Los mandos de cada columna son el volumen y el filtro. Los botones conservan el tono, pasan la columna por los efectos del plato, la llevan a los auriculares y, con P, hacen que los sonidos no empiecen por el principio, sino por donde irían.
+
+La fila de abajo es para la celda elegida: repetirse o sonar una vez, sonar solo mientras se mantiene pulsada (GATE), hacia atrás (REV), seguir el tempo de la mezcla (SYNC), tono, ganancia, BPM y principio. Con el botón derecho se cambia su nombre, se copia, se pega o se borra.
+
+El conjunto se guarda solo en la carpeta `Kompas\Remezclas`, dentro de tu carpeta de música, con sus sonidos en FLAC. Aparece en "Remezclas", a la izquierda de las canciones: arrástralo a un plato para abrirlo.
+
 ## Batería
 
 1. Pulsa el número de una unidad, arriba a la izquierda o a la derecha, y elige "Batería".
@@ -115,6 +132,11 @@ Estas son las teclas de fábrica. Para cambiar una, abre la ventana con F12, haz
 | N | SNAP: fijar puntos y bucles en el golpe más cercano |
 | Ins | Separar los stems del plato activo, y luego mostrarlos u ocultarlos |
 | Inicio, RePág, Fin, AvPág | Callar la batería, el bajo, los otros o la voz (con Mayús, dejarla sola) |
+| 5, 6, 7, 8, 9, 0 y las dos teclas siguientes, en un plato de remezcla | Lanzar una celda, o capturar en ella si está libre (con Mayús, callar su columna) |
+| J, K, en un plato de remezcla | Pasar a las celdas de arriba o de abajo |
+| P, en un plato de remezcla | Callar las cuatro columnas |
+| Inicio, RePág, Fin, AvPág, en un plato de remezcla | Silenciar una columna (con Mayús, dejarla sola) |
+| M, coma y punto, en un plato de remezcla | Entrar a tiempo o al momento, y cada cuántos golpes |
 | D, F, G | Quitar graves, medios o agudos |
 | V, B | Bajar o subir el volumen del canal |
 | H | Escuchar el canal en los auriculares |
@@ -149,7 +171,9 @@ Se compila a código nativo y no tiene recolector de basura, así que nada detie
 | `src/stems.rs`, `src/parts.rs` | Las cuatro partes de una canción y sus mandos |
 | `src/stems/` | Separación: la red neuronal, el taller que trabaja en segundo plano y el guardado en FLAC |
 | `modelo/` | Lo que ha aprendido la red, de dónde sale y su licencia |
+| `src/remix.rs`, `src/sets.rs` | Platos de remezcla: las columnas, y los conjuntos con sus sonidos |
 | `src/recorder.rs` | Grabación de la mezcla |
+| `src/reader.rs` | Lectura de una pista: velocidad, sentido, bucles y tono |
 | `src/stretch.rs`, `vendor/signalsmith/` | Cambio de tempo sin cambio de tono |
 | `src/analysis.rs`, `src/grid.rs` | Detección del BPM y rejilla de tiempos |
 | `src/drums.rs`, `src/kits.rs` | Batería: patrones, reproducción y sonidos |
@@ -178,7 +202,7 @@ Reglas que conviene mantener:
 
 ## Pruebas
 
-`cargo test --release` carga pistas, las mezcla y mide el resultado: detección del BPM y de la tonalidad, sincronía, tono, biblioteca, listas, bucles, saltos, puntos guardados, inversa, filtro, efectos, stems, batería, reparto del crossfader, cuatro platos a la vez, tempo, ecualizador, CUE, auriculares, dos dispositivos con relojes distintos, escucha previa, atajos cambiados, limitador, grabación, ausencia de chasquidos y lectura de cada formato.
+`cargo test --release` carga pistas, las mezcla y mide el resultado: detección del BPM y de la tonalidad, sincronía, tono, biblioteca, listas, bucles, saltos, puntos guardados, inversa, filtro, efectos, stems, platos de remezcla, batería, reparto del crossfader, cuatro platos a la vez, tempo, ecualizador, CUE, auriculares, dos dispositivos con relojes distintos, escucha previa, atajos cambiados, limitador, grabación, ausencia de chasquidos y lectura de cada formato.
 
 `cargo test --release -- --ignored --nocapture` mide cuánto procesador gasta el motor.
 
@@ -192,6 +216,8 @@ Reglas que conviene mantener:
 - Los WAV muestran el nombre del archivo, no sus etiquetas de título y artista.
 - Cada pista ocupa unos 10 MB de memoria por minuto mientras está cargada.
 - Con stems, unos 40 MB por minuto. El plato los lee por separado solo si has tocado alguna parte.
+- En un plato de remezcla, las columnas que se adaptan a otro tempo gastan como un plato cada una. Con las dieciséis a la vez, el 27 % de un núcleo en la máquina de pruebas.
+- Los sonidos de más de 10 minutos no caben en una celda.
 - Al separar una canción, Kompas usa la mitad de los núcleos del procesador, con prioridad baja.
 - No abre archivos con protección anticopia ni música de servicios de streaming.
 

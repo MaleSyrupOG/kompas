@@ -20,8 +20,8 @@ Estados: **hecho**, **en parte**, **pendiente** y **fuera por ahora**.
 | Cambiar la tonalidad | Hecho | Hasta 12 semitonos, con KEY |
 | Detectar la tonalidad | Hecho | Con un método propio. Se escribe del 1 al 12 con m (menor) o d (mayor): el mismo número y los vecinos combinan bien. Probado solo con música sintética |
 | Platos de stems | Hecho | Cualquier plato, con el botón STEMS |
-| Platos de remezcla | Pendiente | Lo siguiente |
-| Platos de entrada en directo | Pendiente | Entrega 6 |
+| Platos de remezcla | Hecho | Cualquier plato. Cuatro columnas de 16 sonidos, con filtro, tono, efectos y auriculares por columna. Se capturan bucles de otros platos, con sus stems. No abre los conjuntos de Traktor. Falta grabar una secuencia de lanzamientos |
+| Platos de entrada en directo | Pendiente | |
 
 ## Stems
 
@@ -100,5 +100,5 @@ Estados: **hecho**, **en parte**, **pendiente** y **fuera por ahora**.
 2. **Bucles, saltos, puntos guardados, flux, inversa, KEY y la disposición de la captura.** Hecha.
 3. **Efectos, filtros, maximizador y grabación.** Hecho, salvo elegir entre varios modelos de ecualizador y de filtro.
 4. **Biblioteca con listas, tonalidad, escucha previa y atajos a medida.** Hecha, salvo las listas inteligentes.
-5. **Stems, secuenciador y platos de remezcla.** Hechos el secuenciador y los stems. Lo siguiente son los platos de remezcla.
-6. **Lo demás:** más modelos de ecualizador y de filtro, más efectos y cuatro unidades, grabadora de bucles, entrada en directo, mesa externa, listas inteligentes, colores de onda, ASIO, CD de audio y MIDI Clock. Es el orden que aceptó Aleix el 27 de diciembre de 2026.
+5. **Stems, secuenciador y platos de remezcla.** Hechos, salvo abrir archivos .stem.mp4 y grabar secuencias de remezcla.
+6. **Lo demás**, que es lo siguiente: más modelos de ecualizador y de filtro, más efectos y cuatro unidades, grabadora de bucles, entrada en directo, mesa externa, listas inteligentes, colores de onda, ASIO, CD de audio y MIDI Clock. Es el orden que aceptó Aleix el 27 de diciembre de 2026.

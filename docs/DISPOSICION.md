@@ -77,12 +77,27 @@ La captura no muestra el crossfader. En Kompas va debajo de los canales, con el 
 | STEMS, junto a SYNC y MASTER | Separar la canción, y mostrar u ocultar las cuatro partes. No sale en la captura | 0.9 |
 | BATERÍA, BAJO, OTROS y VOZ, a la izquierda de sus cuatro ondas | Pulsar el nombre la calla. Volumen, filtro y envío a efectos, cada uno con su luz | 0.9 |
 
+### Plato de remezcla
+
+No sale en la captura. Ocupa el mismo sitio que el de pista, con la misma cabecera y el mismo tempo a la derecha. En la versión compacta se ven dos filas de celdas en lugar de cuatro.
+
+| Control | Función | Desde |
+| --- | --- | --- |
+| Letra del plato | Menú para pasar de plato de pista a plato de remezcla, o abrir un conjunto | 0.10 |
+| DE, en la cabecera | De qué plato se captura | 0.10 |
+| Onda de cada columna | Lo que suena en ella. Pulsarla la silencia | 0.10 |
+| Volumen, filtro y botones de cada columna | Conservar el tono, efectos, auriculares y P para entrar por donde iría | 0.10 |
+| Celdas | Lanzar o capturar. La marca verde es un bucle y la azul, un sonido que suena una vez | 0.10 |
+| PLAY, STOP y páginas 1 a 4 | | 0.10 |
+| QUANT | Entrar a tiempo o al momento, y cada cuántos golpes | 0.10 |
+| Fila de abajo | Ajustes de la celda elegida | 0.10 |
+
 ## Biblioteca
 
 | Control | Función | Desde |
 | --- | --- | --- |
 | Buscador | | 0.1 |
-| Árbol, a la izquierda | Colección por carpetas, listas, grabaciones e historial | 0.6 |
+| Árbol, a la izquierda | Colección por carpetas, listas, remezclas, grabaciones e historial | 0.6 |
 | Favoritos, encima de las canciones | Abrir una lista, una carpeta, las grabaciones o el historial. Seis por fila. La segunda fila aparece cuando hace falta | 0.8 |
 | Reproductor de escucha previa, debajo del árbol | Oír una canción en los auriculares sin cargarla. Solo se ve mientras hay una. No sale en la captura | 0.8 |
 | Columnas | Plato en el que está, ya pinchada, número, carátula, título, artista, BPM, tono, duración, valoración y archivo | 0.6 |
