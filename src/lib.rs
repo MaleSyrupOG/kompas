@@ -6,6 +6,7 @@ pub mod audio;
 pub mod controls;
 pub mod dsp;
 pub mod engine;
+pub mod fx;
 pub mod grid;
 pub mod library;
 pub mod loudness;

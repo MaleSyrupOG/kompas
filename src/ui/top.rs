@@ -73,6 +73,11 @@ impl App {
         if button(ui, place(64.0), "Teclado", self.help_open, TEXT).clicked() {
             self.help_open = !self.help_open;
         }
+        let shown = self.settings.show_fx;
+        if button(ui, place(34.0), "FX", shown, TEXT).on_hover_text("Mostrar u ocultar las unidades de efectos").clicked() {
+            self.settings.show_fx = !shown;
+            self.settings.save();
+        }
         let layouts = [
             ((false, false), "2 platos"),
             ((false, true), "2 platos, ondas juntas"),

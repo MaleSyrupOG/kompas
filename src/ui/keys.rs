@@ -34,6 +34,7 @@ pub(super) enum Action {
     DoubleLoop,
     Reverse,
     Flux,
+    SendFx(usize),
     Back,
     Forward,
     VolumeDown,
@@ -45,6 +46,8 @@ pub(super) enum Action {
     Next,
     Load,
     SnapCue,
+    /// Encender o apagar un efecto: unidad y hueco.
+    Effect(usize, usize),
     FullScreen,
     Help,
 }
@@ -83,6 +86,14 @@ pub(super) const BINDINGS: &[(Key, Action)] = &[
     (Key::Period, DoubleLoop),
     (Key::Slash, Flux),
     (Key::Backspace, Reverse),
+    (Key::OpenBracket, SendFx(0)),
+    (Key::CloseBracket, SendFx(1)),
+    (Key::F5, Effect(0, 0)),
+    (Key::F6, Effect(0, 1)),
+    (Key::F7, Effect(0, 2)),
+    (Key::F8, Effect(1, 0)),
+    (Key::F9, Effect(1, 1)),
+    (Key::F10, Effect(1, 2)),
     (Key::A, Slower),
     (Key::S, Faster),
     (Key::Z, TempoDown),
@@ -148,6 +159,7 @@ const HELP: [Section; 3] = [
             (&[Sync, LeadTempo], "Sincronizar con el maestro. Hacerlo maestro"),
             (&[Keylock], "Conservar el tono al cambiar el tempo"),
             (&[EditGrid], "Retocar la rejilla de tiempos"),
+            (&[SendFx(0), SendFx(1)], "Pasar por la unidad de efectos 1 o 2"),
             (&[Kill(Band::Low), Kill(Band::Mid), Kill(Band::High)], "Quitar graves, medios o agudos"),
             (&[VolumeDown, VolumeUp], "Bajar o subir el volumen"),
             (&[Listen], "Escuchar en los auriculares"),
@@ -158,6 +170,8 @@ const HELP: [Section; 3] = [
         "Mezcla y biblioteca",
         &[
             (&[FadeLeft, FadeRight], "Mover el crossfader. Con Mayús, de golpe hasta el extremo"),
+            (&[Effect(0, 0), Effect(0, 1), Effect(0, 2)], "Efectos de la unidad 1"),
+            (&[Effect(1, 0), Effect(1, 1), Effect(1, 2)], "Efectos de la unidad 2"),
             (&[Previous, Next], "Recorrer la lista de canciones"),
             (&[Load], "Cargar la canción elegida en el plato activo"),
             (&[SnapCue], "SNAP: fijar puntos y bucles en el golpe más cercano"),
@@ -196,6 +210,8 @@ fn key_name(key: Key) -> String {
         Key::Minus => "'".into(),
         Key::Equals => "¡".into(),
         Key::Slash => "-".into(),
+        Key::OpenBracket => "`".into(),
+        Key::CloseBracket => "+".into(),
         Key::Comma => ",".into(),
         Key::Period => ".".into(),
         other => other.name().into(),
@@ -205,7 +221,7 @@ fn key_name(key: Key) -> String {
 /// Teclas que se reconocen por su sitio.
 fn by_place(key: Key) -> bool {
     use Key::*;
-    matches!(key, Num0 | Num1 | Num2 | Num3 | Num4 | Num5 | Num6 | Num7 | Num8 | Num9 | Minus | Equals | Slash | Comma | Period)
+    matches!(key, Num0 | Num1 | Num2 | Num3 | Num4 | Num5 | Num6 | Num7 | Num8 | Num9 | Minus | Equals | Slash | Comma | Period | OpenBracket | CloseBracket)
 }
 
 impl App {
@@ -309,6 +325,8 @@ impl App {
             DoubleLoop if first => self.resize_loop(deck, 1),
             Reverse if first => self.hold(deck, Held::Reverse, Holder::Key(key)),
             Flux if first => self.toggle_flux(deck),
+            SendFx(unit) if first => self.toggle_fx(deck, unit),
+            Effect(unit, slot) if first => self.toggle_effect(unit, slot),
             Focus(d) if first && visible(self, d) => self.focus = d,
             PlayHere if first => self.toggle_play(deck),
             Slower if down => self.key_nudge = -NUDGE,

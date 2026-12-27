@@ -100,9 +100,9 @@ impl App {
         let half = (area.width() - 6.0) / 2.0;
         let (left, right) = (area.with_max_x(area.left() + half), area.with_min_x(area.right() - half));
         let (outer, inner) = if deck % 2 == 0 { (left, right) } else { (right, left) };
-        let step = (area.height() / 4.0).min(56.0);
+        let step = ((area.height() - 64.0) / 3.0).min(54.0);
         let cell = |column: Rect, i: usize| {
-            Rect::from_min_size(pos2(column.left(), column.top() + i as f32 * step), vec2(column.width(), step - 4.0))
+            Rect::from_min_size(pos2(column.left(), column.top() + i as f32 * step), vec2(column.width(), step - 3.0))
         };
 
         let auto = self.decks[deck].auto_gain;
@@ -133,12 +133,24 @@ impl App {
             self.toggle_filter(deck);
         }
 
+        let row = Rect::from_min_size(pos2(outer.left(), outer.top() + step * 2.0 + 1.0), vec2(outer.width(), 32.0));
+        for (unit, side) in [(0, -1.0), (1, 1.0)] {
+            let chip = Rect::from_center_size(pos2(row.center().x + side * 11.0, row.top() + 9.0), vec2(20.0, 18.0));
+            let on = self.decks[deck].fx[unit];
+            let response = button(ui, chip, &(unit + 1).to_string(), on, UNIT[unit])
+                .on_hover_text(format!("Pasar este canal por la unidad de efectos {}", unit + 1));
+            if pressed(&response) {
+                self.toggle_fx(deck, unit);
+            }
+        }
+        ui.painter().text(pos2(row.center().x, row.bottom() - 6.0), Align2::CENTER_CENTER, "FX", font(10.5), DIM);
+
         let key = self.decks[deck].key;
         let label = if key == 0.0 { "KEY".to_string() } else { key_label(key) };
         let light = Lit { label: &label, help: "Conservar el tono al cambiar el tempo", lit: self.decks[deck].keylock, color };
         // El mando va de semitono en semitono; con Mayús, sin saltos.
         let mut v = self.decks[deck].key_knob;
-        let (moved, toggled) = lit_knob(ui, cell(outer, 2), &mut v, light);
+        let (moved, toggled) = lit_knob(ui, cell(outer, 2).translate(vec2(0.0, 34.0)), &mut v, light);
         if moved {
             let raw = (v as f64 - 0.5) * 24.0;
             let fine = ui.input(|i| i.modifiers.shift);
@@ -148,8 +160,8 @@ impl App {
             self.toggle_keylock(deck);
         }
 
-        let listen = cell(outer, 3);
-        let listen = Rect::from_center_size(listen.center(), vec2(34.0, 24.0));
+        let listen = pos2(outer.center().x, outer.top() + step * 3.0 + 46.0);
+        let listen = Rect::from_center_size(listen, vec2(34.0, 22.0));
         let on = self.decks[deck].monitor;
         if button(ui, listen, "", on, color).on_hover_text("Escuchar este canal en los auriculares").clicked() {
             self.toggle_listen(deck);
