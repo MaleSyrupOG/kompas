@@ -5,7 +5,7 @@ use std::{
     sync::{Arc, atomic::Ordering::Relaxed},
 };
 
-use eframe::egui::{self, Align2, Color32, Mesh, Rect, Sense, Shape, Stroke, lerp, pos2, vec2};
+use eframe::egui::{self, Align2, Mesh, Rect, Sense, Shape, Stroke, lerp, pos2, vec2};
 
 use super::{App, theme::*, wave, widgets::*};
 use crate::{engine::Command, preview::Sound};
@@ -124,9 +124,8 @@ impl App {
             let at = |i: usize| i as f32 / count as f32;
             let Some(column) = sound.columns(at(i), at(i + 1)) else { continue };
             let dim = if (at(i) as f64) < played { 0.35 } else { 1.0 };
-            let color: Color32 = (wave::tint(column) * dim).to_opaque().into();
             let x = [at(i), at(i + 1)].map(|v| lerp(whole.x_range(), v));
-            wave::bar(&mut mesh, whole, x, column.peak as f32 / 255.0 * 0.92, color);
+            wave::bar(&mut mesh, whole, x, column.peak as f32 / 255.0 * 0.92, wave::shade(column, dim));
         }
         ui.painter().add(Shape::mesh(mesh));
         ui.painter().vline(lerp(whole.x_range(), played as f32), whole.y_range(), Stroke::new(1.5, TEXT));
