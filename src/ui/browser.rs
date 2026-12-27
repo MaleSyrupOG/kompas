@@ -34,11 +34,14 @@ pub(super) struct Tree {
     history: bool,
     /// Lista a la que se está cambiando el nombre, y si acaba de empezar.
     renaming: Option<(usize, String, bool)>,
+    remixes: bool,
+    /// Lo mismo con un conjunto de remezcla: el nombre de antes y el nuevo.
+    pub renaming_set: Option<(String, String, bool)>,
 }
 
 impl Default for Tree {
     fn default() -> Self {
-        Self { music: true, folders: HashSet::new(), lists: true, history: false, renaming: None }
+        Self { music: true, folders: HashSet::new(), lists: true, history: false, renaming: None, remixes: true, renaming_set: None }
     }
 }
 
@@ -82,6 +85,16 @@ fn node(ui: &mut egui::Ui, node: Node) -> (Response, bool) {
     }
     line(ui.painter(), text, node.label, 13.0, TEXT);
     (response, toggled)
+}
+
+/// Fila de un conjunto de remezcla. Si está en un plato, dice en cuál.
+pub(super) fn set_node(ui: &mut egui::Ui, name: &str, deck: Option<usize>) -> Response {
+    let (response, _) = node(ui, Node { label: name, glyph: None, depth: 1, open: None, chosen: false, count: None });
+    if let Some(deck) = deck {
+        let at = response.rect.right_center() - vec2(8.0, 0.0);
+        ui.painter().text(at, Align2::RIGHT_CENTER, LETTER[deck], font(12.5), DECK[deck]);
+    }
+    response
 }
 
 /// Una columna de la lista, con su sitio.
@@ -251,6 +264,21 @@ impl App {
             self.list_nodes(ui, &source, &mut show);
         }
 
+        if !self.sets.names.is_empty() {
+            let (response, _) = node(ui, Node {
+                label: "Remezclas",
+                glyph: Some(Glyph::Remixes),
+                depth: 0,
+                open: Some(self.tree.remixes),
+                chosen: false,
+                count: None,
+            });
+            self.tree.remixes ^= response.clicked();
+            if self.tree.remixes {
+                self.set_nodes(ui);
+            }
+        }
+
         let recordings = Node {
             label: "Grabaciones",
             glyph: Some(Glyph::Recordings),
@@ -312,16 +340,10 @@ impl App {
             if let Some((index, name, fresh)) = &mut self.tree.renaming
                 && *index == i
             {
-                let edit = TextEdit::singleline(name).id(rename_id()).desired_width(f32::INFINITY);
-                let response = ui.add(edit);
-                if std::mem::take(fresh) {
-                    response.request_focus();
-                } else if response.lost_focus() || !response.has_focus() {
-                    let cancelled = ui.input(|input| input.key_pressed(egui::Key::Escape));
-                    let name = name.clone();
+                if let Some(done) = rename(ui, rename_id(), None, name, fresh) {
                     self.tree.renaming = None;
                     let old = self.library.lists[i].name.clone();
-                    if !cancelled {
+                    if let Some(name) = done {
                         match self.library.lists[i].rename(&name) {
                             Ok(()) => {
                                 let new = self.library.lists[i].name.clone();

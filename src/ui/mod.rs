@@ -10,6 +10,7 @@ mod grid;
 mod keys;
 mod listen;
 mod mixer;
+mod remix;
 mod stems;
 mod theme;
 mod top;
@@ -38,6 +39,7 @@ use crate::{
     loudness::{self, Loudness},
     notes::{Hotcue, Notes},
     recorder::{self, Recorder},
+    sets::{Cell, Shelf},
     settings::Settings,
     stems::{PARTS, Stems, shop::{self, Shop}},
     track::{EXTENSIONS, Track},
@@ -69,6 +71,8 @@ struct Deck {
     path: Option<PathBuf>,
     grid: Option<Arc<Grid>>,
     stems: Option<Arc<Stems>>,
+    /// Con esto es un plato de remezcla, y sin ello de pista.
+    remix: Option<Box<remix::Slots>>,
     /// Se ven las cuatro partes en vez de la onda entera.
     stems_open: bool,
     parts: [stems::Part; PARTS],
@@ -116,6 +120,7 @@ impl Deck {
             path: None,
             grid: None,
             stems: None,
+            remix: None,
             stems_open: false,
             parts: Default::default(),
             notes: Notes::default(),
@@ -151,6 +156,9 @@ impl Deck {
 
     /// BPM que se está oyendo.
     fn bpm(&self) -> Option<f64> {
+        if let Some(slots) = &self.remix {
+            return Some(slots.set.bpm * self.ratio);
+        }
         let rate = self.track.as_ref()?.sample_rate;
         Some(self.grid.as_ref()?.bpm_at(self.position, rate) * self.ratio)
     }
@@ -162,6 +170,7 @@ enum Pick {
     Music,
     Recordings,
     Track { deck: usize },
+    Cell { deck: usize, column: usize, cell: usize },
 }
 type Picked = (Pick, Option<PathBuf>);
 
@@ -170,6 +179,10 @@ pub struct App {
     remote: Remote,
     library: Library,
     shop: Shop,
+    /// Conjuntos de remezcla guardados.
+    sets: Shelf,
+    /// Sonido copiado de una celda.
+    copied: Option<Cell>,
     settings: Settings,
     decks: [Deck; DECKS],
     units: [UnitControls; UNITS],
@@ -227,6 +240,8 @@ impl App {
             remote,
             library: Library::new(waker(&cc.egui_ctx)),
             shop: Shop::new(shop::folder(), waker(&cc.egui_ctx)),
+            sets: Shelf::new(recorder::default_folder().join("Remezclas"), waker(&cc.egui_ctx)),
+            copied: None,
             decks: [Side::Left, Side::Right, Side::Left, Side::Right].map(Deck::new),
             units: settings.fx.map(UnitControls::new),
             drums: settings.kits.map(drums::DrumBox::new),
@@ -398,7 +413,11 @@ impl App {
         self.send(Command::Boost(gain));
     }
 
+    /// Carga una canción en un plato. En uno de remezcla va a una celda libre.
     fn load(&mut self, deck: usize, path: PathBuf) {
+        if self.is_remix(deck) {
+            return self.fill_cell(deck, path, None);
+        }
         if self.playing(deck) {
             self.say(format!("Para el plato {} antes de cargar otra pista.", theme::LETTER[deck]));
             return;
@@ -411,17 +430,17 @@ impl App {
 
     /// Carga en el primer plato libre: antes uno vacío que uno parado.
     fn load_anywhere(&mut self, path: PathBuf) {
-        let free = |app: &Self, d: usize| !app.playing(d) && app.decks[d].loading.is_none();
+        let free = |app: &Self, d: usize| !app.playing(d) && app.decks[d].loading.is_none() && !app.is_remix(d);
         let decks = self.visible_decks();
         let empty = decks.iter().find(|d| free(self, **d) && self.decks[**d].track.is_none());
         match empty.or_else(|| decks.iter().find(|d| free(self, **d))) {
             Some(deck) => self.load(*deck, path),
-            None => self.say("Todos los platos están sonando. Para uno para cargar otra pista."),
+            None => self.say("No hay ningún plato de pista libre. Para uno para cargar otra."),
         }
     }
 
     fn finish_load(&mut self, deck: usize, request: u64, result: Result<Box<Loaded>, String>) {
-        if request != self.decks[deck].request {
+        if request != self.decks[deck].request || self.is_remix(deck) {
             return;
         }
         let name = self.decks[deck].loading.take().unwrap_or_default();
@@ -468,7 +487,7 @@ impl App {
             let picked = match what {
                 Pick::Music => dialog.set_title("Elige tu carpeta de música").pick_folder(),
                 Pick::Recordings => dialog.set_title("Elige dónde guardar las grabaciones").pick_folder(),
-                Pick::Track { .. } => {
+                Pick::Track { .. } | Pick::Cell { .. } => {
                     dialog.set_title("Elige una pista").add_filter("Audio", EXTENSIONS).pick_file()
                 }
             };
@@ -620,12 +639,14 @@ impl App {
             self.toggle_keylock(deck);
         }
         self.send(Command::Key { deck, semitones });
+        self.retouch_playing(deck);
     }
 
     fn send_gain(&mut self, deck: usize) {
         let d = &self.decks[deck];
         let auto = if d.auto_gain { loudness::correction(d.loudness) } else { 0.0 };
         self.send(Command::Gain { deck, gain: controls::trim(d.trim) * controls::db(auto as f32) });
+        self.retouch_playing(deck);
     }
 
     fn choose_channel(&mut self, deck: usize, kind: Option<Kind>) {
@@ -691,6 +712,7 @@ impl App {
     fn toggle_keylock(&mut self, deck: usize) {
         self.decks[deck].keylock ^= true;
         let on = self.decks[deck].keylock;
+        self.keylock_columns(deck, on);
         self.send(Command::Keylock { deck, on });
     }
 
@@ -775,6 +797,8 @@ impl App {
             }
         }
         self.receive_stems();
+        self.receive_sets();
+        self.keep_sets(false);
         while let Ok(picked) = self.picked.1.try_recv() {
             self.picking = false;
             match picked {
@@ -785,6 +809,7 @@ impl App {
                     self.settings.save();
                 }
                 (Pick::Track { deck }, Some(path)) => self.load(deck, path),
+                (Pick::Cell { deck, column, cell }, Some(path)) => self.fill_cell(deck, path, Some((column, cell))),
             }
         }
         // Lo que se suelta desde el Explorador de Windows llega sin posición fiable.
@@ -834,6 +859,12 @@ impl App {
             let d = &mut self.decks[i];
             if synced && d.synced && master != Some(i) {
                 d.ratio = tempo;
+            }
+            if d.remix.is_some() {
+                d.position = target;
+                d.level = level.max(d.level * fall);
+                moving |= playing || d.level > 0.003;
+                continue;
             }
             let Some(track) = &d.track else { continue };
             let rate = track.sample_rate as f64;
@@ -885,7 +916,7 @@ impl App {
             ctx.request_repaint_after(Duration::from_millis(500));
         } else if moving || Instant::now() < self.awake_until {
             ctx.request_repaint();
-        } else if self.library.is_stale() || self.shop.working() {
+        } else if self.library.is_stale() || self.shop.working() || self.sets_pending() {
             ctx.request_repaint_after(Duration::from_millis(400));
         } else if self.notice.is_some() || self.recorder.is_some() {
             ctx.request_repaint_after(Duration::from_secs(1));
@@ -936,6 +967,10 @@ impl eframe::App for App {
             let height = (area.height() * if four { 0.06 } else { 0.1 }).clamp(36.0, 96.0);
             let order: &[usize] = if four { &[2, 0, 1, 3] } else { &[0, 1] };
             for deck in order {
+                // Un plato de remezcla no tiene una onda, sino cuatro, y van en sus columnas.
+                if self.is_remix(*deck) {
+                    continue;
+                }
                 let rect = row(y, height);
                 self.scrolling_wave(ui, rect, *deck, false);
                 let at = rect.left_top() + vec2(8.0, 4.0);
@@ -982,6 +1017,11 @@ impl eframe::App for App {
         self.grid_window(&ctx);
         self.notice(&ctx, area);
         self.schedule_repaint(&ctx, moving);
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.keep_sets(true);
+        self.sets.close();
     }
 }
 

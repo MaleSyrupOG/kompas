@@ -180,7 +180,7 @@ fn rebind(map: &mut [(Action, Option<Key>)], action: Action, key: Option<Key>) -
 }
 
 /// Quién mantiene pulsado CUE: solo lo suelta el mismo que lo apretó.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum Holder {
     Mouse,
     Key(Key),
@@ -188,7 +188,7 @@ pub(super) enum Holder {
 
 /// Líneas de la ayuda: acciones que se explican juntas.
 type Section = (&'static str, &'static [(&'static [Action], &'static str)]);
-const HELP: [Section; 3] = [
+const HELP: [Section; 4] = [
     (
         "Cada plato (A, B, C, D)",
         &[
@@ -242,6 +242,20 @@ const HELP: [Section; 3] = [
             (&[SnapCue], "SNAP: fijar puntos y bucles en el golpe más cercano"),
             (&[FullScreen], "Pantalla completa"),
             (&[Help], "Mostrar u ocultar esta ayuda"),
+        ],
+    ),
+    // Las mismas teclas hacen otra cosa si el plato activo es de remezcla.
+    (
+        "Plato de remezcla activo",
+        &[
+            (
+                &[Hot(0), Hot(1), Hot(2), Hot(3), Hot(4), Hot(5), Hot(6), Hot(7)],
+                "Lanzar una celda o capturar en ella. Con Mayús, callar su columna",
+            ),
+            (&[Back, Forward], "Pasar a las celdas de arriba o de abajo"),
+            (&[CuePlay], "Callar las cuatro columnas"),
+            (&[MutePart(0), MutePart(1), MutePart(2), MutePart(3)], "Silenciar una columna. Con Mayús, dejarla sola"),
+            (&[ToggleLoop, HalveLoop, DoubleLoop], "Entrar a tiempo o al momento, y cada cuántos golpes"),
         ],
     ),
 ];
@@ -324,6 +338,11 @@ impl App {
                 self.release(deck);
             }
         }
+        let mouse = ctx.input(|i| i.pointer.primary_down());
+        self.release_cells(|app, holder| match holder {
+            Holder::Mouse => mouse,
+            Holder::Key(key) => app.key_down(ctx, key),
+        });
         self.key_nudge = 0.0;
         if self.choose_key(ctx) {
             return;
@@ -380,6 +399,10 @@ impl App {
     fn act(&mut self, ctx: &egui::Context, action: Action, key: Key, first: bool, hits: usize, down: bool, shift: bool, dt: f32) {
         let deck = self.focus;
         let visible = |app: &Self, d: usize| app.visible_decks().contains(&d);
+        let own = if let Cue(d) = action { d } else { deck };
+        if hits > 0 && visible(self, own) && self.remix_key(own, action, Holder::Key(key), hits, first, shift) {
+            return;
+        }
         match action {
             Play(d) if first && visible(self, d) => self.toggle_play(d),
             Cue(d) if first && visible(self, d) => self.hold(d, Held::Cue, Holder::Key(key)),
@@ -559,6 +582,8 @@ impl App {
                         self.help_section(ui, &HELP[0]);
                         ui.add_space(10.0);
                         self.help_section(ui, &HELP[2]);
+                        ui.add_space(10.0);
+                        self.help_section(ui, &HELP[3]);
                     });
                 });
                 ui.add_space(8.0);
@@ -578,8 +603,12 @@ impl App {
 
     /// Nombre de la tecla de una acción, para las ayudas de los botones.
     pub(super) fn key_of(&self, action: Action) -> String {
-        let key = self.keys.iter().find(|(a, _)| *a == action).and_then(|(_, key)| *key);
-        key.map_or(String::new(), |key| format!(" ({})", key_name(key)))
+        self.key_cap(action).map_or(String::new(), |key| format!(" ({key})"))
+    }
+
+    /// Lo que pone en la tecla de una acción, si tiene alguna.
+    pub(super) fn key_cap(&self, action: Action) -> Option<String> {
+        self.keys.iter().find(|(a, _)| *a == action)?.1.map(key_name)
     }
 }
 
