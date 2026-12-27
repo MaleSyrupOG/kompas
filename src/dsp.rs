@@ -165,6 +165,11 @@ impl Smooth {
         }
         self.value
     }
+
+    /// Ha llegado al silencio y no va a salir de él.
+    pub fn is_off(&self) -> bool {
+        self.value == 0.0 && self.target == 0.0
+    }
 }
 
 /// Filtro de segundo orden que admite cambiar de frecuencia mientras suena.
@@ -261,7 +266,7 @@ impl Sweep {
     }
 }
 
-/// Limitador de la salida general. Por debajo del umbral no toca la señal.
+/// Limitador de los auriculares. Por debajo del umbral no toca la señal.
 #[derive(Clone, Copy)]
 pub struct Limiter {
     gain: f32,
@@ -287,6 +292,94 @@ impl Limiter {
 
     pub fn gain(&self) -> f32 {
         self.gain
+    }
+}
+
+/// Limitador y maximizador de la salida general. Mira un par de milisegundos por
+/// delante, así que baja el volumen antes de que llegue el pico y no lo deforma.
+/// Por debajo del umbral no toca la señal, solo la retrasa.
+pub struct Maximizer {
+    /// Cuánto se sube la mezcla antes de limitarla. 1 no la sube.
+    pub drive: Smooth,
+    /// Mezcla y auriculares en camino: los dos salen con el mismo retraso.
+    waiting: Box<[[Frame; 2]]>,
+    at: usize,
+    /// Ganancias que pueden ser la menor de la ventana, de menor a mayor, y su muestra.
+    lowest: std::collections::VecDeque<(u64, f32)>,
+    now: u64,
+    /// Últimas ganancias, para suavizarlas con su media.
+    recent: Box<[f32]>,
+    sum: f64,
+    /// Recuperación rápida para los golpes sueltos y lenta para lo que dura.
+    quick: f32,
+    slow: f32,
+    release: f32,
+    settle: f32,
+    recover: f32,
+}
+
+impl Maximizer {
+    const AHEAD: f32 = 0.002;
+
+    pub fn new(sample_rate: f32) -> Self {
+        let length = (Self::AHEAD * sample_rate).ceil().max(1.0) as usize;
+        let per_sample = |seconds: f32| 1.0 - (-1.0 / (seconds * sample_rate)).exp();
+        Self {
+            drive: Smooth::new(1.0, sample_rate),
+            waiting: vec![[[0.0; 2]; 2]; length].into(),
+            at: 0,
+            lowest: std::collections::VecDeque::with_capacity(length + 1),
+            now: 0,
+            recent: vec![1.0; length].into(),
+            sum: length as f64,
+            quick: 1.0,
+            slow: 1.0,
+            release: per_sample(0.05),
+            settle: per_sample(0.15),
+            recover: per_sample(0.6),
+        }
+    }
+
+    /// Recibe una muestra de la mezcla y otra de los auriculares, y devuelve las de
+    /// hace dos milisegundos. Solo toca la mezcla.
+    #[inline]
+    pub fn process(&mut self, mix: Frame, phones: Frame) -> (Frame, Frame) {
+        let drive = self.drive.next();
+        let mix = mix.map(|v| v * drive);
+        let peak = mix[0].abs().max(mix[1].abs());
+        let gain = if peak > Limiter::THRESHOLD { Limiter::THRESHOLD / peak } else { 1.0 };
+
+        // La menor ganancia de la ventana.
+        let length = self.waiting.len();
+        while self.lowest.back().is_some_and(|(_, g)| *g >= gain) {
+            self.lowest.pop_back();
+        }
+        self.lowest.push_back((self.now, gain));
+        if self.lowest[0].0 + length as u64 <= self.now {
+            self.lowest.pop_front();
+        }
+        self.now += 1;
+        let wanted = self.lowest[0].1;
+
+        self.quick = wanted.min(self.quick + (1.0 - self.quick) * self.release);
+        let pace = if wanted < self.slow { self.settle } else { self.recover };
+        self.slow += (wanted - self.slow) * pace;
+        if self.slow > 0.99999 && wanted == 1.0 {
+            self.slow = 1.0;
+        }
+        let reduced = self.quick.min(self.slow);
+        self.sum += reduced as f64 - self.recent[self.at] as f64;
+        self.recent[self.at] = reduced;
+
+        self.waiting[self.at] = [mix, phones];
+        self.at = if self.at + 1 == length { 0 } else { self.at + 1 };
+        let [mix, phones] = self.waiting[self.at];
+        let gain = (self.sum / length as f64) as f32;
+        (mix.map(|v| v * gain), phones)
+    }
+
+    pub fn gain(&self) -> f32 {
+        self.quick.min(self.slow)
     }
 }
 

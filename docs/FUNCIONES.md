@@ -33,8 +33,8 @@ Estados: **hecho**, **en parte**, **pendiente** y **fuera por ahora**.
 
 | Función | Estado | Notas |
 | --- | --- | --- |
-| Unidades de efectos asignables a cada plato | Hecho | Dos unidades, con tres efectos a la vez o uno con tres mandos. 12 efectos propios, al compás de la mezcla: Delay, Ping Pong, Reverb, Gater, Roll, Flanger, Phaser, Auto Filter, Auto Pan, Ring Mod, Lo-Fi y Drive |
-| Efectos de canal con un solo mando | En parte | Hay uno, el filtro. El resto, en la entrega 3 |
+| Unidades de efectos asignables a cada plato | Hecho | Dos unidades, con tres efectos a la vez o uno con tres mandos. 13 efectos propios, al compás de la mezcla: Delay, Ping Pong, Reverb, Gater, Roll, Flanger, Phaser, Auto Filter, Auto Pan, Ring Mod, Lo-Fi, Drive y Noise |
+| Efectos de canal con un solo mando | Hecho | El filtro, solo o acompañado de Reverb, Delay, Noise, Gater, Flanger, Phaser o Lo-Fi |
 | Secuenciador de batería de 16 pasos con Duck | Pendiente | Entrega 5, con sonidos propios |
 
 ## Mezcla
@@ -44,8 +44,8 @@ Estados: **hecho**, **en parte**, **pendiente** y **fuera por ahora**.
 | Ecualizador de tres bandas que las elimina | Hecho | |
 | Varios modelos de ecualizador y de filtro | Pendiente | Entrega 3. Hay uno de cada |
 | Igualar el volumen de las pistas | Hecho | Con la norma ITU-R BS.1770 |
-| Maximizar el volumen sin distorsión | En parte | Hay un limitador sencillo. El maximizador llega en la entrega 3 |
-| Grabar la sesión | Pendiente | Entrega 3 |
+| Maximizar el volumen sin distorsión | Hecho | BOOST sube la mezcla 3, 6 o 9 dB. Un limitador propio, que mira 2 ms por delante, evita que sature |
+| Grabar la sesión | Hecho | En WAV de 24 bits |
 | Modo de mesa externa | Pendiente | |
 
 ## Biblioteca y pantalla
@@ -91,6 +91,6 @@ Estados: **hecho**, **en parte**, **pendiente** y **fuera por ahora**.
 
 1. **BPM, rejilla, sincronía y tono.** Hecha.
 2. **Bucles, saltos, puntos guardados, flux, inversa, KEY y la disposición de la captura.** Hecha.
-3. **Efectos, filtros, maximizador y grabación.** Hechas las unidades de efectos.
+3. **Efectos, filtros, maximizador y grabación.** Hecho, salvo elegir entre varios modelos de ecualizador y de filtro.
 4. **Biblioteca con listas, tonalidad y atajos a medida.**
 5. **Stems, secuenciador y platos de remezcla.**

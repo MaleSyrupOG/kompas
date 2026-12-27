@@ -15,8 +15,10 @@ Mezclador de DJ de escritorio para Windows 11, nativo y ligero, con hasta cuatro
 - El tono se conserva al cambiar el tempo, y se puede subir o bajar hasta 12 semitonos.
 - Formas de onda coloreadas por frecuencia: dentro de cada plato, o juntas una sobre otra para comparar los golpes.
 - Por canal: ganancia, que puede igualar sola el volumen de todas las pistas, filtro de un mando, ecualizador de tres bandas que puede eliminarlas del todo, volumen, medidor y lado del crossfader.
-- Dos unidades de efectos que se asignan a cada canal, con 12 efectos al compás de la mezcla. Cada unidad lleva tres efectos a la vez, o uno con tres mandos.
-- Crossfader, volumen general y limitador para que la suma de platos no sature.
+- Dos unidades de efectos que se asignan a cada canal, con 13 efectos al compás de la mezcla. Cada unidad lleva tres efectos a la vez, o uno con tres mandos.
+- El filtro de cada canal puede llevar un efecto detrás del mismo mando: Reverb, Delay, Noise, Gater, Flanger, Phaser o Lo-Fi.
+- Crossfader, volumen general y limitador para que la suma de platos no sature. BOOST sube la mezcla sin deformarla.
+- Grabación de la mezcla en WAV de 24 bits.
 - Escucha previa por auriculares en las salidas 3 y 4 de la tarjeta, o con un cable en Y si solo tiene una salida.
 - Lista de canciones de una carpeta, con buscador. También se pueden arrastrar canciones a un plato.
 
@@ -71,12 +73,15 @@ El programa queda en `target\release\kompas.exe`.
 | J, K | Saltar golpes atrás o adelante (con Mayús, cambiar cuántos) |
 | Izquierda, derecha | Crossfader (con Mayús, hasta el extremo) |
 | Arriba, abajo, Intro | Recorrer la lista y cargar en el plato activo |
+| Ctrl+R | Grabar la mezcla o terminar la grabación |
 | Ctrl+F | Buscar en la lista (Esc para salir) |
 | F5, F6, F7 | Encender o apagar los efectos de la unidad 1 |
 | F8, F9, F10 | Encender o apagar los efectos de la unidad 2 |
 | Las dos teclas a la derecha de la P | Pasar el plato activo por la unidad de efectos 1 o 2 |
 | F11 | Pantalla completa |
 | F12 | Ver los atajos en pantalla |
+
+Las grabaciones van a la carpeta `Kompas`, dentro de tu carpeta de música. Se puede cambiar en la ventana de sonido, que se abre con el botón de los kHz. El volumen general no afecta a lo que se graba.
 
 CUE funciona como en un plato: con la pista parada fija el punto, en el punto suena mientras lo mantienes, y con la pista sonando vuelve al punto y para.
 
@@ -89,8 +94,9 @@ Se compila a código nativo y no tiene recolector de basura, así que nada detie
 | Archivo | Qué contiene |
 | --- | --- |
 | `src/engine.rs` | Motor de mezcla. Recibe órdenes (`Command`) y publica su estado (`Shared`) |
-| `src/dsp.rs` | Ecualizador, filtro, lectura a velocidad variable, limitador |
-| `src/fx.rs` | Efectos y sus dos unidades |
+| `src/dsp.rs` | Ecualizador, filtro, lectura a velocidad variable, limitador y maximizador |
+| `src/fx.rs` | Efectos, sus dos unidades y los de canal |
+| `src/recorder.rs` | Grabación de la mezcla |
 | `src/stretch.rs`, `vendor/signalsmith/` | Cambio de tempo sin cambio de tono |
 | `src/analysis.rs`, `src/grid.rs` | Detección del BPM y rejilla de tiempos |
 | `src/loudness.rs` | Volumen percibido de cada pista, para igualarlas |
@@ -116,7 +122,7 @@ Reglas que conviene mantener:
 
 ## Pruebas
 
-`cargo test --release` carga pistas, las mezcla y mide el resultado: detección del BPM, sincronía, tono, bucles, saltos, puntos guardados, inversa, filtro, efectos, reparto del crossfader, cuatro platos a la vez, tempo, ecualizador, CUE, auriculares, limitador, ausencia de chasquidos y lectura de cada formato.
+`cargo test --release` carga pistas, las mezcla y mide el resultado: detección del BPM, sincronía, tono, bucles, saltos, puntos guardados, inversa, filtro, efectos, reparto del crossfader, cuatro platos a la vez, tempo, ecualizador, CUE, auriculares, limitador, grabación, ausencia de chasquidos y lectura de cada formato.
 
 `cargo test --release -- --ignored --nocapture` mide cuánto procesador gasta el motor.
 

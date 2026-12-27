@@ -2,7 +2,10 @@
 
 use std::path::PathBuf;
 
-use crate::fx::{self, Kind, SLOTS, UNITS};
+use crate::{
+    engine::DECKS,
+    fx::{self, Kind, SLOTS, UNITS, channel_name},
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
@@ -17,7 +20,13 @@ pub struct Settings {
     pub show_fx: bool,
     /// Efectos elegidos en cada unidad.
     pub fx: [[Kind; SLOTS]; UNITS],
+    /// Efecto que acompaña al filtro de cada canal.
+    pub channels: [Option<Kind>; DECKS],
+    /// Decibelios que sube BOOST.
+    pub boost: u32,
     pub folder: Option<PathBuf>,
+    /// Carpeta de grabaciones; `None` usa la de siempre.
+    pub recordings: Option<PathBuf>,
     pub device: Option<String>,
     /// Muestras por bloque; `None` deja el valor de la tarjeta.
     pub buffer: Option<u32>,
@@ -33,7 +42,10 @@ impl Default for Settings {
             quantize: true,
             show_fx: true,
             fx: fx::FIRST,
+            channels: [None; DECKS],
+            boost: 6,
             folder: None,
+            recordings: None,
             device: None,
             buffer: None,
             split_output: false,
@@ -81,6 +93,13 @@ impl Settings {
                 "ver_efectos" => s.show_fx = value == "si",
                 "efectos_1" => read_kinds(&mut s.fx[0], value),
                 "efectos_2" => read_kinds(&mut s.fx[1], value),
+                "efectos_de_canal" => {
+                    for (channel, name) in s.channels.iter_mut().zip(value.split(',')) {
+                        *channel = fx::CHANNEL.into_iter().find(|k| channel_name(*k) == name).flatten();
+                    }
+                }
+                "boost" => s.boost = value.parse().unwrap_or(s.boost).min(12),
+                "grabaciones" => s.recordings = Some(value.into()),
                 "carpeta" => s.folder = Some(value.into()),
                 "tarjeta" => s.device = Some(value.into()),
                 "bufer" => s.buffer = value.parse().ok(),
@@ -104,6 +123,10 @@ impl Settings {
         );
         for (i, kinds) in self.fx.iter().enumerate() {
             text += &format!("efectos_{}={}\n", i + 1, kinds.map(Kind::name).join(","));
+        }
+        text += &format!("efectos_de_canal={}\nboost={}\n", self.channels.map(channel_name).join(","), self.boost);
+        if let Some(folder) = &self.recordings {
+            text += &format!("grabaciones={}\n", folder.display());
         }
         if let Some(folder) = &self.folder {
             text += &format!("carpeta={}\n", folder.display());
@@ -141,6 +164,9 @@ mod tests {
             quantize: false,
             show_fx: false,
             fx: [[Kind::Drive, Kind::LoFi, Kind::PingPong], [Kind::RingMod; SLOTS]],
+            channels: [None, Some(Kind::Noise), Some(Kind::Reverb), None],
+            boost: 3,
+            recordings: Some("D:\\Sesiones".into()),
             folder: Some("C:\\Música\\a=b".into()),
             device: Some("wasapi:{0.0.0}".into()),
             buffer: Some(256),

@@ -19,7 +19,7 @@ impl App {
         let head = area.with_max_y(area.top() + 26.0);
         let open = Rect::from_min_size(head.min, vec2(112.0, 26.0));
         if button(ui, open, "Abrir carpeta", false, TEXT).clicked() {
-            self.pick(ui.ctx(), None);
+            self.pick(ui.ctx(), super::Pick::Music);
         }
         let search = Rect::from_min_size(pos2(open.right() + 8.0, head.top()), vec2(280.0, 26.0));
         let edit = TextEdit::singleline(&mut self.library.filter)

@@ -11,7 +11,7 @@ use crate::{
 pub(super) const HEIGHT: f32 = 64.0;
 
 /// Nombre corto, para debajo del mando.
-fn short(kind: Kind) -> &'static str {
+pub(super) fn short(kind: Kind) -> &'static str {
     match kind {
         Kind::PingPong => "PING",
         Kind::Reverb => "REVRB",
@@ -25,6 +25,7 @@ fn short(kind: Kind) -> &'static str {
         Kind::Flanger => "FLNGR",
         Kind::Phaser => "PHASR",
         Kind::Drive => "DRIVE",
+        Kind::Noise => "NOISE",
     }
 }
 

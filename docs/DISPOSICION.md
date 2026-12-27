@@ -13,7 +13,7 @@ Regla: un control no aparece hasta que funciona. La columna "Desde" dice en qué
 | Hora | | 0.3 |
 | Menú de disposición | Dos o cuatro platos, ondas juntas | 0.3 |
 | Ajustes, teclado y pantalla completa | | 0.3 |
-| Punto de grabación | Grabar la sesión | pendiente |
+| Punto de grabación | Grabar la sesión, con el tiempo grabado al lado | 0.5 |
 
 ## Unidades de efectos, a izquierda y derecha bajo la franja
 
@@ -34,7 +34,7 @@ Regla: un control no aparece hasta que funciona. La columna "Desde" dice en qué
 | AUTO | El maestro es un plato que esté sonando, elegido solo | 0.3 |
 | MASTER | El ritmo lo marca un reloj propio, con tempo fijo | 0.3 |
 | MAIN | Volumen general | 0.3 |
-| BOOST | Maximizador de la salida. Hoy hay un limitador: se ve cuándo actúa | en parte |
+| BOOST | Maximizador de la salida. MAIN pasa a LIMIT cuando el limitador actúa | 0.5 |
 | LINK | Necesita Ableton Link, de licencia GPL o de pago | sin decidir |
 
 ## Canal de la mesa
@@ -45,7 +45,7 @@ A y B arriba, C y D debajo. Cada canal tiene dos columnas con el medidor en medi
 | --- | --- | --- | --- |
 | GAIN | Ganancia de entrada | Igualar solo el volumen de todas las pistas | 0.3 |
 | FLTR | A la izquierda quita agudos, a la derecha quita graves | Activar o quitar | 0.3 |
-| Menú de FLTR | Elegir otro efecto de canal | | pendiente |
+| Menú de FLTR | Elegir el efecto que acompaña al filtro. Crece a los dos lados del centro | | 0.5 |
 | FX 1 y 2 | Qué unidad de efectos pasa por este canal | | 0.4 |
 | KEY | Sube o baja el tono sin cambiar el tempo | Conservar el tono | 0.3 |
 | Auriculares | Escuchar el canal antes de mezclarlo | | 0.3 |

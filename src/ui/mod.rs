@@ -27,11 +27,12 @@ use crate::{
     audio::{Audio, DeviceInfo},
     controls,
     engine::{Band, Command, DECKS, Output, Remote, Side},
-    fx::{UNITS, UnitControls},
+    fx::{Kind, UNITS, UnitControls},
     grid::Grid,
     library::{Event, Library, Loaded, is_audio},
     loudness::{self, Loudness},
     notes::{Hotcue, Notes},
+    recorder::{self, Recorder},
     settings::Settings,
     track::{EXTENSIONS, Track},
 };
@@ -137,10 +138,14 @@ impl Deck {
     }
 }
 
-enum Picked {
-    Folder(PathBuf),
-    File { deck: usize, path: PathBuf },
+/// Lo que se pide al selector de archivos, y lo que devuelve si no se cancela.
+#[derive(Clone, Copy)]
+enum Pick {
+    Music,
+    Recordings,
+    Track { deck: usize },
 }
+type Picked = (Pick, Option<PathBuf>);
 
 pub struct App {
     audio: Audio,
@@ -151,6 +156,8 @@ pub struct App {
     units: [UnitControls; UNITS],
     crossfader: f32,
     master: f32,
+    boost: bool,
+    recorder: Option<Recorder>,
     monitor_mix: f32,
     monitor_volume: f32,
     master_level: [f32; 2],
@@ -197,6 +204,8 @@ impl App {
             units: settings.fx.map(UnitControls::new),
             crossfader: 0.5,
             master: 1.0,
+            boost: false,
+            recorder: None,
             monitor_mix: 0.0,
             monitor_volume: 0.8,
             master_level: [0.0; 2],
@@ -227,6 +236,9 @@ impl App {
         app.remote.send(Command::Quantize(app.settings.quantize));
         for unit in 0..UNITS {
             app.send_unit(unit);
+        }
+        for (deck, kind) in app.settings.channels.into_iter().enumerate() {
+            app.send(Command::ChannelFx { deck, kind });
         }
         app.remote.send(Command::MonitorVolume(controls::fader(app.monitor_volume)));
         if let Some(folder) = app.settings.folder.clone().filter(|f| f.is_dir()) {
@@ -263,6 +275,11 @@ impl App {
     }
 
     fn open_audio(&mut self) {
+        // La tarjeta nueva puede ir a otra frecuencia, y un archivo solo tiene una.
+        let recording = self.recorder.is_some();
+        if recording {
+            self.stop_recording();
+        }
         let device = self.settings.device.clone();
         let mut result = self.audio.open(device.as_deref(), self.settings.buffer);
         if result.is_err() && device.is_some() {
@@ -277,6 +294,56 @@ impl App {
         }
         let output = if self.settings.split_output { Output::Split } else { Output::Stereo };
         self.send(Command::Output(output));
+        if recording {
+            self.start_recording();
+        }
+    }
+
+    fn recordings_folder(&self) -> PathBuf {
+        self.settings.recordings.clone().unwrap_or_else(recorder::default_folder)
+    }
+
+    fn start_recording(&mut self) {
+        let rate = self.audio.opened.as_ref().map_or(48_000, |o| o.sample_rate);
+        match Recorder::start(&self.recordings_folder(), rate) {
+            Ok((recorder, tape)) => {
+                self.recorder = Some(recorder);
+                self.send(Command::Record(Some(tape)));
+            }
+            Err(error) => {
+                let folder = self.recordings_folder();
+                self.say(format!("No se puede grabar en {}: {error}.", folder.display()));
+            }
+        }
+    }
+
+    fn stop_recording(&mut self) {
+        let Some(recorder) = self.recorder.take() else { return };
+        self.send(Command::Record(None));
+        let rate = self.audio.opened.as_ref().map_or(48_000, |o| o.sample_rate);
+        self.say(match recorder.finish() {
+            Err(error) => format!("La grabación se ha cortado: {error}. Lo anterior está en {}.", self.recordings_folder().display()),
+            Ok(done) => {
+                let file = done.files.last().map(|f| f.display().to_string()).unwrap_or_default();
+                let mut text = format!("Grabado en {file}");
+                if done.files.len() > 1 {
+                    text += &format!(" y {} archivos anteriores", done.files.len() - 1);
+                }
+                if done.lost > 0 {
+                    text += &format!(". Faltan {:.1} s: el disco no daba abasto", done.lost as f64 / rate as f64);
+                }
+                text + "."
+            }
+        });
+    }
+
+    fn toggle_recording(&mut self) {
+        if self.recorder.is_some() { self.stop_recording() } else { self.start_recording() }
+    }
+
+    fn send_boost(&mut self) {
+        let gain = if self.boost { controls::db(self.settings.boost as f32) } else { 1.0 };
+        self.send(Command::Boost(gain));
     }
 
     fn load(&mut self, ctx: &egui::Context, deck: usize, path: PathBuf) {
@@ -327,30 +394,28 @@ impl App {
     }
 
     /// Abre el selector de Windows en otro hilo para que la pantalla no se congele.
-    fn pick(&mut self, ctx: &egui::Context, deck: Option<usize>) {
+    fn pick(&mut self, ctx: &egui::Context, what: Pick) {
         if std::mem::replace(&mut self.picking, true) {
             return;
         }
         let (sender, wake) = (self.picked.0.clone(), waker(ctx));
-        let folder = self.library.root.clone();
+        let folder = match what {
+            Pick::Recordings => Some(self.recordings_folder()).filter(|f| f.is_dir()),
+            _ => self.library.root.clone(),
+        };
         std::thread::spawn(move || {
             let mut dialog = rfd::FileDialog::new();
             if let Some(folder) = folder {
                 dialog = dialog.set_directory(folder);
             }
-            let picked = match deck {
-                None => dialog
-                    .set_title("Elige tu carpeta de música")
-                    .pick_folder()
-                    .map(Picked::Folder),
-                Some(deck) => dialog
-                    .set_title("Elige una pista")
-                    .add_filter("Audio", EXTENSIONS)
-                    .pick_file()
-                    .map(|path| Picked::File { deck, path }),
+            let picked = match what {
+                Pick::Music => dialog.set_title("Elige tu carpeta de música").pick_folder(),
+                Pick::Recordings => dialog.set_title("Elige dónde guardar las grabaciones").pick_folder(),
+                Pick::Track { .. } => {
+                    dialog.set_title("Elige una pista").add_filter("Audio", EXTENSIONS).pick_file()
+                }
             };
-            // Una carpeta vacía significa que se ha cancelado.
-            let _ = sender.send(picked.unwrap_or(Picked::Folder(PathBuf::new())));
+            let _ = sender.send((what, picked));
             wake();
         });
     }
@@ -506,6 +571,12 @@ impl App {
         self.send(Command::Gain { deck, gain: controls::trim(d.trim) * controls::db(auto as f32) });
     }
 
+    fn choose_channel(&mut self, deck: usize, kind: Option<Kind>) {
+        self.settings.channels[deck] = kind;
+        self.settings.save();
+        self.send(Command::ChannelFx { deck, kind });
+    }
+
     /// Mover el mando enciende el filtro; dejarlo en el centro lo apaga.
     fn turn_filter(&mut self, deck: usize) {
         let amount = self.decks[deck].filter * 2.0 - 1.0;
@@ -649,9 +720,13 @@ impl App {
         while let Ok(picked) = self.picked.1.try_recv() {
             self.picking = false;
             match picked {
-                Picked::Folder(path) if path.as_os_str().is_empty() => {}
-                Picked::Folder(path) => self.open_folder(ctx, path),
-                Picked::File { deck, path } => self.load(ctx, deck, path),
+                (_, None) => {}
+                (Pick::Music, Some(path)) => self.open_folder(ctx, path),
+                (Pick::Recordings, Some(path)) => {
+                    self.settings.recordings = Some(path);
+                    self.settings.save();
+                }
+                (Pick::Track { deck }, Some(path)) => self.load(ctx, deck, path),
             }
         }
         // Lo que se suelta desde el Explorador de Windows llega sin posición fiable.
@@ -664,6 +739,9 @@ impl App {
             } else {
                 self.say("Ese archivo no es de un formato de audio compatible.");
             }
+        }
+        if self.recorder.as_ref().is_some_and(Recorder::failed) {
+            self.stop_recording();
         }
         if self.audio.take_failure() {
             self.open_audio();
@@ -725,7 +803,7 @@ impl App {
             ctx.request_repaint_after(Duration::from_millis(500));
         } else if moving || Instant::now() < self.awake_until {
             ctx.request_repaint();
-        } else if self.notice.is_some() {
+        } else if self.notice.is_some() || self.recorder.is_some() {
             ctx.request_repaint_after(Duration::from_secs(1));
         } else {
             // Parado del todo solo comprueba de vez en cuando que la tarjeta sigue ahí.
