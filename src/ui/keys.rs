@@ -347,29 +347,27 @@ impl App {
             ctx.memory_mut(|m| m.surrender_focus(id));
         }
 
-        let (shift, command, dt) = ctx.input(|i| {
-            (i.modifiers.shift, i.modifiers.command || i.modifiers.alt, i.stable_dt.min(0.05))
-        });
+        let (command, dt) =
+            ctx.input(|i| (i.modifiers.command || i.modifiers.alt, i.stable_dt.min(0.05)));
         if command {
             return;
         }
         for i in 0..self.keys.len() {
             let (action, Some(key)) = self.keys[i] else { continue };
             let down = self.key_down(ctx, key);
-            let (presses, repeats) = ctx.input(|i| {
-                let count = |again: bool| {
-                    i.events
-                        .iter()
-                        .filter(|e| match e {
-                            Event::Key { key: k, physical_key, pressed: true, repeat, .. } => {
-                                let same = if by_place(key) { *physical_key == Some(key) } else { *k == key };
-                                same && *repeat == again
-                            }
-                            _ => false,
-                        })
-                        .count()
-                };
-                (count(false), count(true))
+            let (mut presses, mut repeats) = (0, 0);
+            // Mayús cuenta si estaba pulsada al dar a la tecla, aunque ya se haya soltado.
+            let shift = ctx.input(|i| {
+                let mut shift = i.modifiers.shift;
+                for event in &i.events {
+                    let Event::Key { key: k, physical_key, pressed: true, repeat, modifiers } = event else { continue };
+                    let same = if by_place(key) { *physical_key == Some(key) } else { *k == key };
+                    if same {
+                        if *repeat { repeats += 1 } else { presses += 1 }
+                        shift = modifiers.shift;
+                    }
+                }
+                shift
             });
             let (first, hits) = (presses > 0, presses + repeats);
             if hits > 0 || down {

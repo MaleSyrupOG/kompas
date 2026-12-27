@@ -14,7 +14,7 @@ use crate::{
 };
 
 /// Graves cálidos, medios dorados y agudos casi blancos.
-pub fn tint(c: Column) -> Rgba {
+fn tint(c: Column) -> Rgba {
     const LOW: Color32 = Color32::from_rgb(0xD8, 0x4A, 0x32);
     const MID: Color32 = Color32::from_rgb(0xE5, 0xB2, 0x4F);
     const HIGH: Color32 = Color32::from_rgb(0xD9, 0xEC, 0xF2);
@@ -22,6 +22,12 @@ pub fn tint(c: Column) -> Rgba {
     let w = [c.low as f32, c.mid as f32 * 1.3, c.high as f32 * 2.2].map(|v| v * v + 0.01);
     let total: f32 = w.iter().sum();
     Rgba::from(LOW) * (w[0] / total) + Rgba::from(MID) * (w[1] / total) + Rgba::from(HIGH) * (w[2] / total)
+}
+
+/// El color de una columna, con menos luz si no está sonando o ya ha sonado.
+pub fn shade(c: Column, light: f32) -> Color32 {
+    let [r, g, b, _] = (tint(c) * light).to_array();
+    Rgba::from_rgb(r, g, b).into()
 }
 
 pub fn bar(mesh: &mut Mesh, rect: Rect, x: [f32; 2], height: f32, color: Color32) {
@@ -120,7 +126,7 @@ pub fn scrolling(
             for (i, columns) in waveform.detail.chunks(group).enumerate().take(last + 1).skip(first) {
                 let c = columns.iter().fold(Column::default(), |a, b| a.max(*b));
                 let x = [x_of(i as f64 * span), x_of((i + 1) as f64 * span)];
-                bar(&mut mesh, lane, x, c.peak as f32 / 255.0 * 0.94 * scale, (tint(c) * light).to_opaque().into());
+                bar(&mut mesh, lane, x, c.peak as f32 / 255.0 * 0.94 * scale, shade(c, light));
             }
             if row > 0 {
                 painter.hline(rect.x_range(), min.y, Stroke::new(1.0, LINE));
@@ -190,8 +196,7 @@ pub fn overview(ui: &mut Ui, rect: Rect, deck: usize, track: &Track, view: &View
         let c = columns[range].iter().fold(Column::default(), |a, b| a.max(*b));
         let at = |i: usize| lerp(rect.x_range(), i as f32 / count as f32);
         let dim = if (i as f32 / count as f32) < played { 0.3 } else { 1.0 };
-        let color: Color32 = (tint(c) * dim).to_opaque().into();
-        bar(&mut mesh, rect, [at(i), at(i + 1)], c.peak as f32 / 255.0 * 0.9, color);
+        bar(&mut mesh, rect, [at(i), at(i + 1)], c.peak as f32 / 255.0 * 0.9, shade(c, dim));
     }
     painter.add(Shape::mesh(mesh));
     let x_of = |frame: f64| lerp(rect.x_range(), (frame / total) as f32);
