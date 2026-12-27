@@ -17,6 +17,7 @@ pub struct Facts {
     pub id: String,
     pub title: String,
     pub artist: String,
+    pub genre: String,
     /// 0 si aún no se sabe.
     pub seconds: f32,
     pub bpm: f32,
@@ -50,6 +51,7 @@ impl Facts {
             id: notes::key(path).unwrap_or_default(),
             title: info.title.unwrap_or_default(),
             artist: info.artist.unwrap_or_default(),
+            genre: info.genre.unwrap_or_default(),
             seconds: info.seconds.unwrap_or(0.0) as f32,
             ..Self::default()
         }
@@ -58,7 +60,7 @@ impl Facts {
     fn to_line(&self, path: &Path) -> String {
         let clean = |text: &str| text.replace(['\t', '\n', '\r'], " ");
         format!(
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
             self.stamp.size,
             self.stamp.modified,
             self.id,
@@ -70,14 +72,18 @@ impl Facts {
             self.plays,
             clean(&self.title),
             clean(&self.artist),
+            clean(&self.genre),
             path.display()
         )
     }
 
     fn from_line(line: &str) -> Option<(PathBuf, Self)> {
-        let mut parts = line.splitn(12, '\t');
+        let parts: Vec<&str> = line.splitn(13, '\t').collect();
+        // Hasta la 0.12 no se guardaba el género. Sin fecha, se vuelven a leer sus etiquetas.
+        let old = parts.len() == 12;
+        let mut parts = parts.into_iter();
         let mut next = || parts.next();
-        let facts = Self {
+        let mut facts = Self {
             stamp: Stamp { size: next()?.parse().ok()?, modified: next()?.parse().ok()? },
             id: next()?.into(),
             seconds: next()?.parse().ok()?,
@@ -88,7 +94,13 @@ impl Facts {
             plays: next()?.parse().ok()?,
             title: next()?.into(),
             artist: next()?.into(),
+            genre: String::new(),
         };
+        if old {
+            facts.stamp = Stamp::default();
+        } else {
+            facts.genre = next()?.into();
+        }
         Some((next()?.into(), facts))
     }
 }
@@ -191,6 +203,7 @@ mod tests {
             id: id.into(),
             title: "Título: 東京".into(),
             artist: "A & B".into(),
+            genre: "House".into(),
             seconds: 361.25,
             bpm: 127.98,
             key: Key::from_code("8m"),
@@ -207,6 +220,9 @@ mod tests {
         catalog.learn("C:\\Música\\dos.mp3".into(), Facts::default());
         let again = Catalog::parse(&catalog.to_text());
         assert_eq!(again.facts, catalog.facts);
+        let old = Catalog::parse("10\t20\tx\t61.5\t128\t8m\t1\t4\t3\tUno\tAna\tC:\\uno.mp3\n");
+        let old = old.get(Path::new("C:\\uno.mp3")).unwrap();
+        assert_eq!((old.stamp, old.rating, old.artist.as_str(), old.genre.as_str()), (Stamp::default(), 4, "Ana", ""));
         assert!(Catalog::parse("nada\n\t\t\n1\t2\n").facts.is_empty());
     }
 

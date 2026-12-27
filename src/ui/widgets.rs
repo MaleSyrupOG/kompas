@@ -281,6 +281,8 @@ pub enum Glyph {
     Music,
     Folder,
     List,
+    /// Lista inteligente.
+    Smart,
     Recordings,
     History,
     Remixes,
@@ -313,6 +315,13 @@ pub fn glyph(painter: &Painter, center: Pos2, glyph: Glyph, color: Color32) {
             }
             painter.circle_filled(center + vec2(3.6, 4.0), 1.8, color);
             open(&[(5.2, 4.0), (5.2, -0.5)]);
+        }
+        Glyph::Smart => {
+            for (y, to) in [(-4.0, 6.0), (0.0, 0.0), (4.0, -1.0)] {
+                open(&[(-6.0, y), (to, y)]);
+            }
+            // Un rayo.
+            open(&[(5.0, -1.5), (2.2, 2.0), (5.8, 2.0), (3.0, 5.5)]);
         }
         Glyph::Recordings => {
             painter.circle_stroke(center, 5.5, stroke);

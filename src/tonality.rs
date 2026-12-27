@@ -32,6 +32,12 @@ impl Key {
         Some(Self { tonic: if minor { (major + 9) % 12 } else { major }, minor })
     }
 
+    /// Si dos tonos combinan: el mismo número, o el de al lado en el mismo modo.
+    pub fn blends(self, other: Self) -> bool {
+        let apart = self.number().abs_diff(other.number());
+        apart == 0 || self.minor == other.minor && matches!(apart, 1 | 11)
+    }
+
     /// Nombre habitual en español.
     pub fn name(self) -> String {
         const NOTES: [&str; 12] =

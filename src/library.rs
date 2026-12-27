@@ -2,7 +2,7 @@
 //! cada canción. Todo lo lento va en hilos aparte.
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -20,6 +20,7 @@ use crate::{
     loudness::{self, Loudness},
     notes::{self, Notes},
     settings::Favorite,
+    smart::{Around, Rules, fold},
     tonality::{self, Key},
     track::{EXTENSIONS, Track},
 };
@@ -53,6 +54,7 @@ pub enum Column {
     Order,
     Title,
     Artist,
+    Genre,
     Bpm,
     Key,
     Seconds,
@@ -125,6 +127,8 @@ pub struct Library {
 
     /// Hay datos nuevos que aún no se ven en la lista.
     stale: bool,
+    /// Y hay que volver a llenar las listas inteligentes.
+    unfilled: bool,
     refreshed: Instant,
     /// Con música sonando no se analiza: el procesador es para la mezcla.
     pub busy: Arc<AtomicBool>,
@@ -240,6 +244,7 @@ impl Library {
             selected: None,
             scanning: false,
             stale: false,
+            unfilled: true,
             refreshed: Instant::now(),
             busy: Arc::default(),
             left: Arc::default(),
@@ -403,6 +408,7 @@ impl Library {
                     self.scanning = false;
                     self.folders = tree(&files);
                     self.files = files;
+                    self.unfilled = true;
                     self.source = Source::Music;
                     self.selected = None;
                     self.left.store(0, Relaxed);
@@ -419,7 +425,7 @@ impl Library {
                 }
                 Finding::Tags(facts) => {
                     facts.into_iter().for_each(|(path, facts)| self.catalog.learn(path, facts));
-                    self.stale = true;
+                    self.news();
                 }
                 Finding::TagsDone => self.analyze_rest(),
                 Finding::Study(path, study) => self.note_study(&path, study),
@@ -450,7 +456,11 @@ impl Library {
                 f.seconds = study.seconds;
             }
         });
-        self.stale = true;
+        self.news();
+    }
+
+    fn news(&mut self) {
+        (self.stale, self.unfilled) = (true, true);
     }
 
     /// Falta poner al día la lista: hay que volver a llamar a [`Self::poll`] pronto.
@@ -522,6 +532,7 @@ impl Library {
 
     /// Rehace las filas. La canción elegida sigue elegida.
     pub fn refresh(&mut self) {
+        self.fill_smart();
         let chosen = self.selected.and_then(|i| self.rows.get(i).cloned());
         let inside = |folder: &str, wanted: &str| {
             folder.strip_prefix(wanted).is_some_and(|rest| rest.is_empty() || rest.starts_with(std::path::MAIN_SEPARATOR))
@@ -537,14 +548,14 @@ impl Library {
         };
         let mut rows: Vec<Row> = paths.into_iter().enumerate().map(|(order, path)| Row { path, order }).collect();
 
-        let filter = self.filter.to_lowercase();
+        let filter = fold(&self.filter);
         let words: Vec<&str> = filter.split_whitespace().collect();
         if !words.is_empty() {
             rows.retain(|row| {
                 let facts = self.catalog.get(&row.path);
-                let (title, artist) = facts.map_or(("", ""), |f| (&f.title, &f.artist));
+                let (title, artist, genre) = facts.map_or(("", "", ""), |f| (&f.title, &f.artist, &f.genre));
                 let place = row.path.strip_prefix(self.root.as_deref().unwrap_or(Path::new(""))).unwrap_or(&row.path);
-                let text = format!("{title} {artist} {}", place.display()).to_lowercase();
+                let text = fold(&format!("{title} {artist} {genre} {}", place.display()));
                 words.iter().all(|w| text.contains(w))
             });
         }
@@ -556,9 +567,9 @@ impl Library {
             Column::Title => rows.sort_by_cached_key(|r| self.title(&r.path).to_lowercase()),
             Column::File => rows.sort_by_cached_key(|r| stem(&r.path).to_lowercase()),
             // Lo que no se sabe va al final.
-            Column::Artist => rows.sort_by_cached_key(|r| {
-                let artist = facts(r).map_or(String::new(), |f| f.artist.to_lowercase());
-                (artist.is_empty(), artist)
+            Column::Artist | Column::Genre => rows.sort_by_cached_key(|r| {
+                let text = facts(r).map_or("", |f| if column == Column::Artist { &f.artist } else { &f.genre });
+                (text.is_empty(), text.to_lowercase())
             }),
             Column::Key => rows.sort_by_cached_key(|r| {
                 facts(r).and_then(|f| f.key).map_or((u8::MAX, false), |k| (k.number(), !k.minor))
@@ -580,13 +591,66 @@ impl Library {
         self.refreshed = Instant::now();
     }
 
+    /// Busca las canciones de las listas inteligentes, si ha cambiado algo.
+    fn fill_smart(&mut self) {
+        if !std::mem::take(&mut self.unfilled) || !self.lists.iter().any(|l| l.rules.is_some()) {
+            return;
+        }
+        let today = chrono::Local::now();
+        // El historial tiene una lista por día, con la fecha por nombre.
+        let mut played: HashMap<&Path, u32> = HashMap::new();
+        for day in &self.history {
+            let date = day.name.get(..10).and_then(|d| d.parse::<chrono::NaiveDate>().ok());
+            let Some(ago) = date.map(|d| (today.date_naive() - d).num_days().max(0) as u32) else { continue };
+            for track in &day.tracks {
+                played.entry(track).and_modify(|least| *least = ago.min(*least)).or_insert(ago);
+            }
+        }
+        let now = today.timestamp() as u64;
+        let unknown = Facts::default();
+        let mut found: Vec<Vec<PathBuf>> = vec![Vec::new(); self.lists.len()];
+        for file in &self.files {
+            let facts = self.catalog.get(&file.path).unwrap_or(&unknown);
+            let name = if facts.title.is_empty() { stem(&file.path) } else { String::new() };
+            let around = Around {
+                title: if facts.title.is_empty() { &name } else { &facts.title },
+                folder: &file.folder,
+                played: played.get(file.path.as_path()).copied(),
+                age: (file.stamp.modified > 0).then(|| (now.saturating_sub(file.stamp.modified) / 86_400) as u32),
+            };
+            for (list, found) in self.lists.iter().zip(&mut found) {
+                if list.rules.as_ref().is_some_and(|r| r.accept(facts, around)) {
+                    found.push(file.path.clone());
+                }
+            }
+        }
+        for (list, found) in self.lists.iter_mut().zip(found).filter(|(l, _)| l.rules.is_some()) {
+            list.tracks = found;
+        }
+    }
+
     pub fn rate(&mut self, path: &Path, rating: u8) {
         self.catalog.edit(path, |f| f.rating = if f.rating == rating { 0 } else { rating });
+        self.news();
+    }
+
+    pub fn is_smart(&self, list: usize) -> bool {
+        self.lists.get(list).is_some_and(|l| l.rules.is_some())
+    }
+
+    /// Cambia las condiciones de una lista inteligente.
+    pub fn set_rules(&mut self, list: usize, rules: Rules) -> std::io::Result<()> {
+        let Some(list) = self.lists.get_mut(list) else { return Ok(()) };
+        list.rules = Some(rules);
+        let result = list.save();
+        self.unfilled = true;
+        self.refresh();
+        result
     }
 
     /// Añade canciones al final de una lista.
     pub fn add_to_list(&mut self, list: usize, tracks: &[PathBuf]) -> std::io::Result<()> {
-        let Some(target) = self.lists.get_mut(list) else { return Ok(()) };
+        let Some(target) = self.lists.get_mut(list).filter(|l| l.rules.is_none()) else { return Ok(()) };
         target.tracks.extend_from_slice(tracks);
         let result = target.save();
         if self.source == Source::List(list) {
@@ -595,9 +659,10 @@ impl Library {
         result
     }
 
-    pub fn create_list(&mut self) -> std::io::Result<usize> {
-        let list = List::create(Shelf::Lists, "Lista nueva")?;
-        self.lists.push(list);
+    pub fn create_list(&mut self, rules: Option<Rules>) -> std::io::Result<usize> {
+        let name = if rules.is_some() { "Lista inteligente" } else { "Lista nueva" };
+        self.lists.push(List::create(Shelf::Lists, name, rules)?);
+        self.news();
         Ok(self.lists.len() - 1)
     }
 
@@ -617,7 +682,7 @@ impl Library {
     /// Cambia la lista que se está viendo y la guarda.
     pub fn edit_shown(&mut self, change: impl FnOnce(&mut List)) -> std::io::Result<()> {
         let Source::List(index) = self.source else { return Ok(()) };
-        let Some(list) = self.lists.get_mut(index) else { return Ok(()) };
+        let Some(list) = self.lists.get_mut(index).filter(|l| l.rules.is_none()) else { return Ok(()) };
         change(list);
         let result = list.save();
         self.refresh();
@@ -630,7 +695,7 @@ impl Library {
         self.catalog.edit(path, |f| f.plays += 1);
         let today = chrono::Local::now().format("%Y-%m-%d").to_string();
         if self.history.first().is_none_or(|l| l.name != today) {
-            let Ok(list) = List::create(Shelf::History, &today) else { return };
+            let Ok(list) = List::create(Shelf::History, &today, None) else { return };
             self.history.insert(0, list);
             if let Source::History(i) = &mut self.source {
                 *i += 1;
@@ -638,7 +703,7 @@ impl Library {
         }
         self.history[0].tracks.push(path.to_path_buf());
         let _ = self.history[0].save();
-        self.stale = true;
+        self.news();
     }
 }
 
@@ -700,6 +765,36 @@ mod tests {
         library.filter = "house".into();
         library.refresh();
         assert_eq!((names(&library), library.selected), (vec!["tres".into(), "dos".to_string()], None));
+    }
+
+    #[test]
+    fn una_lista_inteligente_se_llena_sola() {
+        let mut library = library();
+        library.lists = vec![List::default()];
+        library.lists[0].rules = Rules::parse("todas\nbpm\tdesde\t121\n");
+        library.unfilled = true;
+        library.show(Source::List(0));
+        assert_eq!(names(&library), ["uno"]);
+
+        // Cambia con lo que se sabe de cada canción, no a mano.
+        library.note_study(Path::new("/m/House/dos.mp3"), Study { seconds: 60.0, bpm: 125.0, key: None });
+        library.refresh();
+        assert_eq!(names(&library), ["uno", "dos"]);
+        library.add_to_list(0, &["/m/otra.mp3".into()]).unwrap();
+        library.edit_shown(|l| l.tracks.clear()).unwrap();
+        assert_eq!(library.lists[0].tracks.len(), 2);
+
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        library.history = vec![List::default()];
+        (library.history[0].name, library.history[0].tracks) = (today, vec!["/m/uno.mp3".into()]);
+        library.lists[0].rules = Rules::parse("todas\nsono\tdentro\t1\n");
+        library.news();
+        library.refresh();
+        assert_eq!(names(&library), ["uno"]);
+        library.lists[0].rules = Rules::parse("todas\nsono\tfuera\t1\n");
+        library.news();
+        library.refresh();
+        assert_eq!(names(&library), ["dos", "tres"]);
     }
 
     #[test]

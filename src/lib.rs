@@ -26,6 +26,7 @@ pub mod recorder;
 pub mod remix;
 pub mod sets;
 pub mod settings;
+pub mod smart;
 pub mod stems;
 pub mod stretch;
 pub mod tonality;
