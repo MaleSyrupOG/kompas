@@ -21,6 +21,7 @@ use crate::{
     lists::safe,
     loudness, notes,
     remix::{CELLS, COLUMNS, ColumnControls, Play, long_enough},
+    sequence::{LENGTHS, MOST, Step},
     stems::{PARTS, Stems, flac},
     track::{self, Track},
 };
@@ -249,6 +250,8 @@ pub struct Set {
     pub quantize: bool,
     pub knobs: [Knobs; COLUMNS],
     pub cells: [[Option<Cell>; CELLS]; COLUMNS],
+    /// Golpes que dura la secuencia grabada, y lo que lanza.
+    pub sequence: Option<(f64, Vec<Step>)>,
 }
 
 /// De un cuarto de golpe a 32.
@@ -267,7 +270,7 @@ struct Written {
 impl Set {
     pub fn new(name: String, bpm: f64) -> Self {
         let cells = std::array::from_fn(|_| std::array::from_fn(|_| None));
-        Self { name, bpm, quantum: 0, quantize: true, knobs: Default::default(), cells }
+        Self { name, bpm, quantum: 0, quantize: true, knobs: Default::default(), cells, sequence: None }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -300,6 +303,13 @@ impl Set {
                 i + 1
             );
         }
+        if let Some((length, steps)) = &self.sequence {
+            let step = |s: &Step| {
+                let cell = s.cell.map_or("-".into(), |cell| (cell + 1).to_string());
+                format!("{}:{}:{cell}", s.at, s.column + 1)
+            };
+            text += &format!("secuencia={length}\t{}\n", steps.iter().map(step).collect::<Vec<_>>().join(" "));
+        }
         text
     }
 
@@ -314,6 +324,21 @@ impl Set {
                 "golpes" if words.len() == 2 => {
                     set.quantize = words[1] == "si";
                     set.quantum = words[0].parse().ok().filter(|q| QUANTA.contains(q)).unwrap_or(set.quantum);
+                }
+                "secuencia" => {
+                    let Some(length) = LENGTHS.into_iter().map(f64::from).find(|l| head.parse() == Ok(*l)) else { continue };
+                    let step = |text: &str| {
+                        let (at, place) = text.split_once(':')?;
+                        let (column, cell) = place.split_once(':')?;
+                        let within = |text: &str, count| text.parse::<usize>().ok()?.checked_sub(1).filter(|i| *i < count);
+                        Some(Step {
+                            at: at.parse().ok().filter(|at| (0.0..=length).contains(at))?,
+                            column: within(column, COLUMNS)?,
+                            cell: if cell == "-" { None } else { Some(within(cell, CELLS)?) },
+                        })
+                    };
+                    let steps: Vec<Step> = rest.split_whitespace().filter_map(step).take(MOST).collect();
+                    set.sequence = Some((length, steps)).filter(|s| !s.1.is_empty());
                 }
                 "columna" | "celda" => {
                     let flags = words.pop().unwrap_or("");
@@ -697,6 +722,8 @@ mod tests {
         set.cells[0][0] = Some(Cell::new("Bajo", a.sound.clone(), 0.0..9000.0, 2250.0));
         set.cells[3][15] = Some(a);
         set.cells[1][2] = Some(Cell { looped: false, synced: false, ..Cell::new("Golpe", tone("b", 700), 0.0..700.0, 24_000.0) });
+        let step = |at, column, cell| Step { at, column, cell };
+        set.sequence = Some((8.0, vec![step(0.0, 0, Some(0)), step(2.75, 3, Some(15)), step(7.5, 0, None)]));
         shelf.save(set.clone());
         wait(&mut shelf, &named(&["Bucles"]));
         // El mismo sonido en dos celdas con otro nombre son dos archivos; con el mismo, uno.
@@ -711,6 +738,7 @@ mod tests {
         let (back, missing) = *loaded;
         assert_eq!((back.name.as_str(), missing), ("Viernes", 0));
         assert_eq!(back.to_text(), set.to_text());
+        assert_eq!(back.sequence, set.sequence);
         assert!(back.cells[3][15].as_ref().unwrap().sound.samples == set.cells[3][15].as_ref().unwrap().sound.samples);
 
         // Quitar una celda borra su sonido. Lo que haya puesto otro en la carpeta se respeta.
@@ -731,9 +759,10 @@ mod tests {
 
     #[test]
     fn un_conjunto_roto_no_rompe_nada() {
-        let text = "bpm=nan\ngolpes=9 si\ncolumna=7 1 1 tono\ncolumna=x\ncelda=1 1 0 9 9 0 0 0 bucle\t../fuera.flac\tx\ncelda=0 1 0 9 9 0 0 0 bucle\ta.flac\tx\ncelda=1 1 0 9\n=\n";
+        let text = "bpm=nan\ngolpes=9 si\ncolumna=7 1 1 tono\ncolumna=x\ncelda=1 1 0 9 9 0 0 0 bucle\t../fuera.flac\tx\ncelda=0 1 0 9 9 0 0 0 bucle\ta.flac\tx\ncelda=1 1 0 9\n=\nsecuencia=7\t0:1:1\nsecuencia=8\t9:1:1 nan:1:1 0:5:1 0:1:17 0:0:1 x\n";
         let (set, cells) = Set::parse("x", text);
         assert_eq!((set.bpm, set.quantum, cells.len()), (120.0, 0, 0));
+        assert!(set.sequence.is_none());
         let written = |numbers| Written { column: 0, cell: 0, numbers, flags: String::new(), file: String::new(), name: String::new() };
         let sound = tone("a", 5000);
         assert!(written([0.0, 5000.0, 1000.0, 0.0, 0.0, 0.0]).with(sound.clone()).is_some());

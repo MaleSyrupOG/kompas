@@ -16,6 +16,7 @@ mod mixer;
 mod remix;
 mod screen;
 mod smart;
+mod sequence;
 mod stems;
 mod theme;
 mod top;

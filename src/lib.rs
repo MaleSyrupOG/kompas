@@ -27,6 +27,7 @@ pub mod preview;
 mod reader;
 pub mod recorder;
 pub mod remix;
+pub mod sequence;
 pub mod sets;
 pub mod settings;
 pub mod smart;
