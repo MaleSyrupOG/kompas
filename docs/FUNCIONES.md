@@ -37,16 +37,17 @@ Estados: **hecho**, **en parte**, **pendiente** y **fuera por ahora**.
 
 | Función | Estado | Notas |
 | --- | --- | --- |
-| Unidades de efectos asignables a cada plato | Hecho | Dos unidades, con tres efectos a la vez o uno con tres mandos. 13 efectos propios, al compás de la mezcla: Delay, Ping Pong, Reverb, Gater, Roll, Flanger, Phaser, Auto Filter, Auto Pan, Ring Mod, Lo-Fi, Drive y Noise |
-| Efectos de canal con un solo mando | Hecho | El filtro, solo o acompañado de Reverb, Delay, Noise, Gater, Flanger, Phaser o Lo-Fi |
-| Secuenciador de batería de 16 pasos con Duck | Hecho | Una batería por unidad, así que pueden sonar dos sonidos a la vez. Seis kits propios de ocho sonidos, calculados con fórmulas, y ocho patrones propios por sonido |
+| Cuatro unidades de efectos asignables a cada plato | Hecho | Dos o cuatro, con tres efectos a la vez o uno con tres mandos |
+| Más de 40 efectos | En parte | 34 efectos propios. Ecos: Delay, Ping Pong, Tape Echo, Duck Echo, Reverb, Shimmer y Freeze. Ritmo: Gater, Tremolo, Auto Pan, Roll, Slicer, Reverse y Brake. Modulación: Flanger, Phaser, Chorus, Rotary, Shifter, Pitch y Ring Mod. Filtros: Filter, Auto Filter, Auto Wah, Formant, Resonator y Telephone. Color: Lo-Fi, Drive, Folder, Punch, Glue, Width y Noise |
+| Efectos de canal con un solo mando | Hecho | El filtro, solo o acompañado de Reverb, Delay, Tape Echo, Noise, Gater, Flanger, Phaser, Shifter o Lo-Fi |
+| Secuenciador de batería de 16 pasos con Duck | Hecho | Una batería por unidad, así que pueden sonar cuatro sonidos a la vez. Seis kits propios de ocho sonidos, calculados con fórmulas, y ocho patrones propios por sonido |
 
 ## Mezcla
 
 | Función | Estado | Notas |
 | --- | --- | --- |
 | Ecualizador de tres bandas que las elimina | Hecho | |
-| Varios modelos de ecualizador y de filtro | Pendiente | Entrega 3. Hay uno de cada |
+| Cuatro modelos de ecualizador y tres de filtro | Hecho | Modelos propios. No imitan ninguna mesa concreta |
 | Igualar el volumen de las pistas | Hecho | Con la norma ITU-R BS.1770 |
 | Maximizar el volumen sin distorsión | Hecho | BOOST sube la mezcla 3, 6 o 9 dB. Un limitador propio, que mira 2 ms por delante, evita que sature |
 | Grabar la sesión | Hecho | En WAV de 24 bits |
@@ -98,7 +99,7 @@ Estados: **hecho**, **en parte**, **pendiente** y **fuera por ahora**.
 
 1. **BPM, rejilla, sincronía y tono.** Hecha.
 2. **Bucles, saltos, puntos guardados, flux, inversa, KEY y la disposición de la captura.** Hecha.
-3. **Efectos, filtros, maximizador y grabación.** Hecho, salvo elegir entre varios modelos de ecualizador y de filtro.
+3. **Efectos, filtros, maximizador y grabación.** Hecho.
 4. **Biblioteca con listas, tonalidad, escucha previa y atajos a medida.** Hecha, salvo las listas inteligentes.
 5. **Stems, secuenciador y platos de remezcla.** Hechos, salvo abrir archivos .stem.mp4 y grabar secuencias de remezcla.
-6. **Lo demás**, que es lo siguiente: más modelos de ecualizador y de filtro, más efectos y cuatro unidades, grabadora de bucles, entrada en directo, mesa externa, listas inteligentes, colores de onda, ASIO, CD de audio y MIDI Clock. Es el orden que aceptó Aleix el 27 de diciembre de 2026.
+6. **Lo demás**, que es lo siguiente. Hechos los modelos de ecualizador y de filtro, los efectos y las cuatro unidades. Faltan: grabadora de bucles, entrada en directo, mesa externa, listas inteligentes, colores de onda, ASIO, CD de audio y MIDI Clock. Es el orden que aceptó Aleix el 27 de diciembre de 2026.

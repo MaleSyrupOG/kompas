@@ -217,7 +217,7 @@ const HELP: [Section; 4] = [
             (&[Sync, LeadTempo], "Sincronizar con el maestro. Hacerlo maestro"),
             (&[Keylock], "Conservar el tono al cambiar el tempo"),
             (&[EditGrid], "Retocar la rejilla de tiempos"),
-            (&[SendFx(0), SendFx(1)], "Pasar por la unidad de efectos 1 o 2"),
+            (&[SendFx(0), SendFx(1)], "Pasar por la unidad de efectos 1 o 2 (con Mayús, 3 o 4)"),
             (&[Stems], "Separar batería, bajo y voz, y mostrar u ocultar las partes"),
             (
                 &[MutePart(0), MutePart(1), MutePart(2), MutePart(3)],
@@ -233,8 +233,8 @@ const HELP: [Section; 4] = [
         "Mezcla y biblioteca",
         &[
             (&[FadeLeft, FadeRight], "Mover el crossfader. Con Mayús, de golpe hasta el extremo"),
-            (&[Effect(0, 0), Effect(0, 1), Effect(0, 2)], "Efectos de la unidad 1, o PLAY, NEXT y DUCK de su batería"),
-            (&[Effect(1, 0), Effect(1, 1), Effect(1, 2)], "Lo mismo en la unidad 2"),
+            (&[Effect(0, 0), Effect(0, 1), Effect(0, 2)], "Efectos de la unidad 1, o PLAY, NEXT y DUCK de su batería (con Mayús, la 3)"),
+            (&[Effect(1, 0), Effect(1, 1), Effect(1, 2)], "Lo mismo en la unidad 2 (con Mayús, la 4)"),
             (&[Previous, Next], "Recorrer la lista de canciones"),
             (&[Load], "Cargar la canción elegida en el plato activo"),
             (&[PreviewSong], "Escucharla en los auriculares sin cargarla"),
@@ -398,6 +398,7 @@ impl App {
     #[allow(clippy::too_many_arguments)]
     fn act(&mut self, ctx: &egui::Context, action: Action, key: Key, first: bool, hits: usize, down: bool, shift: bool, dt: f32) {
         let deck = self.focus;
+        let four = self.settings.four_units;
         let visible = |app: &Self, d: usize| app.visible_decks().contains(&d);
         let own = if let Cue(d) = action { d } else { deck };
         if hits > 0 && visible(self, own) && self.remix_key(own, action, Holder::Key(key), hits, first, shift) {
@@ -416,11 +417,11 @@ impl App {
             DoubleLoop if first => self.resize_loop(deck, 1),
             Reverse if first => self.hold(deck, Held::Reverse, Holder::Key(key)),
             Flux if first => self.toggle_flux(deck),
-            SendFx(unit) if first => self.toggle_fx(deck, unit),
+            SendFx(unit) if first => self.toggle_fx(deck, if shift && four { unit + 2 } else { unit }),
             Stems if first => self.press_stems(deck),
             MutePart(part) if first && shift => self.solo_part(deck, part),
             MutePart(part) if first => self.toggle_part(deck, part),
-            Effect(unit, slot) if first => self.toggle_effect(unit, slot),
+            Effect(unit, slot) if first => self.toggle_effect(if shift && four { unit + 2 } else { unit }, slot),
             Focus(d) if first && visible(self, d) => self.focus = d,
             PlayHere if first => self.toggle_play(deck),
             Slower if down => self.key_nudge = -NUDGE,

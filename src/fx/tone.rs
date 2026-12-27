@@ -12,7 +12,7 @@ const VOWELS: [[f32; 3]; 5] =
 /// Dos cadenas de filtros que dejan el mismo sonido con 90 grados de diferencia. Salen de un
 /// filtro elíptico de orden 17 partido en dos: 50 dB de rechazo desde 40 Hz, a 48 kHz.
 const QUADRATURE: [[f32; 4]; 2] =
-    [[0.131_418_16, 0.662_963_94, 0.914_608_14, 0.982_532_24], [0.410_658_69, 0.825_616_17, 0.959_807_86, 0.995_123_97]];
+    [[0.131_418_2, 0.662_963_9, 0.914_608_1, 0.982_532_2], [0.410_658_7, 0.825_616_2, 0.959_807_9, 0.995_124]];
 
 /// Memoria de esas dos cadenas, por canal.
 #[derive(Clone, Copy, Default)]

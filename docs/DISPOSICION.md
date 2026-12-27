@@ -11,7 +11,7 @@ Regla: un control no aparece hasta que funciona. La columna "Desde" dice en qué
 | Carga del motor y estado del sonido | Ver si el PC va sobrado y si la tarjeta responde | 0.3 |
 | Medidor horizontal, en el centro | Nivel de la mezcla | 0.3 |
 | Hora | | 0.3 |
-| Menú de disposición | Dos o cuatro platos, ondas juntas | 0.3 |
+| Menú de disposición | Dos o cuatro platos, ondas juntas, dos o cuatro unidades de efectos | 0.3 |
 | Ajustes, teclado y pantalla completa | En ajustes se eligen los altavoces y los auriculares; en teclado se cambian los atajos | 0.3 |
 | Punto de grabación | Grabar la sesión, con el tiempo grabado al lado | 0.5 |
 
@@ -22,6 +22,7 @@ Regla: un control no aparece hasta que funciona. La columna "Desde" dice en qué
 | Unidad de tres efectos | D/W mezcla el sonido con y sin efecto. Tres menús eligen los efectos, por ejemplo Delay, Reverb y Gater. Cada uno tiene su mando y su ON/OFF. Se pueden ocultar con FX, en la franja | 0.4 |
 | La misma unidad con un solo efecto | Un menú y tres mandos con los ajustes de ese efecto, más RST para devolverlos a su sitio | 0.4 |
 | Secuenciador de batería | VOL, menú de sonidos, PLAY, dos filas de ocho pasos, mando de patrón, PITCH, DECAY, PREV y NEXT para cambiar de sonido, y DUCK para bajar la pista en cada golpe | 0.7 |
+| Unidades 3 y 4 | Otra fila debajo, si se eligen en el menú de disposición. No sale en la captura | 0.11 |
 | Cambio de panel, en el borde | Alterna entre efectos y grabadora de bucles | pendiente |
 
 ## Panel central
@@ -46,10 +47,10 @@ A y B arriba, C y D debajo. Cada canal tiene dos columnas con el medidor en medi
 | GAIN | Ganancia de entrada | Igualar solo el volumen de todas las pistas | 0.3 |
 | FLTR | A la izquierda quita agudos, a la derecha quita graves | Activar o quitar | 0.3 |
 | Menú de FLTR | Elegir el efecto que acompaña al filtro. Crece a los dos lados del centro | | 0.5 |
-| FX 1 y 2 | Qué unidad de efectos pasa por este canal | | 0.4 |
+| FX 1 y 2 | Qué unidad de efectos pasa por este canal. Del 1 al 4 si hay cuatro | | 0.4 |
 | KEY | Sube o baja el tono sin cambiar el tempo | Conservar el tono | 0.3 |
 | Auriculares | Escuchar el canal antes de mezclarlo | | 0.3 |
-| HI, MID y LO | Ecualizador | Quitar la banda entera | 0.3 |
+| HI, MID y LO | Ecualizador. Con el modelo de cuatro bandas, MID + y MID − | Quitar la banda entera | 0.3 |
 | Volumen | | | 0.3 |
 
 La captura no muestra el crossfader. En Kompas va debajo de los canales, con el volumen de los auriculares y su mezcla, porque se usa con las flechas del teclado.

@@ -1,12 +1,12 @@
-//! Las dos unidades de efectos, encima de los platos. Cada una puede ser también una caja
+//! Las unidades de efectos, encima de los platos. Cada una puede ser también una caja
 //! de ritmos: ver `drums.rs`.
 
 use eframe::egui::{self, Align2, Color32, ComboBox, Rect, Response, pos2, vec2};
 
 use super::{App, inside, theme::*, widgets::*};
 use crate::{
-    engine::Command,
-    fx::{Kind, Mode, SLOTS},
+    engine::{Command, DECKS},
+    fx::{Kind, Mode, SLOTS, UNITS},
 };
 
 pub(super) const HEIGHT: f32 = 64.0;
@@ -23,11 +23,11 @@ const LEAD: f32 = 26.0;
 const CELL: f32 = 58.0;
 
 impl Columns {
-    /// Ancho fijo: la unidad 1 pegada a la izquierda y la 2, a la derecha.
+    /// Ancho fijo: las impares pegadas a la izquierda y las pares, a la derecha.
     fn new(rect: Rect, unit: usize) -> Self {
         let area = rect.shrink2(vec2(8.0, 5.0));
         let menu = (area.width() - LEAD - CELL * 4.0).clamp(96.0, 150.0);
-        let left = if unit == 0 { area.left() } else { area.right() - LEAD - CELL * 4.0 - menu };
+        let left = if unit.is_multiple_of(2) { area.left() } else { area.right() - LEAD - CELL * 4.0 - menu };
         Self { area, left, menu, color: UNIT[unit] }
     }
 
@@ -73,6 +73,30 @@ impl Columns {
 impl App {
     pub(super) fn send_unit(&mut self, unit: usize) {
         self.send(Command::Fx { unit, controls: self.units[unit] });
+    }
+
+    pub(super) fn visible_units(&self) -> usize {
+        if self.settings.four_units { UNITS } else { 2 }
+    }
+
+    pub(super) fn set_four_units(&mut self, on: bool) {
+        self.settings.four_units = on;
+        self.settings.save();
+        if on {
+            self.settings.show_fx = true;
+            return;
+        }
+        // Lo que no se ve no debe seguir sonando.
+        for unit in 2..UNITS {
+            for deck in 0..DECKS {
+                if self.decks[deck].fx[unit] {
+                    self.toggle_fx(deck, unit);
+                }
+            }
+            if self.drums[unit].on {
+                self.toggle_drums(unit);
+            }
+        }
     }
 
     pub(super) fn toggle_fx(&mut self, deck: usize, unit: usize) {

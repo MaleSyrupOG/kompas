@@ -21,6 +21,8 @@ pub struct Settings {
     pub quantize: bool,
     /// Unidades de efectos a la vista.
     pub show_fx: bool,
+    /// Cuatro unidades de efectos, en vez de dos.
+    pub four_units: bool,
     /// Efectos elegidos en cada unidad.
     pub fx: [[Kind; SLOTS]; UNITS],
     /// Kit de batería de cada unidad.
@@ -92,6 +94,7 @@ impl Default for Settings {
             snap: true,
             quantize: true,
             show_fx: true,
+            four_units: false,
             fx: fx::FIRST,
             kits: [0; UNITS],
             channels: [None; DECKS],
@@ -149,8 +152,7 @@ impl Settings {
                 "ajustar_cue" => s.snap = value == "si",
                 "saltos_a_tiempo" => s.quantize = value == "si",
                 "ver_efectos" => s.show_fx = value == "si",
-                "efectos_1" => read_kinds(&mut s.fx[0], value),
-                "efectos_2" => read_kinds(&mut s.fx[1], value),
+                "cuatro_unidades" => s.four_units = value == "si",
                 "baterias" => {
                     for (kit, name) in s.kits.iter_mut().zip(value.split(',')) {
                         *kit = (0..KITS).find(|i| kits::name(*i) == name).unwrap_or(*kit);
@@ -176,6 +178,10 @@ impl Settings {
                     if let Some(action) = key.strip_prefix("tecla_") {
                         s.keys.insert(action.into(), value.into());
                     }
+                    let unit = key.strip_prefix("efectos_").and_then(|n| n.parse::<usize>().ok());
+                    if let Some(kinds) = unit.and_then(|n| s.fx.get_mut(n.checked_sub(1)?)) {
+                        read_kinds(kinds, value);
+                    }
                 }
             }
         }
@@ -187,12 +193,13 @@ impl Settings {
     pub fn to_text(&self) -> String {
         let yes = |v: bool| if v { "si" } else { "no" };
         let mut text = format!(
-            "cuatro_platos={}\nondas_juntas={}\najustar_cue={}\nsaltos_a_tiempo={}\nver_efectos={}\nsalida_dividida={}\n",
+            "cuatro_platos={}\nondas_juntas={}\najustar_cue={}\nsaltos_a_tiempo={}\nver_efectos={}\ncuatro_unidades={}\nsalida_dividida={}\n",
             yes(self.four_decks),
             yes(self.waves_together),
             yes(self.snap),
             yes(self.quantize),
             yes(self.show_fx),
+            yes(self.four_units),
             yes(self.split_output)
         );
         for (i, kinds) in self.fx.iter().enumerate() {
@@ -251,8 +258,14 @@ mod tests {
             snap: false,
             quantize: false,
             show_fx: false,
-            fx: [[Kind::Drive, Kind::LoFi, Kind::PingPong], [Kind::RingMod; SLOTS]],
-            kits: [3, 1],
+            four_units: true,
+            fx: [
+                [Kind::Drive, Kind::LoFi, Kind::PingPong],
+                [Kind::RingMod; SLOTS],
+                [Kind::Brake, Kind::Glue, Kind::TapeEcho],
+                [Kind::Filter, Kind::AutoFilter, Kind::Width],
+            ],
+            kits: [3, 1, 0, 5],
             channels: [None, Some(Kind::Noise), Some(Kind::Reverb), None],
             eq: EqModel::Four,
             filter: FilterModel::Ladder,
