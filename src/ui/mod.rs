@@ -2,6 +2,7 @@
 
 mod browser;
 mod deck;
+mod grid;
 mod keys;
 mod mixer;
 mod theme;
@@ -25,7 +26,8 @@ use crate::{
     audio::{Audio, DeviceInfo},
     controls,
     engine::{Band, Command, DECKS, Output, Remote, Side},
-    library::{Event, Library, is_audio},
+    grid::Grid,
+    library::{Event, Library, Loaded, is_audio},
     settings::Settings,
     track::{EXTENSIONS, Track},
 };
@@ -39,11 +41,16 @@ const NOTICE: Duration = Duration::from_secs(7);
 
 struct Deck {
     track: Option<Arc<Track>>,
+    grid: Option<Arc<Grid>>,
+    /// Clave con la que se guardan los retoques de la pista.
+    key: Option<String>,
     /// Nombre del archivo que se está cargando.
     loading: Option<String>,
     request: u64,
-    /// De -1 (más lento) a 1 (más rápido).
-    tempo: f64,
+    /// Velocidad: 1 es la original.
+    ratio: f64,
+    keylock: bool,
+    synced: bool,
     range: usize,
     trim: f32,
     eq: [f32; 3],
@@ -62,9 +69,13 @@ impl Deck {
     fn new(side: Side) -> Self {
         Self {
             track: None,
+            grid: None,
+            key: None,
             loading: None,
             request: 0,
-            tempo: 0.0,
+            ratio: 1.0,
+            keylock: true,
+            synced: false,
             range: 0,
             trim: 0.5,
             eq: [0.5; 3],
@@ -79,8 +90,10 @@ impl Deck {
         }
     }
 
-    fn ratio(&self) -> f64 {
-        controls::tempo(self.tempo, TEMPO_RANGES[self.range])
+    /// BPM que se está oyendo.
+    fn bpm(&self) -> Option<f64> {
+        let rate = self.track.as_ref()?.sample_rate;
+        Some(self.grid.as_ref()?.bpm_at(self.position, rate) * self.ratio)
     }
 }
 
@@ -109,9 +122,13 @@ pub struct App {
     reveal: Option<usize>,
     /// Plato al que se dirigen los atajos de teclado.
     focus: usize,
+    /// El que lo era antes del último clic.
+    focus_before: usize,
     key_nudge: f64,
     want_load: Option<(usize, PathBuf)>,
     help_open: bool,
+    grid_open: bool,
+    taps: grid::Taps,
     sound_open: bool,
     devices: Vec<DeviceInfo>,
     notice: Option<(String, Instant)>,
@@ -141,9 +158,12 @@ impl App {
             list_view: (0.0, 0.0),
             reveal: None,
             focus: 0,
+            focus_before: 0,
             key_nudge: 0.0,
             want_load: None,
             help_open: false,
+            grid_open: false,
+            taps: grid::Taps::default(),
             sound_open: false,
             devices: Vec::new(),
             notice: None,
@@ -153,6 +173,7 @@ impl App {
             settings,
         };
         app.open_audio();
+        app.remote.send(Command::Snap(app.settings.snap));
         app.remote.send(Command::MonitorVolume(controls::fader(app.monitor_volume)));
         if let Some(folder) = app.settings.folder.clone().filter(|f| f.is_dir()) {
             app.library.open_folder(folder, waker(&cc.egui_ctx));
@@ -226,7 +247,7 @@ impl App {
         }
     }
 
-    fn finish_load(&mut self, deck: usize, request: u64, result: Result<Arc<Track>, String>) {
+    fn finish_load(&mut self, deck: usize, request: u64, result: Result<Loaded, String>) {
         if request != self.decks[deck].request {
             return;
         }
@@ -236,10 +257,13 @@ impl App {
             Ok(_) if self.playing(deck) => {
                 self.say(format!("El plato {} ya está sonando: no se ha cargado {name}.", theme::LETTER[deck]));
             }
-            Ok(track) => {
-                self.decks[deck].track = Some(track.clone());
-                self.decks[deck].position = 0.0;
-                self.send(Command::Load { deck, track });
+            Ok(Loaded { track, grid, key }) => {
+                let d = &mut self.decks[deck];
+                d.track = Some(track.clone());
+                d.grid = grid.clone();
+                d.key = key;
+                d.position = 0.0;
+                self.send(Command::Load { deck, track, grid });
             }
         }
     }
@@ -311,8 +335,35 @@ impl App {
     }
 
     fn send_tempo(&mut self, deck: usize) {
-        let ratio = self.decks[deck].ratio();
+        let ratio = self.decks[deck].ratio;
+        self.decks[deck].synced = self.master() == Some(deck) && self.decks[deck].synced;
         self.send(Command::Tempo { deck, ratio });
+    }
+
+    /// Plato que marca el tempo.
+    fn master(&self) -> Option<usize> {
+        Some(self.remote.shared.master.load(Relaxed)).filter(|m| *m < DECKS)
+    }
+
+    fn toggle_sync(&mut self, deck: usize) {
+        if self.decks[deck].grid.is_none() && self.decks[deck].track.is_some() && !self.decks[deck].synced {
+            self.say("Esta pista no tiene rejilla de tiempos. Pulsa Rejilla para marcar el ritmo.");
+        }
+        self.decks[deck].synced ^= true;
+        let on = self.decks[deck].synced;
+        self.send(Command::Sync { deck, on });
+    }
+
+    fn toggle_keylock(&mut self, deck: usize) {
+        self.decks[deck].keylock ^= true;
+        let on = self.decks[deck].keylock;
+        self.send(Command::Keylock { deck, on });
+    }
+
+    fn toggle_snap(&mut self) {
+        self.settings.snap ^= true;
+        self.settings.save();
+        self.send(Command::Snap(self.settings.snap));
     }
 
     fn send_eq(&mut self, deck: usize, band: Band) {
@@ -347,14 +398,15 @@ impl App {
         View {
             position: self.decks[deck].position,
             cue: self.remote.shared.decks[deck].cue.get(),
-            tempo: self.decks[deck].ratio(),
+            tempo: self.decks[deck].ratio,
         }
     }
 
     fn scrolling_wave(&mut self, ui: &mut egui::Ui, rect: Rect, deck: usize) {
         let view = self.view(deck);
         let track = self.decks[deck].track.clone();
-        if let Some(frame) = wave::scrolling(ui, rect, deck, track.as_deref(), &view, self.zoom) {
+        let grid = self.decks[deck].grid.clone();
+        if let Some(frame) = wave::scrolling(ui, rect, deck, track.as_deref(), grid.as_deref(), &view, self.zoom) {
             self.decks[deck].position = frame.max(0.0);
             self.send(Command::Seek { deck, frame });
         }
@@ -372,6 +424,12 @@ impl App {
                 Event::Folder { root, entries } => {
                     self.selected = None;
                     self.library.set_entries(root, entries);
+                }
+                Event::Grid { deck, request, grid } => {
+                    if request == self.decks[deck].request && self.decks[deck].loading.is_none() {
+                        self.decks[deck].grid = grid.clone();
+                        self.send(Command::Grid { deck, grid });
+                    }
                 }
                 Event::Track { deck, request, result } => self.finish_load(deck, request, result),
             }
@@ -410,15 +468,20 @@ impl App {
     fn animate(&mut self, dt: f32) -> bool {
         let mut moving = false;
         let fall = 0.05f32.powf(dt / 0.4);
+        let master = self.master();
         for i in 0..DECKS {
             let playing = self.playing(i);
             let state = &self.remote.shared.decks[i];
             let (target, level) = (state.position.get(), state.level.get());
+            let (tempo, synced) = (state.tempo.get(), state.synced.load(Relaxed));
             let d = &mut self.decks[i];
+            if synced && d.synced && master != Some(i) {
+                d.ratio = tempo;
+            }
             let Some(track) = &d.track else { continue };
             let rate = track.sample_rate as f64;
             if playing {
-                d.position += rate * (d.ratio() + d.nudge) * dt as f64;
+                d.position += rate * (d.ratio + d.nudge) * dt as f64;
                 let error = target - d.position;
                 d.position += if error.abs() > rate * 0.12 { error } else { error * 0.12 };
             } else {
@@ -495,7 +558,7 @@ impl eframe::App for App {
         }
 
         // Platos a los lados y mesa en el centro.
-        let main = row(y, if four && !together { 412.0 } else { 316.0 });
+        let main = row(y, if four && !together { 456.0 } else { 344.0 });
         let mixer_width = if four { 392.0 } else { 232.0 };
         let mixer = Rect::from_center_size(main.center(), vec2(mixer_width, main.height()));
         self.mixer(ui, mixer);
@@ -512,6 +575,7 @@ impl eframe::App for App {
         self.browser(ui, browser);
         self.sound_window(&ctx);
         self.help_window(&ctx);
+        self.grid_window(&ctx);
         self.notice(&ctx, area);
         self.schedule_repaint(&ctx, moving);
     }

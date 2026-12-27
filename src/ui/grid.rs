@@ -1,0 +1,156 @@
+//! Ventana para retocar la rejilla de tiempos del plato activo.
+
+use std::sync::Arc;
+
+use eframe::egui::{self, DragValue, RichText};
+
+use super::{App, theme::*};
+use crate::{engine::Command, grid::Grid, notes};
+
+/// Golpes marcados a mano: posición de la pista en cada pulsación.
+#[derive(Default)]
+pub(super) struct Taps {
+    deck: usize,
+    frames: Vec<f64>,
+}
+
+impl Taps {
+    /// Añade una pulsación. Con cuatro o más, devuelve la rejilla que mejor encaja.
+    fn add(&mut self, deck: usize, frame: f64, rate: f64) -> Option<Grid> {
+        let last = self.frames.last().copied().unwrap_or(f64::MIN);
+        if deck != self.deck || frame <= last || frame - last > rate * 2.0 {
+            self.frames.clear();
+            self.deck = deck;
+        }
+        self.frames.push(frame);
+        let n = self.frames.len() as f64;
+        if n < 4.0 {
+            return None;
+        }
+        // Recta por mínimos cuadrados: reparte la imprecisión de los dedos.
+        let (mid, mean) = ((n - 1.0) / 2.0, self.frames.iter().sum::<f64>() / n);
+        let (mut top, mut bottom) = (0.0, 0.0);
+        for (i, f) in self.frames.iter().enumerate() {
+            top += (i as f64 - mid) * (f - mean);
+            bottom += (i as f64 - mid).powi(2);
+        }
+        let length = top / bottom;
+        (length > rate * 0.2).then(|| Grid::constant(mean - mid * length, length))
+    }
+}
+
+impl App {
+    pub(super) fn edit_grid(&mut self, deck: usize, grid: Grid) {
+        let grid = Arc::new(grid);
+        if let Some(key) = &self.decks[deck].key {
+            notes::save_grid(key, &grid);
+        }
+        self.decks[deck].grid = Some(grid.clone());
+        self.send(Command::Grid { deck, grid: Some(grid) });
+    }
+
+    pub(super) fn grid_window(&mut self, ctx: &egui::Context) {
+        let deck = self.focus;
+        let mut open = self.grid_open;
+        egui::Window::new("Rejilla")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .default_pos([400.0, 580.0])
+            .show(ctx, |ui| self.grid_controls(ui, deck));
+        self.grid_open = open;
+    }
+
+    fn grid_controls(&mut self, ui: &mut egui::Ui, deck: usize) {
+        ui.label(RichText::new(format!("Plato {}", LETTER[deck])).font(font(15.0)).color(DECK[deck]));
+        let Some(track) = self.decks[deck].track.clone() else {
+            ui.label("Carga una pista para ver su rejilla.");
+            return;
+        };
+        let rate = track.sample_rate as f64;
+        let here = self.decks[deck].position;
+        let mut edited = None;
+
+        if let Some(grid) = self.decks[deck].grid.clone() {
+            ui.horizontal(|ui| {
+                let bpm = grid.bpm_at(here, track.sample_rate);
+                let mut value = bpm;
+                ui.label("BPM");
+                let field = DragValue::new(&mut value).speed(0.01).range(40.0..=250.0).fixed_decimals(2);
+                if ui.add(field).changed() && value != bpm {
+                    edited = Some(grid.with_tempo(value / bpm, here));
+                }
+                if ui.button("÷2").clicked() {
+                    edited = Some(grid.scaled(0.5, here));
+                }
+                if ui.button("×2").clicked() {
+                    edited = Some(grid.scaled(2.0, here));
+                }
+            });
+            if !grid.is_constant() {
+                ui.horizontal(|ui| {
+                    ui.label(format!("Tempo variable, {} tramos", grid.markers().len() - 1));
+                    if ui.button("Usar tempo fijo").clicked() {
+                        edited = Some(Grid::constant(
+                            grid.frame_at((grid.beat_at(here) / 4.0).round() * 4.0),
+                            grid.beat_length(here),
+                        ));
+                    }
+                });
+            }
+            ui.horizontal(|ui| {
+                ui.label("Mover");
+                for ms in [-10.0, -1.0, 1.0, 10.0] {
+                    if ui.button(format!("{ms:+.0} ms")).clicked() {
+                        edited = Some(grid.shifted(ms / 1000.0 * rate));
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
+                if ui.button("Aquí hay un golpe").clicked() {
+                    edited = Some(grid.shifted(here - grid.nearest_beat(here)));
+                }
+                if ui.button("Aquí empieza el compás").clicked() {
+                    edited = Some(grid.with_bar_at(here));
+                }
+            });
+        } else {
+            ui.label("No se ha encontrado un ritmo claro. Puedes marcarlo tú.");
+        }
+        ui.horizontal(|ui| {
+            let tap = ui.button("Marcar el ritmo").on_hover_text("Con la pista sonando, pulsa al menos cuatro veces siguiendo el ritmo");
+            if super::widgets::pressed(&tap) && self.playing(deck) {
+                let grid = self.taps.add(deck, self.remote.shared.decks[deck].position.get(), rate);
+                edited = edited.take().or(grid);
+            }
+            if ui.button("Volver a detectar").clicked() {
+                if let Some(key) = &self.decks[deck].key {
+                    notes::forget_grid(key);
+                }
+                self.library.detect(deck, self.decks[deck].request, track.clone(), super::waker(ui.ctx()));
+            }
+        });
+        ui.label(RichText::new("Los retoques se guardan solos y no cambian tu archivo de música.").color(DIM));
+        if let Some(grid) = edited {
+            self.edit_grid(deck, grid);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn marcar_el_ritmo_promedia_las_pulsaciones() {
+        let mut taps = Taps::default();
+        let mut grid = None;
+        for (i, slip) in [300.0, -250.0, 100.0, -150.0, 200.0, -200.0].iter().enumerate() {
+            grid = taps.add(1, 10_000.0 + i as f64 * 22_050.0 + slip, 44_100.0);
+        }
+        let grid = grid.expect("seis pulsaciones bastan");
+        assert!((grid.bpm_at(0.0, 44_100) - 120.0).abs() < 0.8);
+        // Una pausa larga empieza una cuenta nueva.
+        assert!(taps.add(1, 900_000.0, 44_100.0).is_none());
+    }
+}

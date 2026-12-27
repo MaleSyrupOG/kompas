@@ -14,7 +14,8 @@ impl App {
         let area = rect.shrink(8.0);
         // Cada canal queda junto a su plato: C y A a la izquierda, B y D a la derecha.
         let order: &[usize] = if self.settings.four_decks { &[2, 0, 1, 3] } else { &[0, 1] };
-        let strips = area.with_max_y(area.bottom() - 42.0);
+        self.clock(ui, area.with_max_y(area.top() + 26.0));
+        let strips = area.with_min_y(area.top() + 34.0).with_max_y(area.bottom() - 42.0);
         let width = strips.width() / order.len() as f32;
         for (i, deck) in order.iter().enumerate() {
             let left = strips.left() + i as f32 * width;
@@ -30,6 +31,27 @@ impl App {
         let mut v = self.crossfader;
         if fader(ui, slider, Axis::Horizontal, &mut v, Some(0.5), TEXT) {
             self.set_crossfader(v);
+        }
+    }
+
+    /// Tempo de la mezcla: el del plato maestro.
+    fn clock(&mut self, ui: &mut egui::Ui, rect: Rect) {
+        let snap = Rect::from_min_size(rect.min, vec2(64.0, 22.0));
+        let on = self.settings.snap;
+        if button(ui, snap, "Ajustar", on, TEXT)
+            .on_hover_text("Los puntos CUE se fijan en el golpe más cercano")
+            .clicked()
+        {
+            self.toggle_snap();
+        }
+        let master = self.master();
+        let bpm = master.and_then(|m| self.decks[m].bpm());
+        let text = bpm.map_or("--".into(), |b| format!("{b:.2}"));
+        let center = pos2(rect.center().x + if rect.width() < 260.0 { 20.0 } else { 0.0 }, rect.center().y - 2.0);
+        let area = ui.painter().text(center, Align2::CENTER_CENTER, text, digits(21.0), TEXT);
+        if let Some(m) = master.filter(|_| bpm.is_some()) {
+            let at = pos2(area.right() + 8.0, center.y);
+            ui.painter().text(at, Align2::LEFT_CENTER, LETTER[m], font(15.0), DECK[m]);
         }
     }
 

@@ -61,12 +61,21 @@ def main() -> None:
             text = f.read_text("utf-8", "replace").replace("\r\n", "\n").strip()
             texts.setdefault(text, []).append(f"{p['name']} {p['version']}")
 
+    vendored = ROOT / "vendor" / "signalsmith"
+    texts.setdefault((vendored / "LICENSE.txt").read_text("utf-8").strip(), []).append(
+        "Signalsmith Stretch")
+    texts.setdefault((vendored / "signalsmith-linear" / "LICENSE.txt").read_text("utf-8").strip(),
+                     []).append("Signalsmith Linear")
+
     out = ["Kompas incluye estas bibliotecas de terceros.", "",
            "Las que llevan MPL-2.0 se usan sin modificar; su código fuente está en la",
            "dirección que se indica en cada una.", ""]
     for p in packages:
         where = p["repository"] or f"https://crates.io/crates/{p['name']}"
         out.append(f"{p['name']} {p['version']}  |  {p['license']}  |  {where}")
+    for name in ("stretch", "linear"):
+        out.append(f"signalsmith-{name}  |  MIT  |  https://github.com/Signalsmith-Audio/"
+                   + ("signalsmith-stretch" if name == "stretch" else name))
     for text, owners in texts.items():
         out += ["", "=" * 80, ", ".join(dict.fromkeys(owners)), "=" * 80, text]
     (ROOT / "LICENCIAS-TERCEROS.txt").write_text("\n".join(out) + "\n", "utf-8", newline="\n")

@@ -58,7 +58,7 @@ impl App {
             Rect::from_min_size(pos2(right, rect.top()), vec2(w, rect.height()))
         };
         if knob(ui, place(58.0), &mut self.master, 1.0, "General", TEXT) {
-            self.send(Command::Master(controls::fader(self.master)));
+            self.send(Command::MasterVolume(controls::fader(self.master)));
         }
         let limiting = self.remote.shared.limiter.get() < 0.98;
         ui.painter().text(
