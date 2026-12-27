@@ -1086,18 +1086,22 @@ fn difference(a: &[[f32; 2]], b: &[[f32; 2]]) -> f64 {
 
 #[test]
 fn cada_efecto_cambia_el_sonido_y_a_cero_no_hace_nada() {
-    let track = staircase(20);
-    let mut plain = rig_with(track.clone());
-    plain.play(0);
-    let clean = plain.render(4.0);
+    let heard = |track: Arc<Track>| {
+        let mut plain = rig_with(track.clone());
+        plain.play(0);
+        (track, plain.render(4.0))
+    };
+    let (usual, low) = (heard(staircase(20)), heard(tone(80.0, 10.0, RATE, 0.4)));
     for kind in Kind::all() {
+        // El que trabaja con los graves necesita graves.
+        let (track, clean) = if kind == Kind::SubOctave { &low } else { &usual };
         for (amount, single) in [(0.0, false), (0.6, false), (1.0, false), (0.0, true)] {
             let mut controls = unit(kind, amount);
             controls.mode = if single { Mode::One } else { Mode::Three };
             let mut rig = with_fx(track.clone(), controls);
             rig.play(0);
             let out = rig.render(4.0);
-            let change = difference(&clean, &out);
+            let change = difference(clean, &out);
             let peak = out.iter().flatten().fold(0.0f32, |a, v| a.max(v.abs()));
             assert!(peak <= 0.98 && peak.is_finite(), "{kind:?} al {amount}: pico de {peak}");
             if amount == 0.0 && !single {
