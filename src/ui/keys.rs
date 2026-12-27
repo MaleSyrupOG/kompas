@@ -57,6 +57,10 @@ pub(super) enum Action {
     SnapCue,
     /// Encender o apagar un efecto: unidad y hueco.
     Effect(usize, usize),
+    LoopRecord,
+    /// Con Mayús, borrar el bucle.
+    LoopPlay,
+    LoopUndo,
     FullScreen,
     Help,
 }
@@ -135,6 +139,9 @@ const BINDINGS: &[(Key, Action, &str)] = &[
     (Key::Semicolon, PreviewSong, "escucha_previa"),
     (Key::Quote, SkipAhead, "escucha_adelante"),
     (Key::N, SnapCue, "snap"),
+    (Key::IntlBackslash, LoopRecord, "grabadora_rec"),
+    (Key::Backtick, LoopPlay, "grabadora_play"),
+    (Key::Backslash, LoopUndo, "grabadora_deshacer"),
     (Key::F11, FullScreen, "pantalla_completa"),
     (Key::F12, Help, "ayuda"),
 ];
@@ -240,6 +247,9 @@ const HELP: [Section; 4] = [
             (&[PreviewSong], "Escucharla en los auriculares sin cargarla"),
             (&[SkipAhead], "Adelantar la escucha 15 segundos. Con Mayús, atrás"),
             (&[SnapCue], "SNAP: fijar puntos y bucles en el golpe más cercano"),
+            (&[LoopRecord], "Grabadora de bucles: grabar o sumar una capa"),
+            (&[LoopPlay], "Oír o callar su bucle. Con Mayús, borrarlo"),
+            (&[LoopUndo], "Quitar su última capa o volver a ponerla"),
             (&[FullScreen], "Pantalla completa"),
             (&[Help], "Mostrar u ocultar esta ayuda"),
         ],
@@ -477,6 +487,10 @@ impl App {
                 None => self.say("Elige antes una canción de la lista con las flechas."),
             },
             SkipAhead if hits > 0 => self.skip_preview(if shift { -15.0 } else { 15.0 } * hits as f64),
+            LoopRecord if first => self.record_loop(),
+            LoopPlay if first && shift => self.send(Command::LoopDelete),
+            LoopPlay if first => self.toggle_loop_play(),
+            LoopUndo if first => self.send(Command::LoopUndo),
             FullScreen if first => self.toggle_fullscreen(ctx),
             Help if first => self.help_open = !self.help_open,
             _ => {}

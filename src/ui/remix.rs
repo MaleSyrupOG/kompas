@@ -12,6 +12,7 @@ use eframe::egui::{self, Align2, Color32, CursorIcon, Mesh, Rect, Sense, Shape, 
 use super::{
     App, Pick,
     browser::rename_id,
+    looper::LoopGrip,
     deck::{Dragged, Row, beats_label, key_label},
     favorites::carry,
     keys::{Action, Holder},
@@ -329,7 +330,7 @@ impl App {
         self.fetch(deck, at, move || Cell::capture(&take));
     }
 
-    fn fetch(&mut self, deck: usize, at: (usize, usize), make: impl FnOnce() -> Result<Cell, String> + Send + 'static) {
+    pub(super) fn fetch(&mut self, deck: usize, at: (usize, usize), make: impl FnOnce() -> Result<Cell, String> + Send + 'static) {
         let Some(s) = self.decks[deck].remix.as_mut().filter(|s| !s.waiting.contains(&at)) else { return };
         s.waiting.push(at);
         s.chosen = Some(at);
@@ -771,7 +772,9 @@ impl App {
         }
 
         // Se puede soltar encima una canción, o el título de un plato para capturar de él.
-        if response.dnd_hover_payload::<Dragged>().is_some() || response.dnd_hover_payload::<Grabbed>().is_some() {
+        if response.dnd_hover_payload::<Dragged>().is_some() || response.dnd_hover_payload::<Grabbed>().is_some()
+            || response.dnd_hover_payload::<LoopGrip>().is_some()
+        {
             ui.painter().rect_stroke(rect, 2.0, Stroke::new(2.0, color), StrokeKind::Inside);
         }
         if let Some(song) = dropped::<Dragged>(&response) {
@@ -780,6 +783,9 @@ impl App {
         } else if let Some(source) = dropped::<Grabbed>(&response) {
             self.focus = deck;
             self.capture(deck, at, source.0);
+        } else if dropped::<LoopGrip>(&response).is_some() {
+            self.focus = deck;
+            self.drop_loop(deck, at);
         } else if pressed(&response) {
             if ui.input(|i| i.modifiers.shift) {
                 self.send(Command::Hush { deck, column });
@@ -987,7 +993,7 @@ impl App {
 }
 
 /// Dos flechas en círculo si se repite; una flecha hasta una raya si suena una vez.
-fn kind_icon(painter: &egui::Painter, center: egui::Pos2, looped: bool, color: Color32) {
+pub(super) fn kind_icon(painter: &egui::Painter, center: egui::Pos2, looped: bool, color: Color32) {
     let stroke = Stroke::new(1.3, color);
     if looped {
         // Un círculo casi entero que acaba en punta, arriba a la derecha.

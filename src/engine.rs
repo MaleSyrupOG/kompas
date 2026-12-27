@@ -18,6 +18,7 @@ use crate::{
     filter::FilterModel,
     fx::{self, Beat, Channel, Kind, UNITS, Unit, UnitControls},
     grid::Grid,
+    looper::{Looper, LooperState, Reel, Source, Spent},
     parts::{Lanes, PartControls, Parts},
     phones::Line,
     preview::{self, Sound},
@@ -148,6 +149,17 @@ pub enum Command {
     Boost(f32),
     /// Empieza a grabar la mezcla en esa cinta, o deja de grabar.
     Record(Option<Tape>),
+    /// REC de la grabadora de bucles. El carrete solo hace falta si está vacía.
+    LoopRecord { reel: Option<Reel>, beats: u32 },
+    LoopPlay(bool),
+    /// Quita la última capa, o la vuelve a poner.
+    LoopUndo,
+    LoopDelete,
+    LoopSource(Source),
+    /// 0 = solo la mezcla, 1 = solo el bucle.
+    LoopMix(f32),
+    /// Copia el bucle, tantas muestras como dice [`LooperState::frames`].
+    LoopCopy(Producer<Frame>),
     /// 0 = solo canales con auriculares activados, 1 = solo la mezcla.
     MonitorMix(f32),
     MonitorVolume(f32),
@@ -238,6 +250,9 @@ pub struct Shared {
     pub steps: [AtomicUsize; UNITS],
     /// Escucha previa: por qué muestra va y si está en marcha.
     pub preview: (AtomicF64, AtomicBool),
+    pub looper: LooperState,
+    /// Tempo al que van las baterías y la grabadora de bucles, haya o no un plato sonando.
+    pub pace: AtomicF32,
     pub master_level: [AtomicF32; 2],
     /// Ganancia del limitador: por debajo de 1 está actuando.
     pub limiter: AtomicF32,
@@ -260,6 +275,7 @@ enum Retired {
     Phones(#[allow(dead_code)] Line),
     Sound(#[allow(dead_code)] Arc<Sound>),
     Stems(#[allow(dead_code)] Arc<Stems>),
+    Loop(#[allow(dead_code)] Spent),
 }
 
 /// Lado de la interfaz: envía órdenes y lee el estado.
@@ -863,6 +879,7 @@ pub struct Engine {
     monitor_volume: Smooth,
     limiter: Maximizer,
     tape: Option<Tape>,
+    looper: Looper,
     monitor_limiter: Limiter,
     eq_model: EqModel,
     units: [UnitControls; UNITS],
@@ -895,6 +912,7 @@ impl Engine {
         let (retired, retired_out) = RingBuffer::new(64);
         let shared = Arc::new(Shared::default());
         shared.limiter.set(1.0);
+        shared.pace.set(120.0);
         shared.master.store(DECKS, Relaxed);
         shared.steps.iter().for_each(|s| s.store(STEPS, Relaxed));
         let rate = sample_rate as f32;
@@ -911,6 +929,7 @@ impl Engine {
             monitor_volume: Smooth::new(1.0, rate),
             limiter: Maximizer::new(rate),
             tape: None,
+            looper: Looper::new(sample_rate as f64),
             monitor_limiter: Limiter::new(rate),
             eq_model: EqModel::default(),
             units: fx::FIRST.map(UnitControls::new),
@@ -976,6 +995,7 @@ impl Engine {
                 .for_each(renew);
         }
         self.preview.set_rate(rate);
+        self.looper.set_rate(self.rate);
         [&mut self.master, &mut self.monitor_mix, &mut self.monitor_volume, &mut self.aloud]
             .into_iter()
             .for_each(renew);
@@ -1443,6 +1463,25 @@ impl Engine {
                 let old = std::mem::replace(&mut self.tape, tape);
                 self.retire(old.map(Retired::Tape));
             }
+            Command::LoopRecord { reel, beats } => {
+                let drumming = self.drums.iter().any(|d| d.origin().is_some());
+                if self.looper.is_empty() && !drumming && self.time_source().is_none() {
+                    // Nadie marca el tempo: empieza ahora mismo.
+                    self.drum_beat = self.drum_beat.round();
+                }
+                let beat = Beat { at: self.drum_beat, step: self.drum_pace / self.rate };
+                let old = self.looper.record(reel, beats, beat);
+                self.retire(old.map(|reel| Retired::Loop(Spent::Reel(reel))));
+            }
+            Command::LoopPlay(on) => self.looper.play(on),
+            Command::LoopUndo => self.looper.undo(),
+            Command::LoopDelete => self.looper.delete(),
+            Command::LoopSource(source) => self.looper.source = source,
+            Command::LoopMix(mix) => self.looper.set_mix(mix),
+            Command::LoopCopy(out) => {
+                let old = self.looper.copy_to(out);
+                self.retire(old.map(Retired::Loop));
+            }
             Command::MonitorMix(mix) => self.monitor_mix.target = mix.clamp(0.0, 1.0),
             Command::MonitorVolume(gain) => self.monitor_volume.target = gain,
             Command::Output(output) => self.output = output,
@@ -1507,6 +1546,8 @@ impl Engine {
         for (shown, player) in self.shared.steps.iter().zip(&self.drums) {
             shown.store(player.step().unwrap_or(STEPS), Relaxed);
         }
+        self.looper.show(&self.shared.looper);
+        self.shared.pace.set((self.drum_pace * 60.0) as f32);
         self.shared.preview.0.set(self.preview.position());
         self.shared.preview.1.store(self.preview.playing(), Relaxed);
         self.shared.clock.set(self.clock.unwrap_or(0.0));
@@ -1532,6 +1573,8 @@ impl Engine {
         let mut hits = [[[0.0f32; 2]; SLICE]; UNITS];
         let mut dips = [[1.0f32; SLICE]; UNITS];
         let mut drumming = [false; UNITS];
+        // Lo que graba la grabadora de bucles, si es de un solo canal.
+        let mut taken = [[0.0f32; 2]; SLICE];
         for (u, player) in self.drums.iter_mut().enumerate() {
             // Suena una sola vez, junto al primer plato que tenga asignado.
             player.route(self.decks.iter().position(|d| d.units[u].assigned()));
@@ -1560,9 +1603,12 @@ impl Engine {
                     deck.cued[n] = deck.cued[n].map(|v| v * gain);
                 }
             }
-            let beat = deck.fx_beat(count, self.rate);
+            let fx_beat = deck.fx_beat(count, self.rate);
             deck.channel.follow(&mut sent[..count], apart);
-            let mut heard = deck.channel.process(&mut sound[..count], beat, audible);
+            let mut heard = deck.channel.process(&mut sound[..count], fx_beat, audible);
+            if self.looper.source == Source::Deck(i) {
+                taken = sound;
+            }
             for (n, (sound, cued)) in sound[..count].iter_mut().zip(&mut cued).enumerate() {
                 let mut volume = deck.volume.next() * deck.fader.next();
                 for (ducked, dip) in deck.ducked.iter_mut().zip(&dips) {
@@ -1595,9 +1641,9 @@ impl Engine {
             // Las unidades van después del volumen: al bajarlo, los ecos siguen sonando.
             for unit in &mut deck.units {
                 heard |= if apart {
-                    unit.process_apart(&mut sent[..count], &mut sound[..count], beat, heard)
+                    unit.process_apart(&mut sent[..count], &mut sound[..count], fx_beat, heard)
                 } else {
-                    unit.process(&mut sound[..count], beat, heard)
+                    unit.process(&mut sound[..count], fx_beat, heard)
                 };
             }
             if heard {
@@ -1607,11 +1653,20 @@ impl Engine {
             }
         }
 
+        match self.looper.source {
+            Source::Main => taken = main,
+            Source::Phones => taken = cued,
+            Source::Deck(_) => {}
+        }
+        let old = self.looper.process(&self.interp, beat, &taken[..count], &mut main[..count]);
+        self.retire(old.map(Retired::Loop));
+
         let mut sample = [[0.0f32; 2]; SLICE];
         let (_, old) = self.preview.render(&self.interp, &mut sample[..count]);
         self.retire(old.map(Retired::Sound));
         // Sin auriculares se oye por los altavoces, pero nunca encima de una mezcla.
-        let alone = !self.has_phones(channels) && !self.decks.iter().any(|d| d.playing) && !drumming.contains(&true);
+        let quiet = !self.looper.sounding();
+        let alone = quiet && !self.has_phones(channels) && !self.decks.iter().any(|d| d.playing) && !drumming.contains(&true);
         self.aloud.target = if alone { 1.0 } else { 0.0 };
 
         for (((frame, mix), phones), sample) in out.chunks_mut(channels).zip(main).zip(cued).zip(sample) {

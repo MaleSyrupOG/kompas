@@ -15,6 +15,7 @@ pub mod grid;
 pub mod kits;
 pub mod library;
 pub mod lists;
+pub mod looper;
 pub mod loudness;
 pub mod notes;
 pub mod parts;

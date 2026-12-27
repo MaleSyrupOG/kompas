@@ -273,7 +273,7 @@ pub struct Beat {
 }
 
 impl Beat {
-    fn step(&self) -> f64 {
+    pub fn step(&self) -> f64 {
         self.step.max(1e-7)
     }
 

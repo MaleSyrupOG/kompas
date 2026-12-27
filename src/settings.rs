@@ -8,6 +8,7 @@ use crate::{
     filter::FilterModel,
     fx::{self, Kind, SLOTS, UNITS, channel_name},
     kits::{self, KITS},
+    looper::BEATS,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -23,6 +24,10 @@ pub struct Settings {
     pub show_fx: bool,
     /// Cuatro unidades de efectos, en vez de dos.
     pub four_units: bool,
+    /// La grabadora de bucles, en el sitio de la última fila de efectos.
+    pub loop_panel: bool,
+    /// Golpes que graba.
+    pub loop_beats: u32,
     /// Efectos elegidos en cada unidad.
     pub fx: [[Kind; SLOTS]; UNITS],
     /// Kit de batería de cada unidad.
@@ -95,6 +100,8 @@ impl Default for Settings {
             quantize: true,
             show_fx: true,
             four_units: false,
+            loop_panel: false,
+            loop_beats: 8,
             fx: fx::FIRST,
             kits: [0; UNITS],
             channels: [None; DECKS],
@@ -153,6 +160,10 @@ impl Settings {
                 "saltos_a_tiempo" => s.quantize = value == "si",
                 "ver_efectos" => s.show_fx = value == "si",
                 "cuatro_unidades" => s.four_units = value == "si",
+                "ver_grabadora" => s.loop_panel = value == "si",
+                "golpes_de_grabadora" => {
+                    s.loop_beats = value.parse().ok().filter(|b| BEATS.contains(b)).unwrap_or(s.loop_beats);
+                }
                 "baterias" => {
                     for (kit, name) in s.kits.iter_mut().zip(value.split(',')) {
                         *kit = (0..KITS).find(|i| kits::name(*i) == name).unwrap_or(*kit);
@@ -205,6 +216,7 @@ impl Settings {
         for (i, kinds) in self.fx.iter().enumerate() {
             text += &format!("efectos_{}={}\n", i + 1, kinds.map(Kind::name).join(","));
         }
+        text += &format!("ver_grabadora={}\ngolpes_de_grabadora={}\n", yes(self.loop_panel), self.loop_beats);
         text += &format!("baterias={}\n", self.kits.map(kits::name).join(","));
         text += &format!("efectos_de_canal={}\nboost={}\n", self.channels.map(channel_name).join(","), self.boost);
         text += &format!("ecualizador={}\nfiltro={}\n", self.eq.name(), self.filter.name());
@@ -259,6 +271,8 @@ mod tests {
             quantize: false,
             show_fx: false,
             four_units: true,
+            loop_panel: true,
+            loop_beats: 16,
             fx: [
                 [Kind::Drive, Kind::LoFi, Kind::PingPong],
                 [Kind::RingMod; SLOTS],
