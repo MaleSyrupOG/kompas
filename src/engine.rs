@@ -16,6 +16,8 @@ use crate::{
     dsp::{Eq3, Frame, Interpolator, Limiter, Maximizer, Smooth},
     fx::{self, Beat, Channel, Kind, UNITS, Unit, UnitControls},
     grid::Grid,
+    phones::Line,
+    preview::{self, Sound},
     stretch::{Planar, Stretcher},
     track::Track,
 };
@@ -124,6 +126,13 @@ pub enum Command {
     MonitorMix(f32),
     MonitorVolume(f32),
     Output(Output),
+    /// Lleva los auriculares a otro dispositivo, o los devuelve a esta tarjeta.
+    Phones(Option<Line>),
+    /// Escucha una canción en los auriculares sin cargarla en ningún plato, o deja de hacerlo.
+    Preview(Option<Arc<Sound>>),
+    PreviewPlay(bool),
+    /// Posición en muestras de la canción que se escucha.
+    PreviewSeek(f64),
 }
 
 /// Número decimal compartido entre hilos sin bloqueos.
@@ -182,6 +191,8 @@ pub struct Shared {
     pub clock: AtomicF64,
     /// Paso por el que va cada caja de ritmos; `STEPS` si está parada.
     pub steps: [AtomicUsize; UNITS],
+    /// Escucha previa: por qué muestra va y si está en marcha.
+    pub preview: (AtomicF64, AtomicBool),
     pub master_level: [AtomicF32; 2],
     /// Ganancia del limitador: por debajo de 1 está actuando.
     pub limiter: AtomicF32,
@@ -201,6 +212,8 @@ enum Retired {
     Tape(#[allow(dead_code)] Tape),
     Track(#[allow(dead_code)] Arc<Track>),
     Grid(#[allow(dead_code)] Arc<Grid>),
+    Phones(#[allow(dead_code)] Line),
+    Sound(#[allow(dead_code)] Arc<Sound>),
 }
 
 /// Lado de la interfaz: envía órdenes y lee el estado.
@@ -905,6 +918,10 @@ pub struct Engine {
     drum_beat: f64,
     drum_pace: f64,
     output: Output,
+    phones: Option<Line>,
+    preview: preview::Player,
+    /// La escucha previa suena por los altavoces: no hay auriculares, y nadie está mezclando.
+    aloud: Smooth,
     tempo_master: Option<usize>,
     auto_master: bool,
     /// Tempo del reloj propio, si marca el ritmo él.
@@ -945,6 +962,9 @@ impl Engine {
             drum_beat: 0.0,
             drum_pace: 2.0,
             output: Output::Stereo,
+            phones: None,
+            preview: preview::Player::new(rate),
+            aloud: Smooth::new(0.0, rate),
             tempo_master: None,
             auto_master: true,
             clock: None,
@@ -996,7 +1016,8 @@ impl Engine {
                 .into_iter()
                 .for_each(renew);
         }
-        [&mut self.master, &mut self.monitor_mix, &mut self.monitor_volume]
+        self.preview.set_rate(rate);
+        [&mut self.master, &mut self.monitor_mix, &mut self.monitor_volume, &mut self.aloud]
             .into_iter()
             .for_each(renew);
         self.drums = self.drums.each_ref().map(|player| player.at_rate(rate));
@@ -1376,6 +1397,16 @@ impl Engine {
             Command::MonitorMix(mix) => self.monitor_mix.target = mix.clamp(0.0, 1.0),
             Command::MonitorVolume(gain) => self.monitor_volume.target = gain,
             Command::Output(output) => self.output = output,
+            Command::Phones(line) => {
+                let old = std::mem::replace(&mut self.phones, line);
+                self.retire(old.map(Retired::Phones));
+            }
+            Command::Preview(sound) => {
+                let old = self.preview.open(sound);
+                self.retire(old.map(Retired::Sound));
+            }
+            Command::PreviewPlay(on) => self.preview.play(on),
+            Command::PreviewSeek(frame) => self.preview.seek(frame),
         }
     }
 
@@ -1388,6 +1419,9 @@ impl Engine {
         let mut levels = [0.0f32; DECKS];
         let mut master_level = [0.0f32; 2];
         let channels = channels.max(1);
+        if let Some(line) = &self.phones {
+            line.set_burst(out.len() / channels);
+        }
         for slice in out.chunks_mut(SLICE * channels) {
             let count = slice.len().div_ceil(channels);
             self.follow();
@@ -1417,6 +1451,8 @@ impl Engine {
         for (shown, player) in self.shared.steps.iter().zip(&self.drums) {
             shown.store(player.step().unwrap_or(STEPS), Relaxed);
         }
+        self.shared.preview.0.set(self.preview.position());
+        self.shared.preview.1.store(self.preview.playing(), Relaxed);
         self.shared.clock.set(self.clock.unwrap_or(0.0));
         self.shared.master.store(self.tempo_master.unwrap_or(DECKS), Relaxed);
         self.shared.master_level[0].set(master_level[0]);
@@ -1493,7 +1529,14 @@ impl Engine {
             }
         }
 
-        for ((frame, mix), phones) in out.chunks_mut(channels).zip(main).zip(cued) {
+        let mut sample = [[0.0f32; 2]; SLICE];
+        let (_, old) = self.preview.render(&self.interp, &mut sample[..count]);
+        self.retire(old.map(Retired::Sound));
+        // Sin auriculares se oye por los altavoces, pero nunca encima de una mezcla.
+        let alone = !self.has_phones(channels) && !self.decks.iter().any(|d| d.playing) && !drumming.contains(&true);
+        self.aloud.target = if alone { 1.0 } else { 0.0 };
+
+        for (((frame, mix), phones), sample) in out.chunks_mut(channels).zip(main).zip(cued).zip(sample) {
             let master = self.master.next();
             let (mix, phones) = self.limiter.process(mix, phones);
             // Se graba antes del volumen general, que es solo para la sala.
@@ -1502,22 +1545,29 @@ impl Engine {
             {
                 tape.lost.fetch_add(1, Relaxed);
             }
-            let mix = mix.map(|v| v * master);
+            let aloud = self.aloud.next();
+            let mix = [0, 1].map(|c| (mix[c] + sample[c] * aloud) * master);
             let blend = self.monitor_mix.next();
             let volume = self.monitor_volume.next();
-            let phones = self.monitor_limiter.process([
-                (phones[0] * (1.0 - blend) + mix[0] * blend) * volume,
-                (phones[1] * (1.0 - blend) + mix[1] * blend) * volume,
-            ]);
+            let phones = [0, 1].map(|c| (phones[c] * (1.0 - blend) + mix[c] * blend + sample[c]) * volume);
+            let phones = self.monitor_limiter.process(phones);
             master_level[0] = master_level[0].max(mix[0].abs());
             master_level[1] = master_level[1].max(mix[1].abs());
 
             frame.fill(0.0);
             let mono = |f: Frame| (f[0] + f[1]) * 0.5;
-            match (self.output, frame) {
+            let output = match &mut self.phones {
+                Some(line) => {
+                    line.push(phones);
+                    None
+                }
+                None => Some(self.output),
+            };
+            match (output, frame) {
                 (_, [only]) => *only = mono(mix),
-                (Output::Split, [l, r, ..]) => (*l, *r) = (mono(mix), mono(phones)),
-                (Output::Stereo, [l, r, rest @ ..]) => {
+                (None, [l, r, ..]) => (*l, *r) = (mix[0], mix[1]),
+                (Some(Output::Split), [l, r, ..]) => (*l, *r) = (mono(mix), mono(phones)),
+                (Some(Output::Stereo), [l, r, rest @ ..]) => {
                     (*l, *r) = (mix[0], mix[1]);
                     if let [l, r, ..] = rest {
                         (*l, *r) = (phones[0], phones[1]);
@@ -1526,6 +1576,11 @@ impl Engine {
                 (_, []) => {}
             }
         }
+    }
+
+    /// Los auriculares tienen por dónde salir en una tarjeta de `channels` canales.
+    fn has_phones(&self, channels: usize) -> bool {
+        self.phones.is_some() || channels >= if self.output == Output::Split { 2 } else { 4 }
     }
 
     pub fn shared(&self) -> &Arc<Shared> {

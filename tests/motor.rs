@@ -16,6 +16,8 @@ use kompas::{
     engine::{Band, Command, DECKS, Engine, Output, Remote, Side, Tape},
     grid::{Grid, Marker},
     kits::{self, KITS, Role},
+    phones,
+    preview::Sound,
     recorder::Recorder,
     track::Track,
 };
@@ -360,6 +362,9 @@ fn el_hilo_de_audio_no_reserva_ni_libera_memoria() {
         rig.play(deck);
     }
     let (frames, _queue) = rtrb::RingBuffer::new(48_000);
+    let (line, _receiver) = phones::line(RATE);
+    let mut line = Some(line);
+    let mut previews = [preview_of(700.0, 1.0, 44_100), preview_of(800.0, 1.0, 48_000)].map(Some);
     let mut tape = Some(Tape { frames, lost: Arc::default() });
     // La segunda carga desaloja la primera pista, que ya no tiene otro dueño.
     let mut measured = 0;
@@ -398,6 +403,10 @@ fn el_hilo_de_audio_no_reserva_ni_libera_memoria() {
                 46 => Command::Drums { unit: deck % 2, controls: drums(Role::Ride, u16::MAX) },
                 54 if deck == 0 => Command::Record(Some(tape.take().unwrap())),
                 58 if deck == 0 => Command::Record(None),
+                12 if deck == 0 => Command::Phones(line.take()),
+                13 | 22 if deck < 2 => Command::Preview(previews[deck].take()),
+                16 if deck == 0 => Command::PreviewSeek(20_000.0),
+                48 if deck == 0 => Command::Phones(None),
                 _ => continue,
             });
         }
@@ -1440,4 +1449,116 @@ fn las_dos_baterias_comparten_compas_y_todos_los_kits_suenan() {
             assert!((0.2..0.98).contains(&peak), "{} {}: {peak}", kits::name(kit), role.name());
         }
     }
+}
+
+/// Canción de prueba para la escucha previa: un tono, leído desde un archivo de verdad.
+fn preview_of(hz: f64, seconds: f64, rate: u32) -> Arc<Sound> {
+    let path = std::env::temp_dir().join(format!("kompas-previa-{}-{hz}-{seconds}-{rate}.wav", std::process::id()));
+    let track = tone(hz, seconds, rate, 0.4);
+    let data: Vec<u8> = track.samples.iter().flatten().flat_map(|s| s.to_le_bytes()).collect();
+    let mut file = b"RIFF".to_vec();
+    file.extend((36 + data.len() as u32).to_le_bytes());
+    file.extend(b"WAVEfmt \x10\0\0\0\x01\0\x02\0");
+    file.extend(rate.to_le_bytes());
+    file.extend((rate * 4).to_le_bytes());
+    file.extend(b"\x04\0\x10\0data");
+    file.extend((data.len() as u32).to_le_bytes());
+    file.extend(data);
+    std::fs::write(&path, file).unwrap();
+    let sound = Sound::open(path.clone(), || {});
+    let start = Instant::now();
+    while sound.columns(0.99, 1.0).is_none() {
+        assert!(sound.error().is_none() && start.elapsed().as_secs() < 20);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let _ = std::fs::remove_file(path);
+    sound
+}
+
+fn pair(out: &[f32], channels: usize, from: usize) -> Vec<[f32; 2]> {
+    out.chunks(channels).map(|f| [f[from], f[from + 1]]).collect()
+}
+
+#[test]
+fn la_escucha_previa_solo_suena_en_los_auriculares() {
+    let mut rig = Rig::new();
+    rig.load(0, tone(220.0, 20.0, RATE, 0.4));
+    rig.remote.send(Command::Crossfader(0.0));
+    rig.play(0);
+    rig.remote.send(Command::Preview(Some(preview_of(1000.0, 3.0, 44_100))));
+    rig.render_channels(0.2, 4);
+    let out = rig.render_channels(0.5, 4);
+    near(amplitude(&pair(&out, 4, 0), 220.0), 0.4, 0.01);
+    near(amplitude(&pair(&out, 4, 0), 1000.0), 0.0, 1e-4);
+    near(amplitude(&pair(&out, 4, 2), 1000.0), 0.4, 0.01);
+    near(amplitude(&pair(&out, 4, 2), 220.0), 0.0, 1e-4);
+    // Parar, seguir y buscar otro punto, sin chasquidos.
+    let mut all = Vec::new();
+    for command in [Command::PreviewPlay(false), Command::PreviewPlay(true), Command::PreviewSeek(88_200.0), Command::Preview(None)] {
+        rig.remote.send(command);
+        all.extend(pair(&rig.render_channels(0.1, 4), 4, 2));
+    }
+    assert!(steepest(&all) < 0.06, "{}", steepest(&all));
+    let tail = pair(&rig.render_channels(0.1, 4), 4, 2);
+    assert!(tail.iter().flatten().all(|v| *v == 0.0));
+    assert!(!rig.remote.shared.preview.1.load(Relaxed));
+}
+
+#[test]
+fn la_escucha_previa_termina_y_se_puede_repetir() {
+    let mut rig = Rig::new();
+    rig.remote.send(Command::Preview(Some(preview_of(500.0, 0.3, 48_000))));
+    rig.render_channels(0.6, 4);
+    let state = rig.remote.shared.clone();
+    assert!(!state.preview.1.load(Relaxed) && state.preview.0.get() == 0.0);
+    rig.remote.send(Command::PreviewPlay(true));
+    rig.render_channels(0.1, 4);
+    near(state.preview.0.get(), 4_800.0, 500.0);
+}
+
+#[test]
+fn sin_auriculares_la_escucha_previa_suena_en_los_altavoces_pero_nunca_sobre_una_mezcla() {
+    let mut rig = Rig::new();
+    rig.load(0, tone(220.0, 20.0, RATE, 0.4));
+    rig.remote.send(Command::Crossfader(0.0));
+    rig.remote.send(Command::Preview(Some(preview_of(1000.0, 5.0, RATE))));
+    near(amplitude(&rig.settled(), 1000.0), 0.4, 0.01);
+    rig.play(0);
+    let out = rig.settled();
+    near(amplitude(&out, 1000.0), 0.0, 1e-4);
+    near(amplitude(&out, 220.0), 0.4, 0.01);
+    // Con un cable en Y ya hay auriculares: solo a la derecha.
+    rig.remote.send(Command::Output(Output::Split));
+    let split = rig.settled();
+    let right: Vec<[f32; 2]> = split.iter().map(|s| [s[1]; 2]).collect();
+    near(amplitude(&split, 1000.0), 0.0, 1e-4);
+    near(amplitude(&right, 1000.0), 0.4, 0.01);
+}
+
+#[test]
+fn los_auriculares_van_a_otro_dispositivo() {
+    let mut rig = Rig::new();
+    rig.load(0, tone(220.0, 20.0, RATE, 0.4));
+    rig.load(1, tone(1000.0, 20.0, RATE, 0.4));
+    rig.remote.send(Command::Crossfader(0.0));
+    rig.remote.send(Command::Monitor { deck: 1, on: true });
+    let (line, mut receiver) = phones::line(RATE);
+    receiver.set_rate(44_100);
+    rig.remote.send(Command::Phones(Some(line)));
+    rig.play(0);
+    rig.play(1);
+    let mut heard = Vec::new();
+    let mut main = Vec::new();
+    for _ in 0..100 {
+        main.extend(rig.render(0.01));
+        let mut out = [0.0; 882];
+        receiver.render(&mut out, 2);
+        // Se mide como si fuera a 48 kHz: el tono sube en esa proporción.
+        heard.extend(pair(&out, 2, 0));
+    }
+    let up = 48_000.0 / 44_100.0;
+    near(amplitude(&main[24_000..], 220.0), 0.4, 0.01);
+    near(amplitude(&main[24_000..], 1000.0), 0.0, 1e-4);
+    near(amplitude(&heard[20_000..], 1000.0 * up), 0.4, 0.01);
+    near(amplitude(&heard[20_000..], 220.0 * up), 0.0, 1e-3);
 }

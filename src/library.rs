@@ -19,6 +19,7 @@ use crate::{
     lists::{List, Shelf},
     loudness::{self, Loudness},
     notes::{self, Notes},
+    settings::Favorite,
     tonality::{self, Key},
     track::{EXTENSIONS, Track},
 };
@@ -461,6 +462,36 @@ impl Library {
         self.catalog.get(path).map(|f| f.title.clone()).filter(|t| !t.is_empty()).unwrap_or_else(|| stem(path))
     }
 
+    /// Para que otro hilo avise de que hay novedades.
+    pub fn waker(&self) -> impl Fn() + Send + 'static {
+        let wake = self.wake.clone();
+        move || wake()
+    }
+
+    /// Lo que abre un favorito, si sigue existiendo.
+    pub fn resolve(&self, favorite: &Favorite) -> Option<Source> {
+        match favorite {
+            Favorite::Music => Some(Source::Music),
+            Favorite::Recordings => Some(Source::Recordings),
+            Favorite::History => (!self.history.is_empty()).then_some(Source::History(0)),
+            Favorite::Folder(name) => self.folders.contains(name).then(|| Source::Folder(name.clone())),
+            Favorite::List(name) => self.lists.iter().position(|l| l.name == *name).map(Source::List),
+        }
+    }
+
+    pub fn name(&self, favorite: &Favorite) -> String {
+        match favorite {
+            Favorite::Music => {
+                let folder = self.root.as_deref().and_then(Path::file_name);
+                folder.map_or("Música".into(), |f| f.to_string_lossy().into_owned())
+            }
+            Favorite::Recordings => "Grabaciones".into(),
+            Favorite::History => "Historial".into(),
+            Favorite::Folder(name) => name.rsplit(std::path::MAIN_SEPARATOR).next().unwrap_or(name).into(),
+            Favorite::List(name) => name.clone(),
+        }
+    }
+
     pub fn show(&mut self, source: Source) {
         self.source = source;
         self.selected = None;
@@ -688,6 +719,17 @@ mod tests {
         let mut library = library();
         library.show(Source::Folder("House".into()));
         assert_eq!(names(&library), ["dos"]);
+    }
+
+    #[test]
+    fn un_favorito_lleva_a_lo_suyo_mientras_exista() {
+        let mut library = library();
+        library.folders = vec!["House".into()];
+        assert_eq!(library.resolve(&Favorite::Folder("House".into())), Some(Source::Folder("House".into())));
+        assert_eq!(library.resolve(&Favorite::Folder("Techno".into())), None);
+        assert_eq!((library.resolve(&Favorite::List("x".into())), library.resolve(&Favorite::History)), (None, None));
+        let deep = format!("House{}Deep", std::path::MAIN_SEPARATOR);
+        assert_eq!((library.name(&Favorite::Folder(deep)), library.name(&Favorite::Music)), ("Deep".into(), "m".into()));
     }
 
     #[test]

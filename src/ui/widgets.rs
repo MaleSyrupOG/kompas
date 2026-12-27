@@ -1,13 +1,14 @@
 //! Mandos propios: giratorios, deslizadores, botones y medidores.
 
-use std::f32::consts::PI;
+use std::{f32::consts::PI, sync::Arc};
 
 use eframe::egui::{
-    Align2, Color32, CursorIcon, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind,
+    Align2, Color32, CursorIcon, DragAndDrop, Mesh, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind,
     Ui, epaint::PathStroke, pos2, vec2,
 };
 
 use super::theme::*;
+use crate::settings::Favorite;
 
 /// Con Mayúsculas pulsada los mandos se mueven cinco veces más despacio.
 fn fine(ui: &Ui) -> f32 {
@@ -229,6 +230,71 @@ pub fn note(painter: &Painter, center: Pos2, color: Color32) {
     painter.add(Shape::line(stem.to_vec(), PathStroke::new(1.6, color)));
 }
 
+/// Dibujo de cada cosa de la biblioteca.
+#[derive(Clone, Copy)]
+pub enum Glyph {
+    Music,
+    Folder,
+    List,
+    Recordings,
+    History,
+}
+
+impl Glyph {
+    pub fn of(favorite: &Favorite) -> Self {
+        match favorite {
+            Favorite::Music => Self::Music,
+            Favorite::Folder(_) => Self::Folder,
+            Favorite::List(_) => Self::List,
+            Favorite::Recordings => Self::Recordings,
+            Favorite::History => Self::History,
+        }
+    }
+}
+
+pub fn glyph(painter: &Painter, center: Pos2, glyph: Glyph, color: Color32) {
+    let stroke = Stroke::new(1.4, color);
+    let open = |points: &[(f32, f32)]| {
+        let points = points.iter().map(|(x, y)| center + vec2(*x, *y)).collect();
+        painter.add(Shape::line(points, PathStroke::from(stroke)));
+    };
+    match glyph {
+        Glyph::Music => note(painter, center + vec2(-0.5, 0.0), color),
+        Glyph::Folder => open(&[(-6.0, 4.5), (-6.0, -4.5), (-1.5, -4.5), (0.0, -2.5), (6.0, -2.5), (6.0, 4.5), (-6.0, 4.5)]),
+        Glyph::List => {
+            for (y, to) in [(-4.0, 6.0), (0.0, 1.0), (4.0, 1.0)] {
+                open(&[(-6.0, y), (to, y)]);
+            }
+            painter.circle_filled(center + vec2(3.6, 4.0), 1.8, color);
+            open(&[(5.2, 4.0), (5.2, -0.5)]);
+        }
+        Glyph::Recordings => {
+            painter.circle_stroke(center, 5.5, stroke);
+            painter.circle_filled(center, 2.6, color);
+        }
+        Glyph::History => {
+            painter.circle_stroke(center, 5.5, stroke);
+            open(&[(0.0, -3.2), (0.0, 0.3), (2.6, 1.6)]);
+        }
+    }
+}
+
+pub fn star(painter: &Painter, center: Pos2, color: Color32) {
+    let points: Vec<Pos2> = (0..10)
+        .map(|i| {
+            let (sin, cos) = (i as f32 * PI / 5.0).sin_cos();
+            center + vec2(sin, -cos) * if i % 2 == 0 { 5.2 } else { 2.3 }
+        })
+        .collect();
+    let mut mesh = Mesh::default();
+    mesh.colored_vertex(center, color);
+    points.iter().for_each(|p| mesh.colored_vertex(*p, color));
+    (0..10).for_each(|i| mesh.add_triangle(0, i + 1, (i + 1) % 10 + 1));
+    painter.add(Shape::mesh(mesh));
+    // El borde suaviza los picos.
+    painter.add(Shape::closed_line(points, PathStroke::new(0.7, color)));
+}
+
 /// Triángulo que apunta a la izquierda (`-1.0`) o a la derecha (`1.0`).
 pub fn arrow(painter: &Painter, center: Pos2, direction: f32, color: Color32) {
     let (w, h) = (3.5 * direction, 4.5);
@@ -244,6 +310,12 @@ pub fn pressed(response: &Response) -> bool {
     // En un panel táctil, pulsar y soltar pueden llegar en el mismo fotograma.
     let on = response.is_pointer_button_down_on() || response.clicked();
     on && response.ctx.input(|i| i.pointer.primary_pressed())
+}
+
+/// Lo que se acaba de soltar encima, si es de esa clase.
+pub fn dropped<T: Send + Sync + 'static>(response: &Response) -> Option<Arc<T>> {
+    // egui se quedaría con lo arrastrado aunque fuera de otra clase.
+    DragAndDrop::has_payload_of_type::<T>(&response.ctx).then(|| response.dnd_release_payload::<T>()).flatten()
 }
 
 pub fn play_icon(painter: &Painter, center: Pos2, size: f32, playing: bool, color: Color32) {

@@ -4,9 +4,11 @@ mod browser;
 mod covers;
 mod deck;
 mod drums;
+mod favorites;
 mod fx;
 mod grid;
 mod keys;
+mod listen;
 mod mixer;
 mod theme;
 mod top;
@@ -183,6 +185,11 @@ pub struct App {
     /// Números y signos pulsados, por su sitio en el teclado.
     places: Vec<egui::Key>,
     want_load: Option<(usize, PathBuf)>,
+    preview: Option<listen::Listening>,
+    keys: Vec<(keys::Action, Option<egui::Key>)>,
+    /// Acción que espera una tecla nueva, y las dos que acaban de intercambiarla.
+    binding: Option<keys::Action>,
+    swapped: Option<(keys::Action, keys::Action)>,
     help_open: bool,
     grid_open: bool,
     /// Plato de la ventana de la rejilla.
@@ -228,6 +235,10 @@ impl App {
             key_nudge: 0.0,
             places: Vec::new(),
             want_load: None,
+            preview: None,
+            keys: keys::keymap(&settings.keys),
+            binding: None,
+            swapped: None,
             help_open: false,
             grid_open: false,
             grid_deck: 0,
@@ -305,9 +316,28 @@ impl App {
         }
         let output = if self.settings.split_output { Output::Split } else { Output::Stereo };
         self.send(Command::Output(output));
+        self.open_phones();
         if recording {
             self.start_recording();
         }
+    }
+
+    /// Lleva los auriculares al dispositivo elegido, o los deja en la tarjeta de la mezcla.
+    fn open_phones(&mut self) {
+        let line = match self.settings.phones.clone() {
+            Some(id) if self.audio.opened.is_some() => match self.audio.open_phones(&id, self.settings.buffer) {
+                Ok(line) => Some(line),
+                Err(error) => {
+                    self.say(format!("Los auriculares no suenan. {error}."));
+                    None
+                }
+            },
+            _ => {
+                self.audio.close_phones();
+                None
+            }
+        };
+        self.send(Command::Phones(line));
     }
 
     fn recordings_folder(&self) -> PathBuf {
@@ -758,6 +788,13 @@ impl App {
                 self.say("Se ha perdido la tarjeta de sonido. Sigue por la predeterminada.");
             }
         }
+        if self.audio.take_phones_failure() {
+            self.open_phones();
+            if !self.audio.has_phones() {
+                self.say("Se han desconectado los auriculares. Cuando vuelvan, pulsa Volver a buscar en Sonido.");
+            }
+        }
+        self.check_preview();
         if self.notice.as_ref().is_some_and(|(_, at)| at.elapsed() > NOTICE) {
             self.notice = None;
         }
@@ -810,8 +847,9 @@ impl App {
             }
         }
         let drumming = self.drums.iter().any(|d| d.on);
-        moving |= drumming;
-        let busy = drumming || (0..DECKS).any(|d| self.playing(d) || self.decks[d].loading.is_some());
+        let previewing = self.previewing();
+        moving |= drumming || previewing;
+        let busy = drumming || previewing || (0..DECKS).any(|d| self.playing(d) || self.decks[d].loading.is_some());
         self.library.busy.store(busy, Relaxed);
         if !busy {
             self.library.save_sometimes();

@@ -12,7 +12,7 @@ Regla: un control no aparece hasta que funciona. La columna "Desde" dice en qué
 | Medidor horizontal, en el centro | Nivel de la mezcla | 0.3 |
 | Hora | | 0.3 |
 | Menú de disposición | Dos o cuatro platos, ondas juntas | 0.3 |
-| Ajustes, teclado y pantalla completa | | 0.3 |
+| Ajustes, teclado y pantalla completa | En ajustes se eligen los altavoces y los auriculares; en teclado se cambian los atajos | 0.3 |
 | Punto de grabación | Grabar la sesión, con el tiempo grabado al lado | 0.5 |
 
 ## Unidades de efectos, a izquierda y derecha bajo la franja
@@ -82,7 +82,8 @@ La captura no muestra el crossfader. En Kompas va debajo de los canales, con el 
 | --- | --- | --- |
 | Buscador | | 0.1 |
 | Árbol, a la izquierda | Colección por carpetas, listas, grabaciones e historial | 0.6 |
-| Favoritos, en dos filas | | pendiente |
+| Favoritos, encima de las canciones | Abrir una lista, una carpeta, las grabaciones o el historial. Seis por fila. La segunda fila aparece cuando hace falta | 0.8 |
+| Reproductor de escucha previa, debajo del árbol | Oír una canción en los auriculares sin cargarla. Solo se ve mientras hay una. No sale en la captura | 0.8 |
 | Columnas | Plato en el que está, ya pinchada, número, carátula, título, artista, BPM, tono, duración, valoración y archivo | 0.6 |
 | Columnas de color y candado | | pendiente |
 | Tono en colores | Los colores vecinos combinan bien | 0.6 |

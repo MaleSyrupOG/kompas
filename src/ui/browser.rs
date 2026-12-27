@@ -3,13 +3,14 @@
 use std::{collections::HashSet, path::MAIN_SEPARATOR};
 
 use eframe::egui::{
-    self, Align2, CursorIcon, Rect, Response, ScrollArea, Sense, Shape, Stroke, StrokeKind, TextEdit, pos2, vec2,
+    self, Align2, Rect, Response, ScrollArea, Sense, Shape, Stroke, StrokeKind, TextEdit, pos2, vec2,
 };
 
-use super::{App, deck::Dragged, floating, inside, theme::*, widgets::*};
+use super::{App, deck::Dragged, favorites::carry, floating, inside, listen, theme::*, widgets::*};
 use crate::{
     catalog::Facts,
     library::{Column, Source, stem},
+    settings::Favorite,
 };
 
 const ROW: f32 = 25.0;
@@ -44,6 +45,7 @@ impl Default for Tree {
 /// Fila del árbol.
 struct Node<'a> {
     label: &'a str,
+    glyph: Option<Glyph>,
     depth: usize,
     /// Si tiene algo dentro, y si está desplegado.
     open: Option<bool>,
@@ -53,7 +55,7 @@ struct Node<'a> {
 
 /// Dibuja una fila del árbol. Devuelve su respuesta y si se ha pulsado la flecha.
 fn node(ui: &mut egui::Ui, node: Node) -> (Response, bool) {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), NODE), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), NODE), Sense::click_and_drag());
     if node.chosen || response.hovered() {
         ui.painter().rect_filled(rect, 2.0, if node.chosen { LINE } else { RAISED.gamma_multiply(0.6) });
     }
@@ -70,6 +72,10 @@ fn node(ui: &mut egui::Ui, node: Node) -> (Response, bool) {
         toggled = response.clicked() && response.interact_pointer_pos().is_some_and(|p| p.x < left + 13.0);
     }
     let mut text = rect.with_min_x(left + 15.0).with_max_x(rect.right() - 6.0);
+    if let Some(shape) = node.glyph {
+        glyph(ui.painter(), pos2(text.left() + 7.0, rect.center().y), shape, DIM);
+        text.min.x += 19.0;
+    }
     if let Some(count) = node.count {
         let used = ui.painter().text(text.right_center(), Align2::RIGHT_CENTER, count.to_string(), font(11.0), DIM);
         text.max.x = used.left() - 6.0;
@@ -140,6 +146,11 @@ impl App {
         }
 
         let mut body = rect.with_min_y(head.bottom() + 4.0);
+        if self.preview.is_some() {
+            let (rest, player) = body.split_top_bottom_at_y(body.bottom() - listen::HEIGHT);
+            self.preview_player(ui, player);
+            body = rest.with_max_y(rest.bottom() - 3.0);
+        }
         let pending = self.library.pending();
         let status = if self.library.scanning {
             "Leyendo la carpeta…".to_string()
@@ -171,12 +182,14 @@ impl App {
         let has_folders = !self.library.folders.is_empty();
         let music = Node {
             label: &label,
+            glyph: Some(Glyph::Music),
             depth: 0,
             open: has_folders.then_some(self.tree.music),
             chosen: source == Source::Music,
             count: Some(self.library.count()),
         };
         let (response, toggled) = node(ui, music);
+        self.offer_favorite(ui, &response, Favorite::Music);
         self.tree.music ^= toggled || response.double_clicked();
         if response.clicked() && !toggled {
             show = Some(Source::Music);
@@ -194,11 +207,13 @@ impl App {
                 let open = self.tree.folders.contains(&folder);
                 let (response, toggled) = node(ui, Node {
                     label: folder.rsplit(MAIN_SEPARATOR).next().unwrap_or(&folder),
+                    glyph: Some(Glyph::Folder),
                     depth: 1 + folder.matches(MAIN_SEPARATOR).count(),
                     open: holds_more.then_some(open),
                     chosen: source == Source::Folder(folder.clone()),
                     count: None,
                 });
+                self.offer_favorite(ui, &response, Favorite::Folder(folder.clone()));
                 if holds_more && (toggled || response.double_clicked()) {
                     if !self.tree.folders.remove(&folder) {
                         self.tree.folders.insert(folder);
@@ -212,6 +227,7 @@ impl App {
         // Listas propias.
         let (response, _) = node(ui, Node {
             label: "Listas",
+            glyph: Some(Glyph::List),
             depth: 0,
             open: Some(self.tree.lists),
             chosen: false,
@@ -236,13 +252,15 @@ impl App {
 
         let recordings = Node {
             label: "Grabaciones",
+            glyph: Some(Glyph::Recordings),
             depth: 0,
             open: None,
             chosen: source == Source::Recordings,
             count: None,
         };
-        if node(ui, recordings).0.clicked() {
-            self.library.read_recordings(self.recordings_folder());
+        let (response, _) = node(ui, recordings);
+        self.offer_favorite(ui, &response, Favorite::Recordings);
+        if response.clicked() {
             show = Some(Source::Recordings);
         }
 
@@ -250,11 +268,13 @@ impl App {
         let days = !self.library.history.is_empty();
         let (response, _) = node(ui, Node {
             label: "Historial",
+            glyph: Some(Glyph::History),
             depth: 0,
             open: days.then_some(self.tree.history),
             chosen: false,
             count: None,
         });
+        self.offer_favorite(ui, &response, Favorite::History);
         if response.clicked() && days {
             self.tree.history ^= true;
         }
@@ -262,6 +282,7 @@ impl App {
             for (i, day) in self.library.history.iter().enumerate() {
                 let (response, _) = node(ui, Node {
                     label: &day.name,
+                    glyph: None,
                     depth: 1,
                     open: None,
                     chosen: source == Source::History(i),
@@ -273,9 +294,15 @@ impl App {
             }
         }
         if let Some(source) = show {
-            self.library.show(source);
-            self.reveal = Some(0);
+            self.open_source(source);
         }
+    }
+
+    /// Una rama del árbol se puede arrastrar a los favoritos, o añadir con el botón derecho.
+    fn offer_favorite(&mut self, ui: &egui::Ui, response: &Response, favorite: Favorite) {
+        carry(ui, response, &self.library.name(&favorite));
+        response.context_menu(|ui| self.favorite_item(ui, &favorite));
+        response.dnd_set_drag_payload(favorite);
     }
 
     fn list_nodes(&mut self, ui: &mut egui::Ui, source: &Source, show: &mut Option<Source>) {
@@ -292,8 +319,15 @@ impl App {
                     let cancelled = ui.input(|input| input.key_pressed(egui::Key::Escape));
                     let name = name.clone();
                     self.tree.renaming = None;
-                    if !cancelled && let Err(error) = self.library.lists[i].rename(&name) {
-                        self.say(format!("No se puede cambiar el nombre: {error}."));
+                    let old = self.library.lists[i].name.clone();
+                    if !cancelled {
+                        match self.library.lists[i].rename(&name) {
+                            Ok(()) => {
+                                let new = self.library.lists[i].name.clone();
+                                self.follow_list(&old, Some(&new));
+                            }
+                            Err(error) => self.say(format!("No se puede cambiar el nombre: {error}.")),
+                        }
                     }
                 }
                 continue;
@@ -302,6 +336,7 @@ impl App {
             let (name, count) = (list.name.clone(), list.tracks.len());
             let (response, _) = node(ui, Node {
                 label: &name,
+                glyph: None,
                 depth: 1,
                 open: None,
                 chosen: *source == Source::List(i),
@@ -310,7 +345,7 @@ impl App {
             if response.dnd_hover_payload::<Dragged>().is_some() {
                 ui.painter().rect_stroke(response.rect, 2.0, Stroke::new(1.5, TEXT), StrokeKind::Inside);
             }
-            if let Some(dragged) = response.dnd_release_payload::<Dragged>() {
+            if let Some(dragged) = dropped::<Dragged>(&response) {
                 self.add_to_list(i, &dragged.path);
             }
             if response.double_clicked() {
@@ -318,7 +353,11 @@ impl App {
             } else if response.clicked() {
                 *show = Some(Source::List(i));
             }
+            let favorite = Favorite::List(self.library.lists[i].name.clone());
+            carry(ui, &response, &self.library.lists[i].name);
+            response.dnd_set_drag_payload(favorite.clone());
             response.context_menu(|ui| {
+                self.favorite_item(ui, &favorite);
                 if ui.button("Cambiar el nombre").clicked() {
                     self.tree.renaming = Some((i, self.library.lists[i].name.clone(), true));
                 }
@@ -330,14 +369,16 @@ impl App {
                 });
             });
         }
-        if let Some(i) = delete
-            && let Err(error) = self.library.delete_list(i)
-        {
-            self.say(format!("No se puede borrar la lista: {error}."));
+        if let Some(i) = delete {
+            let name = self.library.lists[i].name.clone();
+            self.follow_list(&name, None);
+            if let Err(error) = self.library.delete_list(i) {
+                self.say(format!("No se puede borrar la lista: {error}."));
+            }
         }
     }
 
-    fn add_to_list(&mut self, list: usize, path: &std::path::Path) {
+    pub(super) fn add_to_list(&mut self, list: usize, path: &std::path::Path) {
         match self.library.add_to_list(list, &[path.to_path_buf()]) {
             Ok(()) => {
                 let text = format!("{} está en la lista {}.", self.library.title(path), self.library.lists[list].name);
@@ -348,6 +389,8 @@ impl App {
     }
 
     fn songs(&mut self, ui: &mut egui::Ui, rect: Rect) {
+        let (bar, rect) = rect.split_top_bottom_at_y(rect.top() + self.favorites_height() + 2.0);
+        self.favorites(ui, bar.with_max_y(bar.bottom() - 2.0));
         let (head, list) = rect.split_top_bottom_at_y(rect.top() + HEAD);
         // A la derecha va la barra de desplazamiento.
         let cells = cells(list.left(), list.width() - 10.0);
@@ -415,7 +458,7 @@ impl App {
                 if response.dnd_hover_payload::<Dragged>().is_some() {
                     ui.painter().hline(rest.x_range(), end, Stroke::new(2.0, TEXT));
                 }
-                if let Some(dragged) = response.dnd_release_payload::<Dragged>() {
+                if let Some(dragged) = dropped::<Dragged>(&response) {
                     self.edit_list(|list| list.shift(dragged.order, count));
                 }
             }
@@ -478,23 +521,13 @@ impl App {
             self.load_anywhere(path.clone());
         }
         response.dnd_set_drag_payload(Dragged { path: path.clone(), order });
-        if response.dragged()
-            && let Some(at) = ui.ctx().pointer_interact_pos()
-        {
-            ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
-            let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("arrastre"));
-            let painter = ui.ctx().layer_painter(layer);
-            let galley = painter.layout_no_wrap(title.clone(), font(13.0), TEXT);
-            let min = at + vec2(14.0, 6.0);
-            painter.rect_filled(Rect::from_min_size(min, galley.size()).expand(6.0), 3.0, RAISED);
-            painter.galley(min, galley, TEXT);
-        }
+        carry(ui, &response, &title);
 
         if self.can_reorder() {
             if response.dnd_hover_payload::<Dragged>().is_some() {
                 ui.painter().hline(rect.x_range(), rect.top(), Stroke::new(2.0, TEXT));
             }
-            if let Some(dragged) = response.dnd_release_payload::<Dragged>() {
+            if let Some(dragged) = dropped::<Dragged>(&response) {
                 self.edit_list(|list| list.shift(dragged.order, order));
             }
         }
@@ -504,11 +537,21 @@ impl App {
         if ui.rect_contains_pointer(rect) && !egui::DragAndDrop::has_any_payload(ui.ctx()) {
             let decks = self.visible_decks();
             let right = rect.right() - 8.0;
-            let width = decks.len() as f32 * 28.0;
+            let width = (decks.len() + 1) as f32 * 28.0;
             ui.painter().rect_filled(rect.with_min_x(right - width - 6.0), 0.0, if chosen { LINE } else { RAISED });
-            for (i, deck) in decks.iter().enumerate() {
+            let place = |i: usize| {
                 let min = pos2(right - width + i as f32 * 28.0, rect.top() + 2.0);
-                let cell = Rect::from_min_size(min, vec2(26.0, ROW - 4.0));
+                Rect::from_min_size(min, vec2(26.0, ROW - 4.0))
+            };
+            let on = self.is_previewed(&path);
+            let help = format!("Escuchar en los auriculares sin cargarla{}", self.key_of(super::keys::Action::PreviewSong));
+            if button(&mut floating(ui, place(0)), place(0), "", on, POINT).on_hover_text(help).clicked() {
+                self.library.selected = Some(row);
+                self.preview(path.clone());
+            }
+            headphones(ui.painter(), place(0).center() - vec2(0.0, 2.0), if on { BACKGROUND } else { TEXT });
+            for (i, deck) in decks.iter().enumerate() {
+                let cell = place(i + 1);
                 if button(&mut floating(ui, cell), cell, LETTER[*deck], false, DECK[*deck]).on_hover_text("Cargar en este plato").clicked() {
                     self.library.selected = Some(row);
                     self.load(*deck, path.clone());
@@ -536,8 +579,12 @@ impl App {
                 }
             }
             None => {
-                // Platos en los que está, y si ya ha sonado hoy.
+                // Si se está escuchando, platos en los que está y si ya ha sonado hoy.
                 let mut x = place.left() + 5.0;
+                if self.is_previewed(path) {
+                    headphones(&painter, pos2(x + 7.0, place.center().y - 2.0), POINT);
+                    x += 19.0;
+                }
                 for deck in self.visible_decks().iter().filter(|d| self.decks[**d].path.as_deref() == Some(path)) {
                     painter.text(pos2(x, place.center().y), Align2::LEFT_CENTER, LETTER[*deck], font(12.5), DECK[*deck]);
                     x += 11.0;
@@ -576,7 +623,7 @@ impl App {
             Some(Column::Rating) => {
                 for i in 0..5 {
                     let at = pos2(place.left() + (i as f32 + 0.5) * STAR, place.center().y);
-                    painter.text(at, Align2::CENTER_CENTER, "★", font(12.0), if i < facts.rating { YELLOW } else { LINE });
+                    star(&painter, at, if i < facts.rating { YELLOW } else { LINE });
                 }
             }
             Some(Column::File) => {
@@ -597,6 +644,9 @@ impl App {
             if ui.button(format!("Cargar en {}", LETTER[*deck])).clicked() {
                 self.load(*deck, path.to_path_buf());
             }
+        }
+        if ui.button("Escuchar en los auriculares").clicked() {
+            self.preview(path.to_path_buf());
         }
         ui.separator();
         ui.menu_button("Añadir a una lista", |ui| {

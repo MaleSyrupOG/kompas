@@ -32,31 +32,37 @@ pub struct Waveform {
     pub overview: Vec<Column>,
 }
 
+/// Resume el sonido por trozos seguidos.
+pub struct Painter {
+    eq: Eq3,
+}
+
+impl Painter {
+    pub fn new(sample_rate: u32) -> Self {
+        Self { eq: Eq3::new(sample_rate as f64) }
+    }
+
+    /// Resume el siguiente trozo.
+    pub fn column(&mut self, samples: &[[i16; 2]]) -> Column {
+        let mut peak = 0.0f32;
+        let mut bands = [0.0f64; 3];
+        for s in samples {
+            let x = [s[0] as f32 / 32768.0, s[1] as f32 / 32768.0];
+            peak = peak.max(x[0].abs()).max(x[1].abs());
+            for (max, band) in bands.iter_mut().zip(self.eq.split(x)) {
+                *max = max.max(band[0].abs()).max(band[1].abs());
+            }
+        }
+        self.eq.flush();
+        let byte = |v: f64| (v * 255.0).clamp(0.0, 255.0) as u8;
+        Column { peak: byte(peak as f64), low: byte(bands[0]), mid: byte(bands[1]), high: byte(bands[2]) }
+    }
+}
+
 impl Waveform {
     pub fn analyze(samples: &[[i16; 2]], sample_rate: u32) -> Self {
-        let mut eq = Eq3::new(sample_rate as f64);
-        let detail: Vec<Column> = samples
-            .chunks(BIN)
-            .map(|chunk| {
-                let mut peak = 0.0f32;
-                let mut bands = [0.0f64; 3];
-                for s in chunk {
-                    let x = [s[0] as f32 / 32768.0, s[1] as f32 / 32768.0];
-                    peak = peak.max(x[0].abs()).max(x[1].abs());
-                    for (max, band) in bands.iter_mut().zip(eq.split(x)) {
-                        *max = max.max(band[0].abs()).max(band[1].abs());
-                    }
-                }
-                eq.flush();
-                let byte = |v: f64| (v * 255.0).clamp(0.0, 255.0) as u8;
-                Column {
-                    peak: byte(peak as f64),
-                    low: byte(bands[0]),
-                    mid: byte(bands[1]),
-                    high: byte(bands[2]),
-                }
-            })
-            .collect();
+        let mut painter = Painter::new(sample_rate);
+        let detail: Vec<Column> = samples.chunks(BIN).map(|chunk| painter.column(chunk)).collect();
         let overview = (0..OVERVIEW)
             .map(|i| {
                 let from = i * detail.len() / OVERVIEW;

@@ -423,6 +423,21 @@ impl Interpolator {
         Self { table }
     }
 
+    /// Valor entre las dos muestras centrales de `window`, que tiene [`Self::TAPS`]. `at` va de 0 a 1.
+    #[inline]
+    pub fn between(&self, window: &[Frame], at: f64) -> Frame {
+        let phase = at * Self::PHASES as f64;
+        let row = (phase as usize).min(Self::PHASES - 1);
+        let mix = (phase - row as f64) as f32;
+        let (a, b) = (&self.table[row], &self.table[row + 1]);
+        let mut out = [0.0f32; 2];
+        for ((s, a), b) in window.iter().zip(a).zip(b) {
+            let k = a + (b - a) * mix;
+            out = [out[0] + s[0] * k, out[1] + s[1] * k];
+        }
+        out
+    }
+
     #[inline]
     pub fn read(&self, samples: &[[i16; 2]], pos: f64) -> Frame {
         let base = pos.floor();

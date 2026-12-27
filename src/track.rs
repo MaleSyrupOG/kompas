@@ -3,7 +3,7 @@
 use std::{fs::File, path::Path, sync::Arc};
 
 use symphonia::core::{
-    codecs::audio::AudioDecoderOptions,
+    codecs::audio::{AudioDecoder, AudioDecoderOptions},
     errors::Error,
     formats::{FormatOptions, FormatReader, TrackType, probe::Hint},
     io::MediaSourceStream,
@@ -40,62 +40,92 @@ impl Track {
 
     /// Lee y descodifica un archivo completo.
     pub fn load(path: &Path) -> Result<Arc<Self>, String> {
-        let mut format = probe(path)?;
-        let (mut title, mut artist) = (None, None);
-        each_revision(format.as_mut(), |rev| read_tags(rev, &mut title, &mut artist));
-
-        let source = format.default_track(TrackType::Audio).ok_or("El archivo no tiene audio")?;
-        let track_id = source.id;
-        let expected = source.num_frames.unwrap_or(0) as usize;
-        let params = source
-            .codec_params
-            .as_ref()
-            .and_then(|p| p.audio())
-            .ok_or("El archivo no tiene audio")?;
-        let mut decoder = symphonia::default::get_codecs()
-            .make_audio_decoder(params, &AudioDecoderOptions::default())
-            .map_err(|_| "Códec de audio no compatible".to_string())?;
-
-        let mut samples: Vec<[i16; 2]> = Vec::with_capacity(expected.min(MAX_SECONDS * 48_000));
-        let mut sample_rate = 0;
-        let mut buffer: Vec<f32> = Vec::new();
-        // Un archivo cortado o dañado se aprovecha hasta donde se pueda leer.
-        while let Ok(Some(packet)) = format.next_packet() {
-            if packet.track_id != track_id {
-                continue;
-            }
-            let decoded = match decoder.decode(&packet) {
-                Ok(decoded) => decoded,
-                Err(Error::DecodeError(_) | Error::IoError(_)) => continue,
-                Err(_) => break,
-            };
-            if sample_rate == 0 {
-                sample_rate = decoded.spec().rate();
-            }
-            let channels = decoded.num_planes();
-            if channels == 0 {
-                continue;
-            }
-            buffer.resize(decoded.samples_interleaved(), 0.0);
-            decoded.copy_to_slice_interleaved(&mut buffer);
-            let to_i16 = |v: f32| (v * 32768.0).round().clamp(-32768.0, 32767.0) as i16;
-            samples.extend(buffer.chunks_exact(channels).map(|f| {
-                let left = to_i16(f[0]);
-                [left, if channels > 1 { to_i16(f[1]) } else { left }]
-            }));
-            if samples.len() > MAX_SECONDS * sample_rate as usize {
+        let mut decoder = Decoder::open(path)?;
+        let mut samples: Vec<[i16; 2]> = Vec::with_capacity(decoder.expected.min(MAX_SECONDS * 48_000));
+        while let Some(frames) = decoder.next() {
+            samples.extend_from_slice(frames);
+            if samples.len() > MAX_SECONDS * decoder.sample_rate as usize {
                 return Err("El archivo dura más de 3 horas".into());
             }
         }
-        if samples.is_empty() || sample_rate == 0 {
+        if samples.is_empty() {
             return Err("No se ha podido descodificar el audio".into());
         }
         samples.shrink_to_fit();
 
         let file_name = path.file_stem().unwrap_or_default().to_string_lossy();
-        let mut track = Self::from_samples(&title.unwrap_or(file_name.into()), samples, sample_rate);
-        track.artist = artist.unwrap_or_default();
+        let mut track = Self::from_samples(&decoder.title.unwrap_or(file_name.into()), samples, decoder.sample_rate);
+        track.artist = decoder.artist.unwrap_or_default();
         Ok(Arc::new(track))
+    }
+}
+
+/// Lee un archivo de audio poco a poco.
+pub struct Decoder {
+    format: Box<dyn FormatReader>,
+    decoder: Box<dyn AudioDecoder>,
+    track_id: u32,
+    buffer: Vec<f32>,
+    frames: Vec<[i16; 2]>,
+    /// Muestras que dice tener el archivo; 0 si no lo dice.
+    pub expected: usize,
+    /// Se sabe al leer el primer trozo.
+    pub sample_rate: u32,
+    pub title: Option<String>,
+    pub artist: Option<String>,
+}
+
+impl Decoder {
+    pub fn open(path: &Path) -> Result<Self, String> {
+        let mut format = probe(path)?;
+        let (mut title, mut artist) = (None, None);
+        each_revision(format.as_mut(), |rev| read_tags(rev, &mut title, &mut artist));
+
+        let source = format.default_track(TrackType::Audio).ok_or("El archivo no tiene audio")?;
+        let params = source
+            .codec_params
+            .as_ref()
+            .and_then(|p| p.audio())
+            .ok_or("El archivo no tiene audio")?;
+        let decoder = symphonia::default::get_codecs()
+            .make_audio_decoder(params, &AudioDecoderOptions::default())
+            .map_err(|_| "Códec de audio no compatible".to_string())?;
+        let (track_id, expected) = (source.id, source.num_frames.unwrap_or(0) as usize);
+        let (buffer, frames) = (Vec::new(), Vec::new());
+        Ok(Self { format, decoder, track_id, buffer, frames, expected, sample_rate: 0, title, artist })
+    }
+
+    /// Las siguientes muestras, o `None` al terminar. Un archivo cortado o dañado se
+    /// aprovecha hasta donde se pueda leer.
+    #[allow(clippy::should_implement_trait)]
+    pub fn next(&mut self) -> Option<&[[i16; 2]]> {
+        while let Ok(Some(packet)) = self.format.next_packet() {
+            if packet.track_id != self.track_id {
+                continue;
+            }
+            let decoded = match self.decoder.decode(&packet) {
+                Ok(decoded) => decoded,
+                Err(Error::DecodeError(_) | Error::IoError(_)) => continue,
+                Err(_) => break,
+            };
+            if self.sample_rate == 0 {
+                self.sample_rate = decoded.spec().rate();
+            }
+            let channels = decoded.num_planes();
+            if channels == 0 || self.sample_rate == 0 {
+                continue;
+            }
+            self.buffer.resize(decoded.samples_interleaved(), 0.0);
+            decoded.copy_to_slice_interleaved(&mut self.buffer);
+            let to_i16 = |v: f32| (v * 32768.0).round().clamp(-32768.0, 32767.0) as i16;
+            self.frames.clear();
+            self.frames.extend(self.buffer.chunks_exact(channels).map(|f| {
+                let left = to_i16(f[0]);
+                [left, if channels > 1 { to_i16(f[1]) } else { left }]
+            }));
+            return Some(&self.frames);
+        }
+        None
     }
 }
 
