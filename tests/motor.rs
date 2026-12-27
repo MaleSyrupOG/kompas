@@ -16,9 +16,11 @@ use kompas::{
     engine::{Band, Command, DECKS, Engine, Output, Remote, Side, Tape},
     grid::{Grid, Marker},
     kits::{self, KITS, Role},
+    parts::PartControls,
     phones,
     preview::Sound,
     recorder::Recorder,
+    stems::{PARTS, Stems},
     track::Track,
 };
 
@@ -366,6 +368,7 @@ fn el_hilo_de_audio_no_reserva_ni_libera_memoria() {
     let mut line = Some(line);
     let mut previews = [preview_of(700.0, 1.0, 44_100), preview_of(800.0, 1.0, 48_000)].map(Some);
     let mut tape = Some(Tape { frames, lost: Arc::default() });
+    let mut stems = [0; DECKS].map(|_| Some(in_parts(2.0, 44_100).1));
     // La segunda carga desaloja la primera pista, que ya no tiene otro dueño.
     let mut measured = 0;
     let mut run = |engine: &mut Engine| {
@@ -392,6 +395,10 @@ fn el_hilo_de_audio_no_reserva_ni_libera_memoria() {
                 30 => Command::Reverse { deck, on: false },
                 35 => Command::Loop { deck, beats: None },
                 40 => Command::Filter { deck, amount: 0.5 },
+                17 => Command::Stems { deck, stems: stems[deck].take().unwrap() },
+                18 => Command::Part { deck, part: deck, controls: MUTED },
+                41 => Command::Part { deck, part: 3, controls: PartControls { send: 0.5, filter: 0.3, filter_on: true, ..MUTED } },
+                55 => Command::Part { deck, part: deck, controls: PartControls::default() },
                 42 => Command::FxAssign { deck, unit: deck % 2, on: true },
                 43 => Command::Fx { unit: 0, controls: unit(Kind::Roll, 0.5) },
                 44 => Command::Fx { unit: 1, controls: unit(Kind::Reverb, 0.9) },
@@ -1155,6 +1162,17 @@ fn rendimiento() {
         let used = started.elapsed().as_secs_f64() / 15.0 * 100.0;
         println!("Cuatro platos, tono fijo {keylock}, seis efectos cada uno {fx}: {used:.2} % de un núcleo; peor bloque, {worst:.0} %");
     }
+    // Lo mismo con una parte quitada en cada plato.
+    let (track, stems) = in_parts(40.0, 44_100);
+    for deck in 0..DECKS {
+        rig.load(deck, track.clone());
+        rig.remote.send(Command::Stems { deck, stems: stems.clone() });
+        rig.remote.send(Command::Part { deck, part: deck, controls: PartControls { send_on: false, ..MUTED } });
+        rig.play(deck);
+    }
+    let started = Instant::now();
+    rig.render(15.0);
+    println!("Y con los stems sueltos: {:.2} % de un núcleo", started.elapsed().as_secs_f64() / 15.0 * 100.0);
 }
 
 #[test]
@@ -1561,4 +1579,164 @@ fn los_auriculares_van_a_otro_dispositivo() {
     near(amplitude(&main[24_000..], 1000.0), 0.0, 1e-4);
     near(amplitude(&heard[20_000..], 1000.0 * up), 0.4, 0.01);
     near(amplitude(&heard[20_000..], 220.0 * up), 0.0, 1e-3);
+}
+
+/// Un tono por parte: batería, bajo, otros y voz.
+const PART_HZ: [f64; PARTS] = [3000.0, 110.0, 440.0, 1000.0];
+
+/// Canción hecha de cuatro tonos, y sus partes.
+fn in_parts(seconds: f64, rate: u32) -> (Arc<Track>, Arc<Stems>) {
+    let parts = PART_HZ.map(|hz| tone(hz, seconds, rate, 0.1));
+    let sum = |i: usize| -> i16 { parts.iter().map(|p| p.samples[i][0]).sum() };
+    let samples = (0..parts[0].samples.len()).map(|i| [sum(i); 2]).collect();
+    let track = Arc::new(Track::from_samples("partes", samples, rate));
+    let stems = Stems::new(&track, [0, 1, 3].map(|p| parts[p].samples.clone()));
+    (track, Arc::new(stems))
+}
+
+fn with_stems(rate: u32) -> Rig {
+    let (track, stems) = in_parts(20.0, rate);
+    let mut rig = Rig::new();
+    rig.load(0, track);
+    rig.remote.send(Command::Stems { deck: 0, stems });
+    // Todo a la izquierda: el plato A suena a su nivel.
+    rig.remote.send(Command::Crossfader(0.0));
+    rig.play(0);
+    rig
+}
+
+impl Rig {
+    fn part(&mut self, part: usize, controls: PartControls) {
+        self.remote.send(Command::Part { deck: 0, part, controls });
+    }
+}
+
+const MUTED: PartControls =
+    PartControls { volume: 1.0, muted: true, filter: 0.0, filter_on: false, send: 1.0, send_on: true };
+
+#[test]
+fn con_los_mandos_en_su_sitio_los_stems_no_cambian_nada() {
+    let mut rig = with_stems(44_100);
+    let mut plain = Rig::new();
+    plain.load(0, in_parts(20.0, 44_100).0);
+    plain.remote.send(Command::Crossfader(0.0));
+    plain.play(0);
+    assert!(rig.render(1.0) == plain.render(1.0));
+    // Al tocar un mando y devolverlo, vuelve a sonar la canción tal cual.
+    rig.part(2, MUTED);
+    let changed = rig.render(0.5);
+    assert!(difference(&changed, &plain.render(0.5)) > 0.01);
+    rig.part(2, PartControls::default());
+    rig.render(1.0);
+    plain.render(1.0);
+    assert!(rig.render(0.5) == plain.render(0.5));
+}
+
+#[test]
+fn cada_parte_se_calla_y_baja_por_su_cuenta() {
+    for (rate, tempo) in [(44_100, 1.0), (48_000, 1.0), (44_100, 1.06), (48_000, 0.92)] {
+        for part in 0..PARTS {
+            let mut rig = with_stems(rate);
+            rig.remote.send(Command::Tempo { deck: 0, ratio: tempo });
+            let whole = rig.settled();
+            rig.part(part, MUTED);
+            let without = rig.settled();
+            rig.part(part, PartControls { volume: 0.5, ..PartControls::default() });
+            let half = rig.settled();
+            for (other, hz) in PART_HZ.into_iter().enumerate() {
+                near(amplitude(&whole, hz), 0.1, 0.006);
+                near(amplitude(&without, hz), if other == part { 0.0 } else { 0.1 }, 0.006);
+                near(amplitude(&half, hz), if other == part { 0.05 } else { 0.1 }, 0.006);
+            }
+        }
+    }
+}
+
+#[test]
+fn el_filtro_de_una_parte_no_toca_las_demas() {
+    let mut rig = with_stems(44_100);
+    rig.part(0, PartControls { filter: -0.8, filter_on: true, ..PartControls::default() });
+    rig.part(3, PartControls { filter: -0.8, filter_on: false, ..PartControls::default() });
+    let out = rig.settled();
+    assert!(amplitude(&out, PART_HZ[0]) < 0.01);
+    for part in 1..PARTS {
+        near(amplitude(&out, PART_HZ[part]), 0.1, 0.002);
+    }
+}
+
+#[test]
+fn cada_parte_decide_cuanto_va_a_los_efectos() {
+    // Un eco se oye al parar: ahí solo está lo que ha entrado en el efecto.
+    let tail = |sends: [PartControls; PARTS]| {
+        let mut rig = with_stems(44_100);
+        rig.remote.send(Command::Fx { unit: 0, controls: unit(Kind::Delay, 0.8) });
+        rig.remote.send(Command::FxAssign { deck: 0, unit: 0, on: true });
+        sends.into_iter().enumerate().for_each(|(part, controls)| rig.part(part, controls));
+        rig.render(2.0);
+        let dry = rig.render(0.5);
+        rig.remote.send(Command::Play { deck: 0, on: false });
+        rig.render(0.05);
+        (dry, rig.render(0.25))
+    };
+    let off = PartControls { send_on: false, ..PartControls::default() };
+    let (_, all) = tail([PartControls::default(); PARTS]);
+    let (_, voice) = tail([off, off, off, PartControls::default()]);
+    let (dry, none) = tail([off; PARTS]);
+    let (_, half) = tail([off, off, off, PartControls { send: 0.5, ..PartControls::default() }]);
+    let heard = |audio: &[[f32; 2]]| PART_HZ.map(|hz| amplitude(audio, hz));
+    let (all, voice, none, half) = (heard(&all), heard(&voice), heard(&none), heard(&half));
+    assert!(all.iter().all(|a| *a > 0.004), "{all:?}");
+    near(voice[3], all[3], 0.1 * all[3]);
+    near(half[3], all[3] / 2.0, 0.1 * all[3]);
+    assert!(voice[..3].iter().chain(&none).all(|a| *a < 0.0005), "{voice:?} {none:?}");
+    // Sin envío, la canción suena igual que siempre.
+    PART_HZ.into_iter().for_each(|hz| near(amplitude(&dry, hz), 0.1, 0.003));
+}
+
+#[test]
+fn tocar_las_partes_no_da_chasquidos() {
+    for tempo in [1.0, 1.05] {
+        let mut rig = with_stems(44_100);
+        rig.remote.send(Command::Tempo { deck: 0, ratio: tempo });
+        let limit = steepest(&rig.settled()) * 1.25;
+        for (part, muted) in [(3, true), (0, true), (3, false), (0, false), (1, true), (1, false)] {
+            rig.part(part, if muted { MUTED } else { PartControls::default() });
+            let out = rig.render(0.3);
+            assert!(steepest(&out) < limit, "{} con {limit}", steepest(&out));
+        }
+        // La vuelta a la canción entera, saltos y bucles con partes calladas.
+        assert!(steepest(&rig.render(1.0)) < limit);
+        rig.part(2, MUTED);
+        rig.render(0.2);
+        rig.remote.send(Command::Seek { deck: 0, frame: 200_000.0 });
+        assert!(steepest(&rig.render(0.3)) < limit);
+        rig.remote.send(Command::Loop { deck: 0, beats: Some(0.5) });
+        let looped = rig.render(1.0);
+        assert!(steepest(&looped) < limit);
+        assert!(amplitude(&looped[24_000..], PART_HZ[2]) < 0.02, "lo callado vuelve en el bucle");
+    }
+}
+
+#[test]
+fn otra_cancion_empieza_sin_los_stems_de_la_anterior() {
+    let mut rig = with_stems(44_100);
+    rig.part(0, MUTED);
+    rig.render(0.5);
+    rig.remote.send(Command::Play { deck: 0, on: false });
+    rig.render(0.1);
+    rig.load(0, tone(PART_HZ[0], 5.0, 44_100, 0.2));
+    rig.play(0);
+    near(amplitude(&rig.settled(), PART_HZ[0]), 0.2, 0.002);
+}
+
+#[test]
+fn una_parte_callada_antes_de_empezar_no_se_oye_ni_al_principio() {
+    let (track, stems) = in_parts(5.0, 44_100);
+    let mut rig = Rig::new();
+    rig.load(0, track);
+    rig.remote.send(Command::Stems { deck: 0, stems });
+    (0..PARTS).for_each(|part| rig.part(part, MUTED));
+    rig.render(0.1);
+    rig.play(0);
+    assert!(loudest(&rig.render(0.5)) < 1e-4);
 }

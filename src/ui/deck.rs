@@ -4,7 +4,7 @@ use std::sync::atomic::Ordering::Relaxed;
 
 use eframe::egui::{self, Align2, Rect, Response, Stroke, StrokeKind, pos2, vec2};
 
-use super::{App, Held, NUDGE, TEMPO_RANGES, keys::Holder, theme::*, wave, widgets::*};
+use super::{App, Held, NUDGE, TEMPO_RANGES, keys::Holder, stems::CONTROLS, theme::*, wave, widgets::*};
 use crate::{controls, engine::Command, notes::SLOTS};
 
 /// Pista arrastrada desde la lista.
@@ -77,10 +77,16 @@ impl App {
         self.phase_row(ui, body.with_min_y(body.top() + 24.0).with_max_y(body.top() + 42.0), deck);
 
         let mut waves = body.with_min_y(body.top() + 46.0);
-        if !self.settings.waves_together {
+        let stems = self.shown_stems(deck).is_some();
+        if stems || !self.settings.waves_together {
             let height = (waves.height() * 0.26).clamp(24.0, 40.0);
             let (zoomed, rest) = waves.split_top_bottom_at_y(waves.bottom() - height);
-            self.scrolling_wave(ui, zoomed.with_max_y(zoomed.bottom() - 4.0), deck);
+            let mut zoomed = zoomed.with_max_y(zoomed.bottom() - 4.0);
+            if stems {
+                self.part_rows(ui, zoomed.with_max_x(zoomed.left() + CONTROLS), deck);
+                zoomed.min.x += CONTROLS + 3.0;
+            }
+            self.scrolling_wave(ui, zoomed, deck, stems);
             waves = rest;
         }
         self.whole_track(ui, waves, deck);
@@ -160,7 +166,7 @@ impl App {
         }
     }
 
-    /// SYNC, MASTER, distancia al golpe del maestro y empujones.
+    /// SYNC, MASTER, STEMS, distancia al golpe del maestro y empujones.
     fn phase_row(&mut self, ui: &mut egui::Ui, rect: Rect, deck: usize) {
         let mut row = Row { rect, gap: 2.0 };
         let sync = button(ui, row.left(48.0), "SYNC", self.decks[deck].synced, DECK[deck])
@@ -174,6 +180,7 @@ impl App {
         if lead.clicked() {
             self.send(Command::Master { deck });
         }
+        self.stems_button(ui, row.left(54.0), deck);
 
         let mut nudge = if self.focus == deck { self.key_nudge } else { 0.0 };
         for direction in [1.0, -1.0] {

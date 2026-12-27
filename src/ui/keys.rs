@@ -37,6 +37,10 @@ pub(super) enum Action {
     Reverse,
     Flux,
     SendFx(usize),
+    /// Separar la canción, o mostrar y ocultar sus partes.
+    Stems,
+    /// Callar una de las cuatro partes. Con Mayús, dejarla sola.
+    MutePart(usize),
     Back,
     Forward,
     VolumeDown,
@@ -95,6 +99,11 @@ const BINDINGS: &[(Key, Action, &str)] = &[
     (Key::Backspace, Reverse, "inversa"),
     (Key::OpenBracket, SendFx(0), "pasar_por_fx_1"),
     (Key::CloseBracket, SendFx(1), "pasar_por_fx_2"),
+    (Key::Insert, Stems, "stems"),
+    (Key::Home, MutePart(0), "callar_bateria"),
+    (Key::PageUp, MutePart(1), "callar_bajo"),
+    (Key::End, MutePart(2), "callar_otros"),
+    (Key::PageDown, MutePart(3), "callar_voz"),
     (Key::F5, Effect(0, 0), "efecto_1_1"),
     (Key::F6, Effect(0, 1), "efecto_1_2"),
     (Key::F7, Effect(0, 2), "efecto_1_3"),
@@ -209,6 +218,11 @@ const HELP: [Section; 3] = [
             (&[Keylock], "Conservar el tono al cambiar el tempo"),
             (&[EditGrid], "Retocar la rejilla de tiempos"),
             (&[SendFx(0), SendFx(1)], "Pasar por la unidad de efectos 1 o 2"),
+            (&[Stems], "Separar batería, bajo y voz, y mostrar u ocultar las partes"),
+            (
+                &[MutePart(0), MutePart(1), MutePart(2), MutePart(3)],
+                "Callar batería, bajo, otros o voz. Con Mayús, dejarla sola",
+            ),
             (&[Kill(Band::Low), Kill(Band::Mid), Kill(Band::High)], "Quitar graves, medios o agudos"),
             (&[VolumeDown, VolumeUp], "Bajar o subir el volumen"),
             (&[Listen], "Escuchar en los auriculares"),
@@ -245,6 +259,7 @@ fn key_name(key: Key) -> String {
         Key::End => "Fin".into(),
         Key::PageUp => "RePág".into(),
         Key::PageDown => "AvPág".into(),
+        Key::Insert => "Ins".into(),
         // Lo que hay en esas teclas en un teclado español.
         Key::Minus => "'".into(),
         Key::Equals => "¡".into(),
@@ -381,6 +396,9 @@ impl App {
             Reverse if first => self.hold(deck, Held::Reverse, Holder::Key(key)),
             Flux if first => self.toggle_flux(deck),
             SendFx(unit) if first => self.toggle_fx(deck, unit),
+            Stems if first => self.press_stems(deck),
+            MutePart(part) if first && shift => self.solo_part(deck, part),
+            MutePart(part) if first => self.toggle_part(deck, part),
             Effect(unit, slot) if first => self.toggle_effect(unit, slot),
             Focus(d) if first && visible(self, d) => self.focus = d,
             PlayHere if first => self.toggle_play(deck),
@@ -495,7 +513,7 @@ impl App {
                             cap = cap.fill(YELLOW);
                         }
                         if ui.add(cap).on_hover_text("Cambiar esta tecla").clicked() {
-                            self.binding = Some(*action).filter(|_| !waiting);
+                            self.binding = (!waiting).then_some(*action);
                             self.swapped = None;
                         }
                     }

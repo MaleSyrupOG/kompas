@@ -10,6 +10,7 @@ mod grid;
 mod keys;
 mod listen;
 mod mixer;
+mod stems;
 mod theme;
 mod top;
 mod wave;
@@ -38,6 +39,7 @@ use crate::{
     notes::{Hotcue, Notes},
     recorder::{self, Recorder},
     settings::Settings,
+    stems::{PARTS, Stems, shop::{self, Shop}},
     track::{EXTENSIONS, Track},
 };
 use keys::Holder;
@@ -66,6 +68,10 @@ struct Deck {
     track: Option<Arc<Track>>,
     path: Option<PathBuf>,
     grid: Option<Arc<Grid>>,
+    stems: Option<Arc<Stems>>,
+    /// Se ven las cuatro partes en vez de la onda entera.
+    stems_open: bool,
+    parts: [stems::Part; PARTS],
     notes: Notes,
     /// Con este nombre se guardan las notas de la pista.
     file: Option<String>,
@@ -109,6 +115,9 @@ impl Deck {
             track: None,
             path: None,
             grid: None,
+            stems: None,
+            stems_open: false,
+            parts: Default::default(),
             notes: Notes::default(),
             file: None,
             loudness: None,
@@ -160,6 +169,7 @@ pub struct App {
     audio: Audio,
     remote: Remote,
     library: Library,
+    shop: Shop,
     settings: Settings,
     decks: [Deck; DECKS],
     units: [UnitControls; UNITS],
@@ -216,6 +226,7 @@ impl App {
             audio,
             remote,
             library: Library::new(waker(&cc.egui_ctx)),
+            shop: Shop::new(shop::folder(), waker(&cc.egui_ctx)),
             decks: [Side::Left, Side::Right, Side::Left, Side::Right].map(Deck::new),
             units: settings.fx.map(UnitControls::new),
             drums: settings.kits.map(drums::DrumBox::new),
@@ -423,7 +434,8 @@ impl App {
                 let Loaded { track, path, grid, loudness, notes, id, .. } = *loaded;
                 let d = &mut self.decks[deck];
                 d.track = Some(track.clone());
-                d.path = Some(path);
+                d.path = Some(path.clone());
+                (d.stems, d.stems_open) = (None, false);
                 d.grid = grid.clone();
                 (d.notes, d.file, d.loudness) = (notes, id, loudness);
                 d.heard = Some(0.0);
@@ -432,6 +444,8 @@ impl App {
                 self.set_key(deck, 0.0);
                 self.send_gain(deck);
                 self.send(Command::Load { deck, track, grid });
+                self.reset_parts(deck);
+                self.recall_stems(deck, &path);
             }
         }
     }
@@ -728,11 +742,15 @@ impl App {
         }
     }
 
-    fn scrolling_wave(&mut self, ui: &mut egui::Ui, rect: Rect, deck: usize) {
+    /// Onda ampliada de la canción o, con `split`, de sus cuatro partes.
+    fn scrolling_wave(&mut self, ui: &mut egui::Ui, rect: Rect, deck: usize, split: bool) {
         let view = self.view(deck);
         let track = self.decks[deck].track.clone();
         let grid = self.decks[deck].grid.clone();
-        if let Some(frame) = wave::scrolling(ui, rect, deck, track.as_deref(), grid.as_deref(), &view, self.zoom) {
+        let stems = self.shown_stems(deck).filter(|_| split);
+        let lanes: Vec<wave::Lane> =
+            stems.iter().flat_map(|s| s.waveforms.iter().zip(self.part_levels(deck))).collect();
+        if let Some(frame) = wave::scrolling(ui, rect, deck, track.as_deref(), &lanes, grid.as_deref(), &view, self.zoom) {
             self.decks[deck].position = frame.max(0.0);
             self.send(Command::Seek { deck, frame });
         }
@@ -756,6 +774,7 @@ impl App {
                 Event::Track { deck, request, result } => self.finish_load(deck, request, result),
             }
         }
+        self.receive_stems();
         while let Ok(picked) = self.picked.1.try_recv() {
             self.picking = false;
             match picked {
@@ -866,7 +885,7 @@ impl App {
             ctx.request_repaint_after(Duration::from_millis(500));
         } else if moving || Instant::now() < self.awake_until {
             ctx.request_repaint();
-        } else if self.library.is_stale() {
+        } else if self.library.is_stale() || self.shop.working() {
             ctx.request_repaint_after(Duration::from_millis(400));
         } else if self.notice.is_some() || self.recorder.is_some() {
             ctx.request_repaint_after(Duration::from_secs(1));
@@ -918,7 +937,7 @@ impl eframe::App for App {
             let order: &[usize] = if four { &[2, 0, 1, 3] } else { &[0, 1] };
             for deck in order {
                 let rect = row(y, height);
-                self.scrolling_wave(ui, rect, *deck);
+                self.scrolling_wave(ui, rect, *deck, false);
                 let at = rect.left_top() + vec2(8.0, 4.0);
                 ui.painter().text(at, egui::Align2::LEFT_TOP, theme::LETTER[*deck], theme::font(15.0), theme::DECK[*deck]);
                 y += height + 2.0;

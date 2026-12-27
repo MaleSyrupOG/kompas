@@ -66,6 +66,8 @@ def main() -> None:
         "Signalsmith Stretch")
     texts.setdefault((vendored / "signalsmith-linear" / "LICENSE.txt").read_text("utf-8").strip(),
                      []).append("Signalsmith Linear")
+    texts.setdefault((ROOT / "modelo" / "LICENSE.txt").read_text("utf-8").strip(), []).append(
+        "SCNet, el modelo que separa los stems")
 
     out = ["Kompas incluye estas bibliotecas de terceros.", "",
            "Las que llevan MPL-2.0 se usan sin modificar; su código fuente está en la",
@@ -76,6 +78,7 @@ def main() -> None:
     for name in ("stretch", "linear"):
         out.append(f"signalsmith-{name}  |  MIT  |  https://github.com/Signalsmith-Audio/"
                    + ("signalsmith-stretch" if name == "stretch" else name))
+    out.append("SCNet (modelo)  |  MIT  |  https://github.com/starrytong/SCNet")
     for text, owners in texts.items():
         out += ["", "=" * 80, ", ".join(dict.fromkeys(owners)), "=" * 80, text]
     (ROOT / "LICENCIAS-TERCEROS.txt").write_text("\n".join(out) + "\n", "utf-8", newline="\n")

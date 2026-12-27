@@ -61,6 +61,35 @@ pub fn knob_from(ui: &mut Ui, rect: Rect, v: &mut f32, rest: f32, from: f32, col
     (*v != before, response.on_hover_cursor(CursorIcon::ResizeVertical))
 }
 
+/// Mando pequeño para sitios estrechos: solo el arco y la aguja.
+pub fn tiny_knob(ui: &mut Ui, rect: Rect, v: &mut f32, rest: f32, from: f32, color: Color32) -> Response {
+    let mut response = ui.allocate_rect(rect, Sense::click_and_drag());
+    let before = *v;
+    if response.dragged() {
+        let d = response.drag_delta();
+        *v = (*v + (d.x - d.y) * fine(ui) / 120.0).clamp(0.0, 1.0);
+    }
+    if response.double_clicked() {
+        *v = rest;
+    }
+    let painter = ui.painter();
+    let radius = rect.width().min(rect.height()) / 2.0 - 1.5;
+    let center = rect.center();
+    const SWEEP: f32 = PI * 0.75;
+    let angle = |v: f32| (v * 2.0 - 1.0) * SWEEP;
+    let hot = response.hovered() || response.dragged();
+    arc(painter, center, radius, -SWEEP, SWEEP, Stroke::new(2.0, if hot { DIM } else { WELL }));
+    if (*v - from).abs() > 0.004 {
+        arc(painter, center, radius, angle(from), angle(*v), Stroke::new(2.0, color));
+    }
+    let dir = vec2(angle(*v).sin(), -angle(*v).cos());
+    painter.line_segment([center + dir * (radius * 0.35), center + dir * radius], Stroke::new(1.6, TEXT));
+    if *v != before {
+        response.mark_changed();
+    }
+    response.on_hover_cursor(CursorIcon::ResizeVertical)
+}
+
 /// Mando con su nombre y su luz. Pulsar el nombre o la luz cambia `lit`.
 pub struct Lit<'a> {
     pub label: &'a str,

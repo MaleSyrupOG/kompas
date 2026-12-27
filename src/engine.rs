@@ -16,9 +16,11 @@ use crate::{
     dsp::{Eq3, Frame, Interpolator, Limiter, Maximizer, Smooth},
     fx::{self, Beat, Channel, Kind, UNITS, Unit, UnitControls},
     grid::Grid,
+    parts::{Lanes, PartControls, Parts, WHOLE},
     phones::Line,
     preview::{self, Sound},
-    stretch::{Planar, Stretcher},
+    stems::{PARTS, Stems},
+    stretch::{self, Planar, Stretcher},
     track::Track,
 };
 
@@ -52,6 +54,10 @@ pub enum Band {
 /// Órdenes para el motor. `deck` va de 0 a 3 (A, B, C, D).
 pub enum Command {
     Load { deck: usize, track: Arc<Track>, grid: Option<Arc<Grid>> },
+    /// Batería, bajo, voz y lo demás de la pista cargada, por separado.
+    Stems { deck: usize, stems: Arc<Stems> },
+    /// Mandos de una de las cuatro partes, todos a la vez.
+    Part { deck: usize, part: usize, controls: PartControls },
     /// Sustituye la rejilla de la pista cargada.
     Grid { deck: usize, grid: Option<Arc<Grid>> },
     Play { deck: usize, on: bool },
@@ -214,6 +220,7 @@ enum Retired {
     Grid(#[allow(dead_code)] Arc<Grid>),
     Phones(#[allow(dead_code)] Line),
     Sound(#[allow(dead_code)] Arc<Sound>),
+    Stems(#[allow(dead_code)] Arc<Stems>),
 }
 
 /// Lado de la interfaz: envía órdenes y lee el estado.
@@ -293,18 +300,46 @@ impl Region {
 
     /// Lee un punto. Antes de volver al principio mezcla lo que sonaba justo antes
     /// de él, así que la vuelta no se nota.
-    fn read(&self, track: &Track, interp: &Interpolator, frame: f64, direction: f64) -> Frame {
+    fn read(&self, song: &Song, interp: &Interpolator, frame: f64, direction: f64) -> Lanes {
         let at = self.wrap(frame, direction);
-        let here = interp.read(&track.samples, at);
+        let here = song.read(interp, at);
         let seam = self.seam();
         let left = if direction > 0.0 { self.end - at } else { at - self.start };
         if left >= seam || left < 0.0 {
             return here;
         }
-        let other = interp.read(&track.samples, at - self.length() * direction);
+        let other = song.read(interp, at - self.length() * direction);
         let g = (left / seam) as f32;
-        [0, 1].map(|c| here[c] * g + other[c] * (1.0 - g))
+        std::array::from_fn(|lane| [0, 1].map(|c| here[lane][c] * g + other[lane][c] * (1.0 - g)))
     }
+}
+
+/// De dónde se lee: la canción entera o sus cuatro partes.
+struct Song<'a> {
+    track: &'a Track,
+    stems: Option<&'a Stems>,
+}
+
+impl Song<'_> {
+    #[inline]
+    fn read(&self, interp: &Interpolator, at: f64) -> Lanes {
+        let mut lanes = Lanes::default();
+        let whole = interp.read(&self.track.samples, at);
+        match self.stems {
+            Some(stems) => lanes[WHOLE + 1..].copy_from_slice(&stems.read(interp, whole, at)),
+            None => lanes[WHOLE] = whole,
+        }
+        lanes
+    }
+}
+
+/// Cómo se lee la pista.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+struct Mode {
+    /// Conserva el tono.
+    stretched: bool,
+    /// Las cuatro partes por separado.
+    split: bool,
 }
 
 /// Cómo empieza a leer un lector.
@@ -317,7 +352,7 @@ struct Start {
     speed: f64,
     /// Muestras de pista por muestra de tarjeta.
     ratio: f64,
-    stretched: bool,
+    mode: Mode,
     semitones: f64,
 }
 
@@ -327,88 +362,99 @@ struct Reader {
     position: f64,
     direction: f64,
     region: Option<Region>,
-    stretched: bool,
+    mode: Mode,
     /// Hasta dónde se ha entregado pista a la biblioteca, que necesita ir por delante.
     fed: f64,
-    stretch: Stretcher,
+    /// Para la canción entera y para las cuatro partes.
+    stretch: [Stretcher; 2],
     input: Planar,
     output: Planar,
 }
 
 impl Reader {
     fn new(rate: f32) -> Self {
-        let stretch = Stretcher::new(rate);
-        let longest = stretch.warmup + (stretch.output_latency as f64 * STRETCH_RANGE.end) as usize + SLICE;
-        let planar = |n: usize| [vec![0.0; n], vec![0.0; n]];
+        let stretch = [2, 2 * PARTS].map(|channels| Stretcher::new(channels, rate));
+        let longest = stretch[0].warmup + (stretch[0].output_latency as f64 * STRETCH_RANGE.end) as usize + SLICE;
+        let planar = |n: usize| vec![vec![0.0; n]; stretch::MOST];
         Self {
             position: 0.0,
             direction: 1.0,
             region: None,
-            stretched: false,
+            mode: Mode::default(),
             fed: 0.0,
             input: planar(longest),
-            output: planar(stretch.output_latency.max(SLICE)),
+            output: planar(stretch[0].output_latency.max(SLICE)),
             stretch,
         }
     }
 
+    /// Canales y carriles que se usan ahora.
+    fn lanes(&self) -> std::ops::Range<usize> {
+        if self.mode.split { WHOLE + 1..WHOLE + 1 + PARTS } else { WHOLE..WHOLE + 1 }
+    }
+
     /// Entrega a la biblioteca las `count` muestras que siguen a `from`, a la frecuencia de la tarjeta.
-    fn fetch(&mut self, track: &Track, interp: &Interpolator, from: f64, ratio: f64, count: usize) {
-        let [left, right] = &mut self.input;
+    fn fetch(&mut self, song: &Song, interp: &Interpolator, from: f64, ratio: f64, count: usize) {
+        let lanes = self.lanes();
         let step = ratio * self.direction;
-        for (i, (l, r)) in left.iter_mut().zip(right).take(count).enumerate() {
+        for i in 0..count {
             let at = from + i as f64 * step;
-            [*l, *r] = match &self.region {
-                Some(region) => region.read(track, interp, at, self.direction),
-                None => interp.read(&track.samples, at),
+            let sound = match &self.region {
+                Some(region) => region.read(song, interp, at, self.direction),
+                None => song.read(interp, at),
             };
+            for (pair, frame) in self.input.as_chunks_mut::<2>().0.iter_mut().zip(&sound[lanes.clone()]) {
+                (pair[0][i], pair[1][i]) = (frame[0], frame[1]);
+            }
         }
     }
 
-    fn begin(&mut self, track: &Track, interp: &Interpolator, start: Start) {
-        let Start { position, direction, region, speed, ratio, stretched, semitones } = start;
-        (self.position, self.direction, self.region, self.stretched) = (position, direction, region, stretched);
-        if !stretched {
+    fn begin(&mut self, song: &Song, interp: &Interpolator, start: Start) {
+        let Start { position, direction, region, speed, ratio, mode, semitones } = start;
+        (self.position, self.direction, self.region, self.mode) = (position, direction, region, mode);
+        if !mode.stretched {
             return;
         }
-        self.stretch.set_key(semitones);
+        let stretch = &mut self.stretch[mode.split as usize];
+        stretch.set_key(semitones);
         // Arranca un poco antes y descarta ese trozo: así el primer golpe sale entero.
-        let (warmup, skip) = (self.stretch.warmup, self.stretch.output_latency);
+        let (warmup, skip) = (stretch.warmup, stretch.output_latency);
         let step = ratio * direction;
-        self.fed = position + self.stretch.input_latency as f64 * step;
-        self.fetch(track, interp, self.fed - warmup as f64 * step, ratio, warmup);
-        self.stretch.start(&self.input, warmup, speed);
+        self.fed = position + stretch.input_latency as f64 * step;
+        self.fetch(song, interp, self.fed - warmup as f64 * step, ratio, warmup);
+        self.stretch[mode.split as usize].start(&self.input, warmup, speed);
         let count = (skip as f64 * speed).round() as usize;
-        self.fetch(track, interp, self.fed, ratio, count);
-        self.stretch.process(&self.input, count, &mut self.output, skip);
+        self.fetch(song, interp, self.fed, ratio, count);
+        self.stretch[mode.split as usize].process(&self.input, count, &mut self.output, skip);
         self.fed += count as f64 * step;
     }
 
-    fn render(&mut self, track: &Track, interp: &Interpolator, speed: f64, ratio: f64, out: &mut [Frame]) {
+    fn render(&mut self, song: &Song, interp: &Interpolator, speed: f64, ratio: f64, out: &mut [Lanes]) {
+        let song = &Song { stems: song.stems.filter(|_| self.mode.split), ..*song };
         let step = speed * ratio * self.direction;
-        if self.stretched {
+        if self.mode.stretched {
             self.position += step * out.len() as f64;
-            let ahead = self.stretch.input_latency as f64 + self.stretch.output_latency as f64 * speed;
+            let stretch = &self.stretch[self.mode.split as usize];
+            let ahead = stretch.input_latency as f64 + stretch.output_latency as f64 * speed;
             let wanted = ((self.position - self.fed) * self.direction + ahead * ratio) / ratio;
             let count = (wanted.round().max(0.0) as usize).min(self.input[0].len());
-            self.fetch(track, interp, self.fed, ratio, count);
+            self.fetch(song, interp, self.fed, ratio, count);
             self.fed += count as f64 * ratio * self.direction;
-            self.stretch.process(&self.input, count, &mut self.output, out.len());
+            self.stretch[self.mode.split as usize].process(&self.input, count, &mut self.output, out.len());
+            let lanes = self.lanes();
             for (i, slot) in out.iter_mut().enumerate() {
-                *slot = [self.output[0][i], self.output[1][i]];
+                *slot = Lanes::default();
+                for (frame, pair) in slot[lanes.clone()].iter_mut().zip(self.output.as_chunks::<2>().0) {
+                    *frame = [pair[0][i], pair[1][i]];
+                }
             }
         } else {
-            match self.region {
-                Some(region) => {
-                    for (i, slot) in out.iter_mut().enumerate() {
-                        *slot = region.read(track, interp, self.position + i as f64 * step, self.direction);
-                    }
-                }
-                None => {
-                    for (i, slot) in out.iter_mut().enumerate() {
-                        *slot = interp.read(&track.samples, self.position + i as f64 * step);
-                    }
-                }
+            for (i, slot) in out.iter_mut().enumerate() {
+                let at = self.position + i as f64 * step;
+                *slot = match &self.region {
+                    Some(region) => region.read(song, interp, at, self.direction),
+                    None => song.read(interp, at),
+                };
             }
             self.position += step * out.len() as f64;
         }
@@ -421,18 +467,20 @@ impl Reader {
 
     /// Si ya ha leído parte de la vuelta de un bucle, no puede cambiarlo sin empezar otra vez.
     fn committed(&self, region: Option<Region>) -> bool {
-        let edge = if self.stretched { self.fed } else { self.position };
+        let edge = if self.mode.stretched { self.fed } else { self.position };
         [self.region, region].into_iter().flatten().any(|r| r.ahead(edge, self.direction) < 0.0)
     }
 }
 
 struct Deck {
     track: Option<Arc<Track>>,
+    stems: Option<Arc<Stems>>,
+    parts: Parts,
     grid: Option<Arc<Grid>>,
     reader: Reader,
     /// Lo que queda por oír de lo que sonaba antes de parar o saltar, apagándose.
     /// Evita chasquidos.
-    fading: [Frame; FADE_MODE],
+    fading: [Lanes; FADE_MODE],
     fading_left: usize,
     /// Muestras que faltan para sonar a pleno volumen, y las que había al empezar.
     fade_in: (usize, usize),
@@ -479,6 +527,10 @@ struct Deck {
     /// Muestras seguidas en silencio: pasado un momento, el plato no gasta nada.
     silent: u32,
     buffer: [Frame; SLICE],
+    /// Lo que cada parte manda a los efectos, si no es lo mismo que suena.
+    sent: [Frame; SLICE],
+    /// Ecualizador de lo que va a los efectos.
+    sent_eq: Eq3,
 }
 
 /// Lo que tarda de sobra en apagarse el ecualizador.
@@ -488,9 +540,11 @@ impl Deck {
     fn new(rate: f32, side: Side) -> Self {
         Self {
             track: None,
+            stems: None,
+            parts: Parts::new(rate),
             grid: None,
             reader: Reader::new(rate),
-            fading: [[0.0; 2]; FADE_MODE],
+            fading: [Lanes::default(); FADE_MODE],
             fading_left: 0,
             fade_in: (0, FADE_IN),
             cue: 0.0,
@@ -526,6 +580,8 @@ impl Deck {
             side,
             silent: SETTLE,
             buffer: [[0.0; 2]; SLICE],
+            sent: [[0.0; 2]; SLICE],
+            sent_eq: Eq3::new(rate as f64),
         }
     }
 
@@ -541,11 +597,15 @@ impl Deck {
         self.track.as_ref().map_or(0.0, |t| t.samples.len() as f64)
     }
 
-    /// Conserva el tono solo si hace falta. El margen evita que cambie sin parar.
-    fn wants_stretch(&self) -> bool {
-        let margin = if self.reader.stretched { PLAIN } else { PLAIN * 2.0 };
+    /// Conserva el tono y separa las partes solo si hace falta. El margen evita que
+    /// cambie sin parar.
+    fn wanted_mode(&self) -> Mode {
+        let margin = if self.reader.mode.stretched { PLAIN } else { PLAIN * 2.0 };
         let altered = self.key != 0.0 || (self.speed - 1.0).abs() > margin;
-        self.keylock && altered && STRETCH_RANGE.contains(&self.speed)
+        Mode {
+            stretched: self.keylock && altered && STRETCH_RANGE.contains(&self.speed),
+            split: self.stems.is_some() && self.parts.needed(self.reader.mode.split),
+        }
     }
 
     fn direction(&self) -> f64 {
@@ -590,16 +650,16 @@ impl Deck {
 
     /// Corta lo que se estuviera apagando.
     fn quiet(&mut self) {
-        self.fading.fill([0.0; 2]);
+        self.fading.fill(Lanes::default());
         self.fading_left = 0;
     }
 
     /// Sube el volumen poco a poco tras empezar a sonar.
-    fn ease_in(&mut self, out: &mut [Frame]) {
+    fn ease_in(&mut self, out: &mut [Lanes]) {
         let (left, total) = &mut self.fade_in;
         for slot in out.iter_mut().take(*left) {
             let g = 1.0 - *left as f32 / *total as f32;
-            *slot = slot.map(|v| v * g);
+            *slot = slot.map(|frame| frame.map(|v| v * g));
             *left -= 1;
         }
     }
@@ -607,15 +667,19 @@ impl Deck {
     /// Guarda las próximas `length` muestras de lo que suena, cada vez más bajas, y
     /// deja el lector libre.
     fn let_go(&mut self, interp: &Interpolator, length: usize) {
-        let Some(track) = self.track.clone().filter(|_| self.playing) else { return };
-        let mut old = [[0.0; 2]; FADE_MODE];
+        let (track, stems) = (self.track.clone(), self.stems.clone());
+        let Some(track) = track.filter(|_| self.playing) else { return };
+        let song = Song { track: &track, stems: stems.as_deref() };
+        let mut old = [Lanes::default(); FADE_MODE];
         for part in old[..length].chunks_mut(SLICE) {
-            self.reader.render(&track, interp, self.speed, self.ratio, part);
+            self.reader.render(&song, interp, self.speed, self.ratio, part);
             self.ease_in(part);
         }
         for (i, (slot, old)) in self.fading.iter_mut().zip(&old[..length]).enumerate() {
             let g = 1.0 - i as f32 / length as f32;
-            *slot = [slot[0] + old[0] * g, slot[1] + old[1] * g];
+            for (slot, old) in slot.iter_mut().zip(old) {
+                *slot = [slot[0] + old[0] * g, slot[1] + old[1] * g];
+            }
         }
         self.fading_left = self.fading_left.max(length);
     }
@@ -630,10 +694,11 @@ impl Deck {
             region: self.region,
             speed: self.speed,
             ratio: self.ratio,
-            stretched: self.wants_stretch(),
+            mode: self.wanted_mode(),
             semitones: self.key,
         };
-        self.reader.begin(track, interp, start);
+        let song = Song { track, stems: self.stems.as_deref().filter(|_| start.mode.split) };
+        self.reader.begin(&song, interp, start);
         self.fade_in = (fade_in, fade_in);
     }
 
@@ -853,13 +918,13 @@ impl Deck {
 
     /// Llena `buffer` con el siguiente tramo, sin ecualizar. Devuelve si hay algo que oír.
     fn render(&mut self, interp: &Interpolator, count: usize) -> bool {
-        let Some(track) = self.track.clone() else { return false };
-        let out = &mut self.buffer[..count];
+        let (Some(track), stems) = (self.track.clone(), self.stems.clone()) else { return false };
+        let mut lanes = [Lanes::default(); SLICE];
+        let lanes = &mut lanes[..count];
         if self.playing {
-            if self.wants_stretch() != self.reader.stretched && self.fading_left == 0 {
+            if self.wanted_mode() != self.reader.mode && self.fading_left == 0 {
                 self.switch(interp, self.position(), FADE_MODE, FADE_MODE);
             }
-            let mut out = std::mem::replace(&mut self.buffer, [[0.0; 2]; SLICE]);
             let step = self.speed * self.ratio * count as f64;
             if let Some(grid) = &self.grid {
                 self.clock += step / grid.beat_length(self.reader.position);
@@ -867,9 +932,9 @@ impl Deck {
             if let Some(ghost) = &mut self.ghost {
                 *ghost += step;
             }
-            self.reader.render(&track, interp, self.speed, self.ratio, &mut out[..count]);
-            self.ease_in(&mut out[..count]);
-            self.buffer = out;
+            let song = Song { track: &track, stems: stems.as_deref() };
+            self.reader.render(&song, interp, self.speed, self.ratio, lanes);
+            self.ease_in(lanes);
             // Con flux, la pista sigue por detrás aunque el desvío llegue a un extremo.
             let end = track.samples.len() as f64;
             let position = self.reader.position;
@@ -880,15 +945,17 @@ impl Deck {
                 self.previewing = false;
                 self.held = false;
             }
-        } else {
-            out.fill([0.0; 2]);
         }
+        // Con las partes sueltas, sus mandos solo importan mientras suenan.
+        let split = self.reader.mode.split || self.fading_left > 0;
         if self.fading_left > 0 {
-            for (slot, old) in self.buffer[..count].iter_mut().zip(&self.fading) {
-                *slot = [slot[0] + old[0], slot[1] + old[1]];
+            for (slot, old) in lanes.iter_mut().zip(&self.fading) {
+                for (slot, old) in slot.iter_mut().zip(old) {
+                    *slot = [slot[0] + old[0], slot[1] + old[1]];
+                }
             }
             self.fading.copy_within(count.., 0);
-            self.fading[FADE_MODE - count..].fill([0.0; 2]);
+            self.fading[FADE_MODE - count..].fill(Lanes::default());
             self.fading_left = self.fading_left.saturating_sub(count);
             self.silent = 0;
         } else if self.playing {
@@ -896,6 +963,8 @@ impl Deck {
         } else {
             self.silent = self.silent.saturating_add(count as u32);
         }
+        let sounding = split && self.silent == 0 && self.stems.is_some();
+        self.parts.mix(lanes, &mut self.buffer[..count], &mut self.sent[..count], sounding);
         self.silent < SETTLE
     }
 }
@@ -995,6 +1064,7 @@ impl Engine {
         for deck in &mut self.decks {
             let position = deck.position();
             deck.reader = Reader::new(rate);
+            deck.parts = deck.parts.at_rate(rate);
             deck.reader.region = deck.region;
             deck.reader.direction = deck.direction();
             deck.quiet();
@@ -1003,6 +1073,7 @@ impl Engine {
             }
             deck.set_position(position);
             deck.eq = Eq3::new(self.rate);
+            deck.sent_eq = deck.eq;
             deck.channel = deck.channel.at_rate(rate);
             let assigned = deck.units.each_ref().map(Unit::assigned);
             deck.units = assigned.map(|on| {
@@ -1203,9 +1274,16 @@ impl Engine {
                 d.eq.reset();
                 let old = d.track.replace(track);
                 let old_grid = std::mem::replace(&mut d.grid, grid);
+                let old_stems = d.stems.take();
+                self.retire(old_stems.map(Retired::Stems));
                 self.retire(old.map(Retired::Track));
                 self.retire(old_grid.map(Retired::Grid));
             }
+            Command::Stems { deck, stems } => {
+                let old = self.decks[deck].stems.replace(stems);
+                self.retire(old.map(Retired::Stems));
+            }
+            Command::Part { deck, part, controls } => self.decks[deck].parts.set(part, controls),
             Command::Grid { deck, grid } => {
                 let old = std::mem::replace(&mut self.decks[deck].grid, grid);
                 self.retire(old.map(Retired::Grid));
@@ -1301,7 +1379,7 @@ impl Engine {
             Command::Key { deck, semitones } => {
                 let d = &mut self.decks[deck];
                 d.key = semitones.clamp(-24.0, 24.0);
-                d.reader.stretch.set_key(d.key);
+                d.reader.stretch.iter_mut().for_each(|s| s.set_key(d.key));
             }
             Command::Sync { deck, on } => {
                 self.decks[deck].synced = on;
@@ -1483,18 +1561,31 @@ impl Engine {
         }
         for (i, ((deck, level), audible)) in self.decks.iter_mut().zip(levels.iter_mut()).zip(audible).enumerate() {
             let mut sound = [[0.0f32; 2]; SLICE];
-            for (n, sound) in sound[..count].iter_mut().enumerate() {
+            // Lo que va a las unidades de efectos, si cada parte manda una cantidad distinta.
+            let mut sent = [[0.0f32; 2]; SLICE];
+            let apart = audible && deck.parts.apart();
+            if !apart {
+                deck.sent_eq = deck.eq;
+            }
+            for n in 0..count {
                 let gain = deck.gain.next();
                 let gains = [deck.bands[0].next(), deck.bands[1].next(), deck.bands[2].next()];
-                if audible {
-                    let bands = deck.eq.split(deck.buffer[n]);
-                    *sound = [0, 1].map(|ch| {
+                let shape = |eq: &mut Eq3, x: Frame| {
+                    let bands = eq.split(x);
+                    [0, 1].map(|ch| {
                         let eq: f64 = bands.iter().zip(gains).map(|(b, g)| b[ch] * g as f64).sum();
                         eq as f32 * gain
-                    });
+                    })
+                };
+                if audible {
+                    sound[n] = shape(&mut deck.eq, deck.buffer[n]);
+                }
+                if apart {
+                    sent[n] = shape(&mut deck.sent_eq, deck.sent[n]);
                 }
             }
             let beat = deck.fx_beat(count, self.rate);
+            deck.channel.follow(&mut sent[..count], apart);
             let mut heard = deck.channel.process(&mut sound[..count], beat, audible);
             for (n, (sound, cued)) in sound[..count].iter_mut().zip(&mut cued).enumerate() {
                 let mut volume = deck.volume.next() * deck.fader.next();
@@ -1506,6 +1597,7 @@ impl Engine {
                     *level = level.max(sound[ch].abs());
                     cued[ch] += sound[ch] * monitor;
                     sound[ch] *= volume;
+                    sent[n][ch] *= volume;
                 }
             }
             // La batería entra aquí: el volumen del canal no la baja, y la otra unidad puede
@@ -1513,14 +1605,21 @@ impl Engine {
             for (u, player) in self.drums.iter().enumerate() {
                 if drumming[u] && player.host() == i {
                     heard = true;
-                    for (slot, hit) in sound[..count].iter_mut().zip(&hits[u]) {
-                        *slot = [slot[0] + hit[0], slot[1] + hit[1]];
+                    for ((sound, sent), hit) in sound[..count].iter_mut().zip(&mut sent).zip(&hits[u]) {
+                        for ch in 0..2 {
+                            sound[ch] += hit[ch];
+                            sent[ch] += hit[ch];
+                        }
                     }
                 }
             }
             // Las unidades van después del volumen: al bajarlo, los ecos siguen sonando.
             for unit in &mut deck.units {
-                heard |= unit.process(&mut sound[..count], beat, heard);
+                heard |= if apart {
+                    unit.process_apart(&mut sent[..count], &mut sound[..count], beat, heard)
+                } else {
+                    unit.process(&mut sound[..count], beat, heard)
+                };
             }
             if heard {
                 for (slot, v) in main.iter_mut().zip(sound) {

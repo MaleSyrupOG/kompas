@@ -161,7 +161,8 @@ impl App {
         } else {
             String::new()
         };
-        if !status.is_empty() {
+        let stems = self.stems_status();
+        for status in [stems, Some(status)].into_iter().flatten().filter(|s| !s.is_empty()) {
             let (rest, foot) = body.split_top_bottom_at_y(body.bottom() - 16.0);
             line(ui.painter(), foot.shrink2(vec2(4.0, 0.0)), &status, 11.0, DIM);
             body = rest;
@@ -674,6 +675,13 @@ impl App {
             });
         }
         ui.separator();
+        if self.shop.progress(path).is_some() {
+            if ui.button("Dejar de separar sus stems").clicked() {
+                self.shop.cancel(path);
+            }
+        } else if ui.button("Separar sus stems").clicked() {
+            self.shop.separate(path.to_path_buf(), None);
+        }
         if ui.button("Volver a analizar").clicked() {
             self.library.analyze_again(path);
         }

@@ -1,4 +1,4 @@
-// Acceso desde Rust a Signalsmith Stretch, siempre en estéreo y por canales separados.
+// Acceso desde Rust a Signalsmith Stretch, por canales separados.
 #include <new>
 
 #include "signalsmith-stretch.h"
@@ -7,9 +7,9 @@ using Stretch = signalsmith::stretch::SignalsmithStretch<float>;
 
 extern "C" {
 
-void *kompas_stretch_new(float sample_rate) {
+void *kompas_stretch_new(int channels, float sample_rate) {
     auto *s = new (std::nothrow) Stretch(1);
-    if (s) s->presetDefault(2, sample_rate);
+    if (s) s->presetDefault(channels, sample_rate);
     return s;
 }
 
@@ -29,9 +29,8 @@ int kompas_stretch_output_latency(void *handle) {
 }
 
 // Olvida lo anterior y toma `count` muestras previas como punto de partida.
-void kompas_stretch_start(void *handle, const float *left, const float *right, int count, double speed) {
+void kompas_stretch_start(void *handle, const float *const *in, int count, double speed) {
     auto *s = static_cast<Stretch *>(handle);
-    const float *in[2] = {left, right};
     s->reset();
     s->seek(in, count, speed);
 }
@@ -42,10 +41,7 @@ void kompas_stretch_key(void *handle, double semitones, float limit) {
     static_cast<Stretch *>(handle)->setTransposeSemitones(float(semitones), limit);
 }
 
-void kompas_stretch_process(void *handle, const float *in_left, const float *in_right, int in_count,
-                            float *out_left, float *out_right, int out_count) {
-    const float *in[2] = {in_left, in_right};
-    float *out[2] = {out_left, out_right};
+void kompas_stretch_process(void *handle, const float *const *in, int in_count, float *const *out, int out_count) {
     static_cast<Stretch *>(handle)->process(in, in_count, out, out_count);
 }
 
