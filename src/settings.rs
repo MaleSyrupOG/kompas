@@ -1,0 +1,97 @@
+//! Preferencias que se recuerdan entre sesiones, en un archivo de texto `clave=valor`.
+
+use std::path::PathBuf;
+
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Settings {
+    pub four_decks: bool,
+    /// Ondas ampliadas juntas arriba en vez de dentro de cada plato.
+    pub waves_together: bool,
+    pub folder: Option<PathBuf>,
+    pub device: Option<String>,
+    /// Muestras por bloque; `None` deja el valor de la tarjeta.
+    pub buffer: Option<u32>,
+    pub split_output: bool,
+}
+
+fn path() -> Option<PathBuf> {
+    let base = if cfg!(windows) {
+        std::env::var_os("APPDATA").map(PathBuf::from)
+    } else {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".config")))
+    };
+    Some(base?.join("kompas").join("ajustes.txt"))
+}
+
+impl Settings {
+    pub fn load() -> Self {
+        path().and_then(|p| std::fs::read_to_string(p).ok()).map_or_else(Self::default, |t| Self::parse(&t))
+    }
+
+    pub fn parse(text: &str) -> Self {
+        let mut s = Self::default();
+        for (key, value) in text.lines().filter_map(|l| l.split_once('=')) {
+            match key {
+                "cuatro_platos" => s.four_decks = value == "si",
+                "ondas_juntas" => s.waves_together = value == "si",
+                "carpeta" => s.folder = Some(value.into()),
+                "tarjeta" => s.device = Some(value.into()),
+                "bufer" => s.buffer = value.parse().ok(),
+                "salida_dividida" => s.split_output = value == "si",
+                _ => {}
+            }
+        }
+        s
+    }
+
+    pub fn to_text(&self) -> String {
+        let yes = |v: bool| if v { "si" } else { "no" };
+        let mut text = format!(
+            "cuatro_platos={}\nondas_juntas={}\nsalida_dividida={}\n",
+            yes(self.four_decks),
+            yes(self.waves_together),
+            yes(self.split_output)
+        );
+        if let Some(folder) = &self.folder {
+            text += &format!("carpeta={}\n", folder.display());
+        }
+        if let Some(device) = &self.device {
+            text += &format!("tarjeta={device}\n");
+        }
+        if let Some(buffer) = self.buffer {
+            text += &format!("bufer={buffer}\n");
+        }
+        text
+    }
+
+    /// Si no se puede guardar, la aplicación sigue igual: solo se pierden las preferencias.
+    pub fn save(&self) {
+        if let Some(path) = path() {
+            if let Some(dir) = path.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let _ = std::fs::write(path, self.to_text());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn se_guardan_y_se_recuperan_igual() {
+        let settings = Settings {
+            four_decks: true,
+            waves_together: true,
+            folder: Some("C:\\Música\\a=b".into()),
+            device: Some("wasapi:{0.0.0}".into()),
+            buffer: Some(256),
+            split_output: true,
+        };
+        assert_eq!(Settings::parse(&settings.to_text()), settings);
+        assert_eq!(Settings::parse("roto\n=\n"), Settings::default());
+    }
+}
