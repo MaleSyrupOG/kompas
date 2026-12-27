@@ -37,11 +37,14 @@ impl App {
             }
             let ink = if source.is_some() { TEXT } else { DIM.gamma_multiply(0.7) };
             let name = self.library.name(favorite);
-            glyph(ui.painter(), pos2(cell.left() + 11.0, cell.center().y), Glyph::of(favorite), ink);
+            let smart = matches!(source, Some(Source::List(i)) if self.library.is_smart(i));
+            let shape = if smart { Glyph::Smart } else { Glyph::of(favorite) };
+            glyph(ui.painter(), pos2(cell.left() + 11.0, cell.center().y), shape, ink);
             line(ui.painter(), cell.with_min_x(cell.left() + 22.0).with_max_x(cell.right() - 4.0), &name, 13.0, ink);
 
             // Una lista recibe canciones; cualquiera, otro favorito delante.
-            if let Favorite::List(list) = favorite
+            if !smart
+                && let Favorite::List(list) = favorite
                 && let Some(list) = self.library.lists.iter().position(|l| l.name == *list)
             {
                 if response.dnd_hover_payload::<Dragged>().is_some() {

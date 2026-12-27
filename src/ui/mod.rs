@@ -13,6 +13,7 @@ mod live;
 mod looper;
 mod mixer;
 mod remix;
+mod smart;
 mod stems;
 mod theme;
 mod top;
@@ -223,6 +224,8 @@ pub struct App {
     swapped: Option<(keys::Action, keys::Action)>,
     help_open: bool,
     grid_open: bool,
+    /// Lista inteligente cuyas condiciones se están cambiando.
+    smart: Option<usize>,
     /// Plato de la ventana de la rejilla.
     grid_deck: usize,
     /// Los platos muestran el tiempo transcurrido en vez del restante.
@@ -277,6 +280,7 @@ impl App {
             swapped: None,
             help_open: false,
             grid_open: false,
+            smart: None,
             grid_deck: 0,
             elapsed: false,
             auto_master: true,
@@ -1082,6 +1086,7 @@ impl eframe::App for App {
         self.sound_window(&ctx);
         self.help_window(&ctx);
         self.grid_window(&ctx);
+        self.smart_window(&ctx);
         self.notice(&ctx, area);
         self.schedule_repaint(&ctx, moving);
     }

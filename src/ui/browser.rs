@@ -11,6 +11,7 @@ use crate::{
     catalog::Facts,
     library::{Column, Source, stem},
     settings::Favorite,
+    smart::Rules,
 };
 
 const ROW: f32 = 25.0;
@@ -117,12 +118,18 @@ fn cells(left: f32, width: f32) -> Vec<Cell> {
     ];
     let taken: f32 = fixed.iter().chain(&known).map(|c| c.2).sum();
     let free = (width - taken).max(120.0);
-    let shares = if narrow { [0.6, 0.4, 0.0] } else { [0.38, 0.26, 0.36] };
+    // Título, artista, género y archivo.
+    let shares = match width {
+        ..640.0 => [0.6, 0.4, 0.0, 0.0],
+        ..1000.0 => [0.38, 0.26, 0.0, 0.36],
+        _ => [0.33, 0.23, 0.14, 0.3],
+    };
     let texts = [
         (Some(Column::Title), "Título", free * shares[0]),
         (Some(Column::Artist), "Artista", free * shares[1]),
+        (Some(Column::Genre), "Género", free * shares[2]),
     ];
-    let file = (Some(Column::File), "Archivo", free * shares[2]);
+    let file = (Some(Column::File), "Archivo", free * shares[3]);
     let mut x = left;
     let all = fixed.into_iter().chain(texts).chain(known).chain([file]);
     all.filter(|c| c.2 > 0.0)
@@ -248,16 +255,20 @@ impl App {
             count: None,
         });
         let plus = Rect::from_center_size(response.rect.right_center() - vec2(12.0, 0.0), vec2(18.0, 17.0));
-        if button(&mut floating(ui, plus), plus, "+", false, TEXT).on_hover_text("Lista nueva").clicked() {
-            match self.library.create_list() {
-                // La lista de canciones no cambia, para poder arrastrarlas a la nueva.
-                Ok(list) => {
-                    self.tree.lists = true;
-                    self.tree.renaming = Some((list, self.library.lists[list].name.clone(), true));
-                }
-                Err(error) => self.say(format!("No se puede crear la lista: {error}.")),
+        let new = button(&mut floating(ui, plus), plus, "+", false, TEXT).on_hover_text("Lista nueva");
+        egui::Popup::menu(&new).show(|ui| {
+            // Con una lista corriente, lo que se ve no cambia, para poder arrastrarle canciones.
+            if ui.button("Lista de canciones").clicked() {
+                self.new_list(None);
             }
-        } else if response.clicked() {
+            if ui.button("Lista inteligente").on_hover_text("Se llena sola con las canciones que cumplen unas condiciones").clicked()
+                && let Some(list) = self.new_list(Some(Rules::default()))
+            {
+                show = Some(Source::List(list));
+                self.smart = Some(list);
+            }
+        });
+        if !new.clicked() && response.clicked() {
             self.tree.lists ^= true;
         }
         if self.tree.lists {
@@ -356,22 +367,24 @@ impl App {
                 continue;
             }
             let list = &self.library.lists[i];
-            let (name, count) = (list.name.clone(), list.tracks.len());
+            let (name, count, smart) = (list.name.clone(), list.tracks.len(), list.rules.is_some());
             let (response, _) = node(ui, Node {
                 label: &name,
-                glyph: None,
+                glyph: smart.then_some(Glyph::Smart),
                 depth: 1,
                 open: None,
                 chosen: *source == Source::List(i),
                 count: Some(count),
             });
-            if response.dnd_hover_payload::<Dragged>().is_some() {
+            if !smart && response.dnd_hover_payload::<Dragged>().is_some() {
                 ui.painter().rect_stroke(response.rect, 2.0, Stroke::new(1.5, TEXT), StrokeKind::Inside);
             }
-            if let Some(dragged) = dropped::<Dragged>(&response) {
+            if !smart && let Some(dragged) = dropped::<Dragged>(&response) {
                 self.add_to_list(i, &dragged.path);
             }
-            if response.double_clicked() {
+            if smart && response.double_clicked() {
+                self.smart = Some(i);
+            } else if response.double_clicked() {
                 self.tree.renaming = Some((i, name, true));
             } else if response.clicked() {
                 *show = Some(Source::List(i));
@@ -381,6 +394,18 @@ impl App {
             response.dnd_set_drag_payload(favorite.clone());
             response.context_menu(|ui| {
                 self.favorite_item(ui, &favorite);
+                if smart && ui.button("Cambiar las condiciones").clicked() {
+                    *show = Some(Source::List(i));
+                    self.smart = Some(i);
+                }
+                if smart && ui.button("Copiar a una lista de canciones").clicked() {
+                    let tracks = self.library.lists[i].tracks.clone();
+                    if let Some(list) = self.new_list(None)
+                        && let Err(error) = self.library.add_to_list(list, &tracks)
+                    {
+                        self.say(format!("No se puede guardar la lista: {error}."));
+                    }
+                }
                 if ui.button("Cambiar el nombre").clicked() {
                     self.tree.renaming = Some((i, self.library.lists[i].name.clone(), true));
                 }
@@ -395,8 +420,24 @@ impl App {
         if let Some(i) = delete {
             let name = self.library.lists[i].name.clone();
             self.follow_list(&name, None);
+            self.smart = None;
             if let Err(error) = self.library.delete_list(i) {
                 self.say(format!("No se puede borrar la lista: {error}."));
+            }
+        }
+    }
+
+    /// Crea una lista y deja su nombre listo para escribirlo.
+    fn new_list(&mut self, rules: Option<Rules>) -> Option<usize> {
+        match self.library.create_list(rules) {
+            Ok(list) => {
+                self.tree.lists = true;
+                self.tree.renaming = Some((list, self.library.lists[list].name.clone(), true));
+                Some(list)
+            }
+            Err(error) => {
+                self.say(format!("No se puede crear la lista: {error}."));
+                None
             }
         }
     }
@@ -449,6 +490,7 @@ impl App {
                 Source::Music | Source::Folder(_) => {
                     "En esta carpeta no hay audio compatible (MP3, WAV, FLAC, M4A, OGG, AIFF)."
                 }
+                Source::List(i) if self.library.is_smart(*i) => "Ninguna canción cumple las condiciones de esta lista.",
                 Source::List(_) => "Lista vacía. Arrastra canciones hasta su nombre, a la izquierda.",
                 Source::Recordings => "Aún no hay grabaciones. Ctrl+R graba la mezcla.",
                 Source::History(_) => "Aquí aparece lo que va sonando.",
@@ -488,9 +530,14 @@ impl App {
         });
     }
 
+    /// Se está viendo una lista hecha a mano.
+    fn shows_own_list(&self) -> bool {
+        matches!(self.library.source, Source::List(i) if !self.library.is_smart(i))
+    }
+
     /// Una lista propia se reordena arrastrando si se ve entera y en su orden.
     fn can_reorder(&self) -> bool {
-        matches!(self.library.source, Source::List(_))
+        self.shows_own_list()
             && self.library.sort == (Column::Order, false)
             && self.library.filter.trim().is_empty()
     }
@@ -627,6 +674,9 @@ impl App {
             Some(Column::Artist) => {
                 line(&painter, place, &facts.artist, 13.0, TEXT);
             }
+            Some(Column::Genre) => {
+                line(&painter, place, &facts.genre, 12.5, DIM);
+            }
             Some(Column::Bpm) if facts.bpm > 0.0 => {
                 number(format!("{:.2}", facts.bpm), TEXT);
             }
@@ -673,23 +723,18 @@ impl App {
         }
         ui.separator();
         ui.menu_button("Añadir a una lista", |ui| {
-            for i in 0..self.library.lists.len() {
+            for i in (0..self.library.lists.len()).filter(|i| !self.library.is_smart(*i)).collect::<Vec<_>>() {
                 if ui.button(&self.library.lists[i].name).clicked() {
                     self.add_to_list(i, path);
                 }
             }
-            if ui.button("Lista nueva").clicked() {
-                match self.library.create_list() {
-                    Ok(list) => {
-                        self.add_to_list(list, path);
-                        self.tree.lists = true;
-                        self.tree.renaming = Some((list, self.library.lists[list].name.clone(), true));
-                    }
-                    Err(error) => self.say(format!("No se puede crear la lista: {error}.")),
-                }
+            if ui.button("Lista nueva").clicked()
+                && let Some(list) = self.new_list(None)
+            {
+                self.add_to_list(list, path);
             }
         });
-        if matches!(self.library.source, Source::List(_)) && ui.button("Quitar de esta lista").clicked() {
+        if self.shows_own_list() && ui.button("Quitar de esta lista").clicked() {
             self.edit_list(|list| {
                 if order < list.tracks.len() {
                     list.tracks.remove(order);

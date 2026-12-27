@@ -78,8 +78,8 @@ pub struct Decoder {
 impl Decoder {
     pub fn open(path: &Path) -> Result<Self, String> {
         let mut format = probe(path)?;
-        let (mut title, mut artist) = (None, None);
-        each_revision(format.as_mut(), |rev| read_tags(rev, &mut title, &mut artist));
+        let mut tags = Info::default();
+        each_revision(format.as_mut(), |rev| read_tags(rev, &mut tags));
 
         let source = format.default_track(TrackType::Audio).ok_or("El archivo no tiene audio")?;
         let params = source
@@ -92,6 +92,7 @@ impl Decoder {
             .map_err(|_| "Códec de audio no compatible".to_string())?;
         let (track_id, expected) = (source.id, source.num_frames.unwrap_or(0) as usize);
         let (buffer, frames) = (Vec::new(), Vec::new());
+        let (title, artist) = (tags.title, tags.artist);
         Ok(Self { format, decoder, track_id, buffer, frames, expected, sample_rate: 0, title, artist })
     }
 
@@ -157,13 +158,14 @@ fn each_revision(format: &mut dyn FormatReader, mut f: impl FnMut(&MetadataRevis
 pub struct Info {
     pub title: Option<String>,
     pub artist: Option<String>,
+    pub genre: Option<String>,
     pub seconds: Option<f64>,
 }
 
 pub fn info(path: &Path) -> Result<Info, String> {
     let mut format = probe(path)?;
     let mut info = Info::default();
-    each_revision(format.as_mut(), |rev| read_tags(rev, &mut info.title, &mut info.artist));
+    each_revision(format.as_mut(), |rev| read_tags(rev, &mut info));
     if let Some(track) = format.default_track(TrackType::Audio) {
         let rate = track.codec_params.as_ref().and_then(|p| p.audio()).and_then(|p| p.sample_rate);
         info.seconds = rate.zip(track.num_frames).map(|(rate, frames)| frames as f64 / rate as f64);
@@ -186,11 +188,12 @@ pub fn cover(path: &Path) -> Option<Box<[u8]>> {
     found.map(|(_, data)| data)
 }
 
-fn read_tags(rev: &MetadataRevision, title: &mut Option<String>, artist: &mut Option<String>) {
+fn read_tags(rev: &MetadataRevision, info: &mut Info) {
     for tag in &rev.media.tags {
         let (slot, value) = match &tag.std {
-            Some(StandardTag::TrackTitle(v)) => (&mut *title, v),
-            Some(StandardTag::Artist(v)) => (&mut *artist, v),
+            Some(StandardTag::TrackTitle(v)) => (&mut info.title, v),
+            Some(StandardTag::Artist(v)) => (&mut info.artist, v),
+            Some(StandardTag::Genre(v)) => (&mut info.genre, v),
             _ => continue,
         };
         if !value.trim().is_empty() {
