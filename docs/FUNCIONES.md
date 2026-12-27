@@ -21,7 +21,7 @@ Estados: **hecho**, **en parte**, **pendiente** y **fuera por ahora**.
 | Detectar la tonalidad | Hecho | Con un método propio. Se escribe del 1 al 12 con m (menor) o d (mayor): el mismo número y los vecinos combinan bien. Probado solo con música sintética |
 | Platos de stems | Hecho | Cualquier plato, con el botón STEMS |
 | Platos de remezcla | Hecho | Cualquier plato. Cuatro columnas de 16 sonidos, con filtro, tono, efectos y auriculares por columna. Se capturan bucles de otros platos, con sus stems. No abre los conjuntos de Traktor. Falta grabar una secuencia de lanzamientos |
-| Platos de entrada en directo | Pendiente | |
+| Platos de entrada en directo | Hecho | Cualquier plato. Todos comparten el mismo dispositivo. Probado con dispositivos simulados |
 
 ## Stems
 
@@ -42,6 +42,14 @@ Estados: **hecho**, **en parte**, **pendiente** y **fuera por ahora**.
 | Efectos de canal con un solo mando | Hecho | El filtro, solo o acompañado de Reverb, Delay, Tape Echo, Noise, Gater, Flanger, Phaser, Shifter o Lo-Fi |
 | Secuenciador de batería de 16 pasos con Duck | Hecho | Una batería por unidad, así que pueden sonar cuatro sonidos a la vez. Seis kits propios de ocho sonidos, calculados con fórmulas, y ocho patrones propios por sonido |
 
+## Grabadora de bucles
+
+| Función | Estado | Notas |
+| --- | --- | --- |
+| Grabar bucles de 4, 8, 16 o 32 golpes a tiempo | Hecho | De la mezcla, de los auriculares o de un canal, que puede ser una entrada en directo |
+| Sumar capas, deshacer y rehacer | Hecho | Se deshace la última capa |
+| Llevar el bucle a un plato de remezcla | Hecho | Arrastrando su onda a una celda |
+
 ## Mezcla
 
 | Función | Estado | Notas |
@@ -52,7 +60,7 @@ Estados: **hecho**, **en parte**, **pendiente** y **fuera por ahora**.
 | Maximizar el volumen sin distorsión | Hecho | BOOST sube la mezcla 3, 6 o 9 dB. Un limitador propio, que mira 2 ms por delante, evita que sature |
 | Grabar la sesión | Hecho | En WAV de 24 bits |
 | Auriculares en otro dispositivo del PC | Hecho | Sin tarjeta externa. Kompas corrige la diferencia entre los relojes de los dos dispositivos |
-| Modo de mesa externa | Pendiente | |
+| Modo de mesa externa | Hecho | Cada plato por su par de salidas. Aparece con una tarjeta de cuatro salidas o más. Probado solo con salidas simuladas |
 
 ## Biblioteca y pantalla
 
@@ -102,4 +110,4 @@ Estados: **hecho**, **en parte**, **pendiente** y **fuera por ahora**.
 3. **Efectos, filtros, maximizador y grabación.** Hecho.
 4. **Biblioteca con listas, tonalidad, escucha previa y atajos a medida.** Hecha, salvo las listas inteligentes.
 5. **Stems, secuenciador y platos de remezcla.** Hechos, salvo abrir archivos .stem.mp4 y grabar secuencias de remezcla.
-6. **Lo demás**, que es lo siguiente. Hechos los modelos de ecualizador y de filtro, los efectos y las cuatro unidades. Faltan: grabadora de bucles, entrada en directo, mesa externa, listas inteligentes, colores de onda, ASIO, CD de audio y MIDI Clock. Es el orden que aceptó Aleix el 27 de diciembre de 2026.
+6. **Lo demás**, que es lo siguiente. Hechos los modelos de ecualizador y de filtro, los efectos, las cuatro unidades, la grabadora de bucles, la entrada en directo y la mesa externa. Faltan: listas inteligentes, colores de onda, ASIO, CD de audio y MIDI Clock. Es el orden que aceptó Aleix el 27 de diciembre de 2026.

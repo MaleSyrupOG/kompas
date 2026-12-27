@@ -5,7 +5,7 @@ use eframe::egui::{self, Align2, ComboBox, Rect, Stroke, pos2, vec2};
 use super::{App, Pick, keys::Action, theme::*, widgets::*};
 use crate::{
     audio::Audio,
-    engine::{Command, Output},
+    engine::Command,
     eq::EqModel,
     filter::FilterModel,
 };
@@ -189,6 +189,15 @@ impl App {
                 };
                 ui.label(egui::RichText::new(note).color(DIM).small());
                 ui.add_space(8.0);
+                let channels = self.audio.opened.as_ref().map_or(0, |o| o.channels);
+                if channels >= 4 {
+                    let help = "El plato A sale por 1-2, el B por 3-4, el C por 5-6 y el D por 7-8. Se mezcla en la mesa";
+                    ui.checkbox(&mut self.settings.external, "Mesa externa: cada plato por su par de salidas").on_hover_text(help);
+                } else {
+                    let text = "Para usar una mesa externa hace falta una tarjeta con cuatro salidas o más.";
+                    ui.label(egui::RichText::new(text).color(DIM).small());
+                }
+                ui.add_space(8.0);
                 ui.label("Tamaño del búfer (menos es más inmediato, pero puede cortarse)");
                 let name = |b: Option<u32>| b.map_or("El de la tarjeta".into(), |n| format!("{n} muestras"));
                 ComboBox::from_id_salt("bufer")
@@ -272,8 +281,7 @@ impl App {
                 if self.settings.phones != before.phones {
                     self.open_phones();
                 }
-                let split = self.settings.split_output;
-                self.send(Command::Output(if split { Output::Split } else { Output::Stereo }));
+                self.send_output();
             }
         }
     }

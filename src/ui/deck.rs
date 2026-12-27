@@ -62,7 +62,6 @@ impl Row {
 
 impl App {
     pub(super) fn deck(&mut self, ui: &mut egui::Ui, rect: Rect, deck: usize) {
-        let color = DECK[deck];
         // El fondo recibe las pistas que se sueltan encima.
         let back = ui.interact(rect, ui.scope_id().with(("plato", deck)), egui::Sense::hover());
         ui.painter().rect_filled(rect, 2.0, PANEL);
@@ -76,6 +75,13 @@ impl App {
         let advanced = area.with_min_y(area.bottom() - 22.0);
         let bar = Rect::from_min_max(pos2(rect.left(), advanced.top() - 36.0), pos2(rect.right(), advanced.top() - 5.0));
         let remix = self.is_remix(deck);
+        let upper = area.with_max_y(bar.top() - 5.0);
+        let (body, tempo) = upper.split_left_right_at_x(upper.right() - 50.0);
+        if self.decks[deck].live {
+            self.live_deck(ui, area, bar, deck);
+            self.letter(ui, tempo, deck);
+            return self.deck_edges(ui, rect, &back, deck);
+        }
         if remix {
             self.remix_params(ui, advanced, deck);
             self.remix_transport(ui, bar, deck);
@@ -84,8 +90,6 @@ impl App {
             self.transport(ui, bar, deck);
         }
 
-        let upper = area.with_max_y(bar.top() - 5.0);
-        let (body, tempo) = upper.split_left_right_at_x(upper.right() - 50.0);
         let body = body.with_max_x(body.right() - 8.0);
         self.tempo(ui, tempo, deck);
         let head = body.with_max_y(body.top() + 22.0);
@@ -103,6 +107,12 @@ impl App {
             self.waves(ui, waves, deck);
         }
 
+        self.deck_edges(ui, rect, &back, deck);
+    }
+
+    /// El borde del plato activo, y lo que se suelta encima.
+    fn deck_edges(&mut self, ui: &mut egui::Ui, rect: Rect, back: &Response, deck: usize) {
+        let color = DECK[deck];
         if self.focus == deck {
             let stroke = Stroke::new(1.0, color.gamma_multiply(0.7));
             ui.painter().rect_stroke(rect, 2.0, stroke, StrokeKind::Inside);
@@ -110,10 +120,10 @@ impl App {
         if back.dnd_hover_payload::<Dragged>().is_some() || back.dnd_hover_payload::<Carried>().is_some() {
             ui.painter().rect_stroke(rect, 2.0, Stroke::new(2.0, color), StrokeKind::Inside);
         }
-        if let Some(dragged) = dropped::<Dragged>(&back) {
+        if let Some(dragged) = dropped::<Dragged>(back) {
             self.focus = deck;
             self.load(deck, dragged.path.clone());
-        } else if let Some(set) = dropped::<Carried>(&back) {
+        } else if let Some(set) = dropped::<Carried>(back) {
             self.focus = deck;
             self.load_set(deck, set.0.clone());
         }
@@ -397,17 +407,22 @@ impl App {
         }
     }
 
-    /// Letra del plato y mando de tempo.
-    fn tempo(&mut self, ui: &mut egui::Ui, rect: Rect, deck: usize) {
-        let color = DECK[deck];
+    /// Letra del plato. Pulsarla abre el menú de lo que es.
+    fn letter(&mut self, ui: &mut egui::Ui, rect: Rect, deck: usize) {
         let letter = Rect::from_center_size(pos2(rect.center().x, rect.top() + 11.0), vec2(30.0, 22.0));
         let menu = ui.allocate_rect(letter, egui::Sense::click());
         if menu.hovered() || menu.has_focus() {
             ui.painter().rect_filled(letter, 3.0, LINE);
         }
-        ui.painter().text(letter.center(), Align2::CENTER_CENTER, LETTER[deck], font(21.0), color);
+        ui.painter().text(letter.center(), Align2::CENTER_CENTER, LETTER[deck], font(21.0), DECK[deck]);
         egui::Popup::menu(&menu).show(|ui| self.deck_menu(ui, deck));
-        menu.on_hover_text("Elegir si es un plato de pista o de remezcla");
+        menu.on_hover_text("Elegir si es un plato de pista, de remezcla o de entrada en directo");
+    }
+
+    /// Letra del plato y mando de tempo.
+    fn tempo(&mut self, ui: &mut egui::Ui, rect: Rect, deck: usize) {
+        let color = DECK[deck];
+        self.letter(ui, rect, deck);
         let percent = (self.decks[deck].ratio - 1.0) * 100.0;
         let reach = TEMPO_RANGES[self.decks[deck].range];
         let foot = rect.with_min_y(rect.bottom() - 16.0);

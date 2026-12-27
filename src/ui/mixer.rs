@@ -48,21 +48,11 @@ impl App {
         }
 
         let main = area.with_min_x(area.right() - 46.0);
-        let dial = main.with_max_y(main.top() + 29.0);
-        let (moved, response) = knob(ui, dial, &mut self.master, 1.0, TEXT);
-        response.on_hover_text("Volumen general");
-        if moved {
-            self.send(Command::MasterVolume(controls::fader(self.master)));
-        }
-        // Se enciende cuando el limitador está bajando la salida.
-        let limiting = self.remote.shared.limiter.get() < 0.98;
-        let (label, ink) = if limiting { ("LIMIT", ACCENT) } else { ("MAIN", DIM) };
-        ui.painter().text(pos2(main.center().x, main.top() + 33.0), Align2::CENTER_CENTER, label, font(10.0), ink);
-        let boost = button(ui, main.with_min_y(main.bottom() - 14.0), "BOOST", self.boost, ACCENT)
-            .on_hover_text(format!("Subir la mezcla {} dB sin que sature. Se cambia en Sonido", self.settings.boost));
-        if boost.clicked() {
-            self.boost ^= true;
-            self.send_boost();
+        if self.external() {
+            // El volumen general y BOOST son de la mezcla, que aquí no sale.
+            ui.painter().text(main.center(), Align2::CENTER_CENTER, "EXT", font(12.0), DIM);
+        } else {
+            self.main_volume(ui, main);
         }
 
         let middle = Rect::from_min_max(pos2(side.right() + 4.0, area.top()), pos2(main.left() - 4.0, area.bottom()));
@@ -168,19 +158,9 @@ impl App {
         }
         ui.painter().text(pos2(row.center().x, row.bottom() - 6.0), Align2::CENTER_CENTER, "FX", font(10.5), DIM);
 
-        let key = self.decks[deck].key;
-        let label = if key == 0.0 { "KEY".to_string() } else { key_label(key) };
-        let light = Lit { label: &label, help: "Conservar el tono al cambiar el tempo", lit: self.decks[deck].keylock, color };
-        // El mando va de semitono en semitono; con Mayús, sin saltos.
-        let mut v = self.decks[deck].key_knob;
-        let (moved, toggled) = lit_knob(ui, cell(outer, 2).translate(vec2(0.0, 34.0)), &mut v, light);
-        if moved {
-            let raw = (v as f64 - 0.5) * 24.0;
-            let fine = ui.input(|i| i.modifiers.shift);
-            self.set_key(deck, if fine { raw } else { raw.round() });
-            self.decks[deck].key_knob = v;
-        } else if toggled {
-            self.toggle_keylock(deck);
+        // Lo que entra en directo no se puede subir ni bajar de tono.
+        if !self.decks[deck].live {
+            self.key_knob(ui, cell(outer, 2).translate(vec2(0.0, 34.0)), deck);
         }
 
         let listen = pos2(outer.center().x, outer.top() + step * 3.0 + 46.0);
@@ -217,6 +197,12 @@ impl App {
         meter(ui.painter(), lights, Axis::Vertical, self.decks[deck].level);
 
         let slot = Rect::from_min_max(pos2(inner.center().x - 15.0, low.bottom() + 4.0), pos2(inner.center().x + 15.0, area.bottom()));
+        if self.external() {
+            let channels = self.audio.opened.as_ref().map_or(0, |o| o.channels);
+            let text = if deck * 2 + 1 < channels { format!("{}-{}", deck * 2 + 1, deck * 2 + 2) } else { "sin\nsalida".into() };
+            ui.painter().text(slot.center(), Align2::CENTER_CENTER, text, font(12.0), DIM);
+            return;
+        }
         let mut volume = self.decks[deck].volume;
         if fader(ui, slot, Axis::Vertical, &mut volume, None, color) {
             self.set_volume(deck, volume);
@@ -229,7 +215,12 @@ impl App {
         let area = rect.with_min_y(rect.top() + 2.0).shrink(5.0);
         let order: &[usize] = if self.settings.four_decks { &[2, 0, 1, 3] } else { &[0, 1] };
         let width = area.width() / order.len() as f32;
-        for (i, deck) in order.iter().enumerate() {
+        let external = self.external();
+        if external {
+            let text = pos2(area.center().x, area.top() + 9.0);
+            ui.painter().text(text, Align2::CENTER_CENTER, "Mesa externa", font(12.0), DIM);
+        }
+        for (i, deck) in order.iter().enumerate().filter(|_| !external) {
             let min = pos2(area.left() + i as f32 * width, area.top());
             let chip = Rect::from_min_size(min, vec2(width - 2.0, 17.0));
             let side = self.decks[*deck].side;
@@ -263,9 +254,49 @@ impl App {
         if moved {
             self.send(Command::MonitorVolume(controls::fader(self.monitor_volume)));
         }
+        if external {
+            return;
+        }
         let mut v = self.crossfader;
         if fader(ui, slider.shrink2(vec2(8.0, 1.0)), Axis::Horizontal, &mut v, Some(0.5), TEXT) {
             self.set_crossfader(v);
+        }
+    }
+
+    /// Volumen general y BOOST.
+    fn main_volume(&mut self, ui: &mut egui::Ui, main: Rect) {
+        let dial = main.with_max_y(main.top() + 29.0);
+        let (moved, response) = knob(ui, dial, &mut self.master, 1.0, TEXT);
+        response.on_hover_text("Volumen general");
+        if moved {
+            self.send(Command::MasterVolume(controls::fader(self.master)));
+        }
+        // Se enciende cuando el limitador está bajando la salida.
+        let limiting = self.remote.shared.limiter.get() < 0.98;
+        let (label, ink) = if limiting { ("LIMIT", ACCENT) } else { ("MAIN", DIM) };
+        ui.painter().text(pos2(main.center().x, main.top() + 33.0), Align2::CENTER_CENTER, label, font(10.0), ink);
+        let boost = button(ui, main.with_min_y(main.bottom() - 14.0), "BOOST", self.boost, ACCENT)
+            .on_hover_text(format!("Subir la mezcla {} dB sin que sature. Se cambia en Sonido", self.settings.boost));
+        if boost.clicked() {
+            self.boost ^= true;
+            self.send_boost();
+        }
+    }
+
+    fn key_knob(&mut self, ui: &mut egui::Ui, rect: Rect, deck: usize) {
+        let key = self.decks[deck].key;
+        let label = if key == 0.0 { "KEY".to_string() } else { key_label(key) };
+        let light = Lit { label: &label, help: "Conservar el tono al cambiar el tempo", lit: self.decks[deck].keylock, color: DECK[deck] };
+        // El mando va de semitono en semitono; con Mayús, sin saltos.
+        let mut v = self.decks[deck].key_knob;
+        let (moved, toggled) = lit_knob(ui, rect, &mut v, light);
+        if moved {
+            let raw = (v as f64 - 0.5) * 24.0;
+            let fine = ui.input(|i| i.modifiers.shift);
+            self.set_key(deck, if fine { raw } else { raw.round() });
+            self.decks[deck].key_knob = v;
+        } else if toggled {
+            self.toggle_keylock(deck);
         }
     }
 }

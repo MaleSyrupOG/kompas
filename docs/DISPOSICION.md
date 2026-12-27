@@ -23,7 +23,8 @@ Regla: un control no aparece hasta que funciona. La columna "Desde" dice en qué
 | La misma unidad con un solo efecto | Un menú y tres mandos con los ajustes de ese efecto, más RST para devolverlos a su sitio | 0.4 |
 | Secuenciador de batería | VOL, menú de sonidos, PLAY, dos filas de ocho pasos, mando de patrón, PITCH, DECAY, PREV y NEXT para cambiar de sonido, y DUCK para bajar la pista en cada golpe | 0.7 |
 | Unidades 3 y 4 | Otra fila debajo, si se eligen en el menú de disposición. No sale en la captura | 0.11 |
-| Cambio de panel, en el borde | Alterna entre efectos y grabadora de bucles | pendiente |
+| Cambio de panel, en el borde | Alterna entre efectos y grabadora de bucles. Con cuatro unidades, la grabadora ocupa la segunda fila. El dibujo se pone rojo al grabar y verde si suena un bucle | 0.12 |
+| Grabadora de bucles | D/W, qué se graba, golpes, REC, PLAY, DESHACER y BORRAR a la izquierda; la onda del bucle, a la derecha | 0.12 |
 
 ## Panel central
 
@@ -51,7 +52,7 @@ A y B arriba, C y D debajo. Cada canal tiene dos columnas con el medidor en medi
 | KEY | Sube o baja el tono sin cambiar el tempo | Conservar el tono | 0.3 |
 | Auriculares | Escuchar el canal antes de mezclarlo | | 0.3 |
 | HI, MID y LO | Ecualizador. Con el modelo de cuatro bandas, MID + y MID − | Quitar la banda entera | 0.3 |
-| Volumen | | | 0.3 |
+| Volumen | Con una mesa externa, en su lugar pone por qué salidas va el plato | | 0.3 |
 
 La captura no muestra el crossfader. En Kompas va debajo de los canales, con el volumen de los auriculares y su mezcla, porque se usa con las flechas del teclado.
 
@@ -92,6 +93,17 @@ No sale en la captura. Ocupa el mismo sitio que el de pista, con la misma cabece
 | PLAY, STOP y páginas 1 a 4 | | 0.10 |
 | QUANT | Entrar a tiempo o al momento, y cada cuántos golpes | 0.10 |
 | Fila de abajo | Ajustes de la celda elegida | 0.10 |
+
+### Plato de entrada en directo
+
+No sale en la captura.
+
+| Control | Función | Desde |
+| --- | --- | --- |
+| Letra del plato | El mismo menú que en los demás | 0.12 |
+| Onda | Lo que llega, en gris si está cerrada | 0.12 |
+| PLAY | Abrir o cerrar la entrada | 0.12 |
+| Fila de abajo | Dispositivo y canales | 0.12 |
 
 ## Biblioteca
 

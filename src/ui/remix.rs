@@ -81,7 +81,7 @@ impl App {
     }
 
     /// Un plato no cambia de clase ni de conjunto mientras suena.
-    fn at_rest(&mut self, deck: usize) -> bool {
+    pub(super) fn at_rest(&mut self, deck: usize) -> bool {
         let playing = self.playing(deck);
         if playing {
             self.say(format!("Para antes el plato {}.", LETTER[deck]));
@@ -102,9 +102,10 @@ impl App {
 
     /// Vuelve a ser un plato de pista, vacío.
     pub(super) fn make_track(&mut self, deck: usize) {
-        if self.at_rest(deck) && self.is_remix(deck) {
-            self.leave_remix(deck);
+        if (self.is_remix(deck) || self.decks[deck].live) && self.at_rest(deck) {
+            self.clear_deck(deck);
             self.send(Command::Eject { deck });
+            self.keep_input();
         }
     }
 
@@ -114,7 +115,8 @@ impl App {
         self.decks[deck].remix = None;
     }
 
-    fn enter_remix(&mut self, deck: usize, set: Set, kept: bool) {
+    /// Suelta todo lo que tenga el plato, para que pase a ser otra cosa.
+    pub(super) fn clear_deck(&mut self, deck: usize) {
         self.leave_remix(deck);
         self.release(deck);
         let d = &mut self.decks[deck];
@@ -123,6 +125,13 @@ impl App {
         d.request += 1;
         d.position = 0.0;
         d.ratio = 1.0;
+        d.live = false;
+        (d.key, d.key_knob) = (0.0, 0.5);
+    }
+
+    fn enter_remix(&mut self, deck: usize, set: Set, kept: bool) {
+        self.clear_deck(deck);
+        let d = &mut self.decks[deck];
         let (bpm, knobs) = (set.bpm, set.knobs);
         d.remix = Some(Box::new(Slots {
             set,
@@ -142,7 +151,7 @@ impl App {
         for (column, knobs) in knobs.into_iter().enumerate() {
             self.send(Command::Column { deck, column, controls: knobs.controls() });
         }
-        (self.decks[deck].key, self.decks[deck].key_knob) = (0.0, 0.5);
+        self.keep_input();
         self.send_gain(deck);
         self.send_tempo(deck);
         // Lo normal es que siga a la mezcla.
@@ -266,7 +275,7 @@ impl App {
     /// Platos de los que `deck` puede capturar: primero el de encima o debajo y luego el de al lado.
     fn sources(&self, deck: usize) -> impl Iterator<Item = usize> {
         let near = [deck ^ 2, deck ^ 1, deck ^ 3].into_iter();
-        near.filter(|d| self.visible_decks().contains(d) && !self.is_remix(*d))
+        near.filter(|d| self.visible_decks().contains(d) && !self.is_remix(*d) && !self.decks[*d].live)
     }
 
     /// Plato del que captura `deck`: el elegido o, si no, uno que suene o que tenga una pista.
@@ -931,12 +940,15 @@ impl App {
 
     /// Menú de la letra del plato: de qué clase es.
     pub(super) fn deck_menu(&mut self, ui: &mut egui::Ui, deck: usize) {
-        let remix = self.is_remix(deck);
-        if ui.selectable_label(!remix, "Plato de pista").clicked() {
+        let (remix, live) = (self.is_remix(deck), self.decks[deck].live);
+        if ui.selectable_label(!remix && !live, "Plato de pista").clicked() {
             self.make_track(deck);
         }
         if ui.selectable_label(remix, "Plato de remezcla").clicked() {
             self.make_remix(deck);
+        }
+        if ui.selectable_label(live, "Entrada en directo").clicked() {
+            self.make_live(deck);
         }
         if !self.sets.names.is_empty() {
             ui.menu_button("Abrir una remezcla", |ui| {

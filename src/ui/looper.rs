@@ -103,7 +103,10 @@ impl App {
             _ if shown => BACKGROUND,
             _ => TEXT,
         };
-        kind_icon(ui.painter(), place.center(), true, ink);
+        if shown && ink == COLOR {
+            ui.painter().rect_filled(place, 3.0, COLOR);
+        }
+        kind_icon(ui.painter(), place.center(), true, if shown && ink == COLOR { BACKGROUND } else { ink });
     }
 
     pub(super) fn show_loop_panel(&mut self, on: bool) {
@@ -220,7 +223,7 @@ impl App {
                         p.rect_filled(Rect::from_center_size(center, vec2(5.0, 5.0)), 0.0, ACCENT);
                     }
                 }
-                1 => play_icon(p, center, 6.0, playing, ink),
+                1 => play_icon(p, center, 12.0, playing, ink),
                 2 => turn_icon(p, center, if undone { 1.0 } else { -1.0 }, ink),
                 _ => {
                     for side in [-1.0, 1.0] {

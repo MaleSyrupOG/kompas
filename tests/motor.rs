@@ -369,6 +369,7 @@ fn el_hilo_de_audio_no_reserva_ni_libera_memoria() {
     let (frames, _queue) = rtrb::RingBuffer::new(48_000);
     let (line, _receiver) = phones::line(RATE);
     let mut line = Some(line);
+    let mut inputs = [44_100, 48_000].map(|rate| Some(Box::new(phones::line(rate).1)));
     let mut previews = [preview_of(700.0, 1.0, 44_100), preview_of(800.0, 1.0, 48_000)].map(Some);
     let mut tape = Some(Tape { frames, lost: Arc::default() });
     let mut stems = [0; DECKS].map(|_| Some(in_parts(2.0, 44_100).1));
@@ -419,6 +420,8 @@ fn el_hilo_de_audio_no_reserva_ni_libera_memoria() {
                 13 | 22 if deck < 2 => Command::Preview(previews[deck].take()),
                 16 if deck == 0 => Command::PreviewSeek(20_000.0),
                 48 if deck == 0 => Command::Phones(None),
+                3 | 47 if deck < 2 && inputs[deck].is_some() => Command::LiveInput(inputs[deck].take()),
+                49 if deck == 0 => Command::LiveInput(None),
                 _ => continue,
             });
         }
@@ -2129,4 +2132,91 @@ fn la_grabadora_de_bucles_no_reserva_memoria_mientras_suena() {
         }
     }
     assert_eq!(measured, 0);
+}
+
+#[test]
+fn la_entrada_en_directo_suena_solo_abierta_y_pasa_por_su_canal() {
+    let mut rig = Rig::new();
+    rig.load(0, tone(220.0, 5.0, RATE, 0.4));
+    rig.remote.send(Command::Live { deck: 0 });
+    // Un micrófono a 44,1 kHz con la tarjeta a 48, que entrega de 441 en 441 muestras.
+    let (mut line, receiver) = phones::line(44_100);
+    line.set_burst(441);
+    rig.remote.send(Command::LiveInput(Some(Box::new(receiver))));
+    rig.remote.send(Command::Crossfader(0.0));
+    let mut n = 0;
+    let mut feed = |rig: &mut Rig, seconds: f64| {
+        let mut heard = Vec::new();
+        for _ in 0..(seconds * 100.0) as usize {
+            for _ in 0..441 {
+                line.push([((n as f64 * 1000.0 / 44_100.0 * 2.0 * PI).sin() * 0.3) as f32; 2]);
+                n += 1;
+            }
+            heard.extend(rig.render(0.01));
+        }
+        heard
+    };
+    let closed = feed(&mut rig, 0.5);
+    assert!(closed.iter().all(|x| x[0].abs() < 1e-6));
+    near(rig.remote.shared.live_level.get() as f64, 0.3, 0.01);
+
+    rig.play(0);
+    assert!(steps(&feed(&mut rig, 0.2)) < 0.05, "al abrir no hay chasquido");
+    near(amplitude(&feed(&mut rig, 0.5), 1000.0), 0.3, 0.005);
+    rig.remote.send(Command::Eq { deck: 0, band: Band::Mid, gain: 0.0 });
+    feed(&mut rig, 0.2);
+    near(amplitude(&feed(&mut rig, 0.5), 1000.0), 0.0, 0.01);
+    rig.remote.send(Command::Eq { deck: 0, band: Band::Mid, gain: 1.0 });
+
+    // Lo que tarda en oírse: se corta la entrada y se mira cuánto sigue saliendo.
+    feed(&mut rig, 0.3);
+    let rest = rig.render(0.2);
+    let late = rest.iter().rposition(|x| x[0].abs() > 0.05).unwrap() as f64 / RATE as f64;
+    assert!(late < 0.03, "llega {late} s tarde");
+
+    feed(&mut rig, 0.3);
+    rig.remote.send(Command::Play { deck: 0, on: false });
+    assert!(steps(&feed(&mut rig, 0.2)) < 0.05, "al cerrar no hay chasquido");
+    assert!(feed(&mut rig, 0.2).iter().all(|x| x[0].abs() < 1e-4));
+
+    // Vuelve a ser un plato de pista.
+    rig.remote.send(Command::Eject { deck: 0 });
+    rig.load(0, tone(220.0, 5.0, RATE, 0.4));
+    rig.play(0);
+    near(amplitude(&rig.settled(), 220.0), 0.4, 0.01);
+}
+
+/// El mayor salto entre dos muestras seguidas.
+fn steps(audio: &[[f32; 2]]) -> f32 {
+    audio.windows(2).map(|w| (w[1][0] - w[0][0]).abs()).fold(0.0, f32::max)
+}
+
+#[test]
+fn con_mesa_externa_cada_plato_sale_por_su_par() {
+    let mut rig = Rig::new();
+    let tones = [220.0, 500.0, 1000.0, 1700.0];
+    for (deck, hz) in tones.into_iter().enumerate() {
+        rig.load(deck, tone(hz, 20.0, RATE, 0.3));
+        rig.remote.send(Command::Volume { deck, gain: 0.2 * deck as f32 });
+        rig.play(deck);
+    }
+    rig.remote.send(Command::Crossfader(0.0));
+    rig.remote.send(Command::Output(Output::External));
+    let heard = |rig: &mut Rig, channels: usize, pair: usize| -> Vec<[f32; 2]> {
+        rig.render_channels(0.2, channels);
+        rig.render_channels(0.4, channels).chunks(channels).map(|f| [f[pair * 2], f[pair * 2 + 1]]).collect()
+    };
+    for pair in 0..DECKS {
+        let sound = heard(&mut rig, 8, pair);
+        for (deck, hz) in tones.into_iter().enumerate() {
+            near(amplitude(&sound, hz), if deck == pair { 0.3 } else { 0.0 }, 0.003);
+        }
+    }
+    // Con cuatro salidas caben dos platos; con dos, vuelve a ser una mezcla normal.
+    near(amplitude(&heard(&mut rig, 4, 1), 500.0), 0.3, 0.003);
+    // El limitador de la mezcla venía de oír los cuatro platos a todo volumen.
+    rig.render(2.0);
+    let mixed = heard(&mut rig, 2, 0);
+    near(amplitude(&mixed, 220.0), 0.0, 0.003);
+    near(amplitude(&mixed, 1000.0), 0.3 * 0.4, 0.003);
 }
