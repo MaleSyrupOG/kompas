@@ -113,6 +113,16 @@ pub struct Start {
     pub semitones: f64,
 }
 
+impl Start {
+    /// Un lector preparado para `self` sirve también para `other`: no se nota la diferencia.
+    pub fn serves(&self, other: &Self) -> bool {
+        (self.direction, self.region, self.ratio) == (other.direction, other.region, other.ratio)
+            && (self.mode, self.semitones) == (other.mode, other.semitones)
+            && (self.position - other.position).abs() < 1.0
+            && (self.speed / other.speed - 1.0).abs() < 0.01
+    }
+}
+
 /// Lee la pista desde un punto, conservando el tono o no.
 pub struct Reader {
     /// Lo que se está oyendo.

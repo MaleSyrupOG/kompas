@@ -22,6 +22,12 @@ pub const RATE: u32 = 48_000;
 const FADE_IN: usize = 48;
 const FADE_OUT: usize = 256;
 
+/// Arrancar un sonido conservando el tono cuesta más de un milisegundo de cálculo. Los que
+/// esperan su golpe se preparan antes, dentro de estos segundos.
+const AHEAD: f64 = 0.5;
+/// Segundos entre dos preparaciones, para que no se junten.
+const APART: f64 = 0.01;
+
 /// Cómo suena una celda.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Play {
@@ -92,6 +98,18 @@ pub struct Shot {
     pub play: Play,
 }
 
+impl Shot {
+    /// Muestras del sonido por muestra de tarjeta.
+    fn ratio(&self, rate: f64) -> f64 {
+        self.sound.sample_rate as f64 / rate
+    }
+
+    /// Velocidad con un plato que avanza `step` golpes por muestra.
+    fn speed(&self, step: f64, rate: f64) -> f64 {
+        if self.play.synced { (step * self.play.beat / self.ratio(rate)).clamp(0.05, 8.0) } else { 1.0 }
+    }
+}
+
 /// Lo que pasará en un golpe: empieza un sonido o, si no hay ninguno, calla la columna.
 struct Next {
     shot: Option<Shot>,
@@ -102,6 +120,9 @@ struct Column {
     reader: Reader,
     shot: Option<Shot>,
     next: Option<Next>,
+    /// Lector para el sonido que espera, y cómo está preparado.
+    spare: Reader,
+    ready: Option<Start>,
     /// Velocidad a la que lee, contando la conversión de frecuencia aparte.
     speed: f64,
     /// Lo que queda por oír de lo que sonaba antes, apagándose.
@@ -125,6 +146,8 @@ impl Column {
             reader: Reader::new(rate, false),
             shot: None,
             next: None,
+            spare: Reader::new(rate, false),
+            ready: None,
             speed: 1.0,
             fading: [[0.0; 2]; FADE_OUT],
             fading_left: 0,
@@ -154,24 +177,23 @@ impl Column {
     }
 
     fn ratio(&self, rate: f64) -> f64 {
-        self.shot.as_ref().map_or(1.0, |s| s.sound.sample_rate as f64 / rate)
+        self.shot.as_ref().map_or(1.0, |s| s.ratio(rate))
     }
 
     /// Velocidad para que los golpes del sonido caigan con los del plato, que avanza
     /// `step` golpes por muestra.
     fn pace(&mut self, step: f64, rate: f64) {
-        let ratio = self.ratio(rate);
-        self.speed = match &self.shot {
-            Some(shot) if shot.play.synced => (step * shot.play.beat / ratio).clamp(0.05, 8.0),
-            _ => 1.0,
-        };
+        self.speed = self.shot.as_ref().map_or(1.0, |s| s.speed(step, rate));
+    }
+
+    fn mode(&self, play: &Play, speed: f64) -> Mode {
+        let margin = if self.reader.mode.stretched { PLAIN } else { PLAIN * 2.0 };
+        let altered = play.semitones != 0.0 || (speed - 1.0).abs() > margin;
+        Mode { stretched: self.controls.keylock && altered && STRETCH_RANGE.contains(&speed), split: false }
     }
 
     fn wanted_mode(&self) -> Mode {
-        let margin = if self.reader.mode.stretched { PLAIN } else { PLAIN * 2.0 };
-        let raised = self.shot.as_ref().is_some_and(|s| s.play.semitones != 0.0);
-        let altered = raised || (self.speed - 1.0).abs() > margin;
-        Mode { stretched: self.controls.keylock && altered && STRETCH_RANGE.contains(&self.speed), split: false }
+        self.shot.as_ref().map_or(Mode::default(), |s| self.mode(&s.play, self.speed))
     }
 
     /// Lee el sonido y le aplica su volumen, sin los mandos de la columna.
@@ -206,20 +228,50 @@ impl Column {
 
     /// Lleva el lector a un punto del sonido.
     fn begin(&mut self, interp: &Interpolator, rate: f64, position: f64) {
-        let ratio = self.ratio(rate);
-        let mode = self.wanted_mode();
         let Some(shot) = &self.shot else { return };
-        let start = Start {
+        let start = self.start(shot, self.speed, rate, position);
+        self.reader.begin(&Song { track: &shot.sound, stems: None }, interp, start);
+        self.fade_in = FADE_IN;
+    }
+
+    fn start(&self, shot: &Shot, speed: f64, rate: f64, position: f64) -> Start {
+        Start {
             position,
             direction: shot.play.direction(),
             region: Some(shot.play.region()).filter(|_| shot.play.looped),
-            speed: self.speed,
-            ratio,
-            mode,
+            speed,
+            ratio: shot.ratio(rate),
+            mode: self.mode(&shot.play, speed),
             semitones: shot.play.semitones,
-        };
-        self.reader.begin(&Song { track: &shot.sound, stems: None }, interp, start);
-        self.fade_in = FADE_IN;
+        }
+    }
+
+    /// Punto por el que entrará un sonido en el golpe `beat`, si el que suena ahora
+    /// va entonces por `here`.
+    fn entry(&self, new: &Play, beat: f64, here: f64) -> f64 {
+        match &self.shot {
+            _ if !self.controls.punch => new.after(0.0),
+            Some(old) => new.after(old.play.elapsed(here)),
+            None => new.after(beat),
+        }
+    }
+
+    /// Deja listo el lector del sonido que espera, si ya le toca. Devuelve si ha tenido
+    /// que calcular algo.
+    fn prepare(&mut self, interp: &Interpolator, rate: f64, beat: Beat) -> bool {
+        let Some(Next { shot: Some(shot), at }) = &self.next else { return false };
+        let due = (at - beat.at) / beat.step;
+        if !(0.0..AHEAD * rate).contains(&due) {
+            return false;
+        }
+        let here = self.reader.position + self.reader.direction * due * self.speed * self.ratio(rate);
+        let start = self.start(shot, shot.speed(beat.step, rate), rate, self.entry(&shot.play, *at, here));
+        if !start.mode.stretched || self.ready.is_some_and(|ready| ready.serves(&start)) {
+            return false;
+        }
+        self.spare.begin(&Song { track: &shot.sound, stems: None }, interp, start);
+        self.ready = Some(start);
+        true
     }
 
     fn spend(&mut self, shot: Option<Shot>) {
@@ -234,20 +286,22 @@ impl Column {
 
     /// Cambia lo que suena, en el golpe `beat` del plato.
     fn change(&mut self, interp: &Interpolator, rate: f64, step: f64, beat: f64, shot: Option<Shot>) {
-        let here = self.reader.position;
+        let ready = self.ready.take();
+        let position = shot.as_ref().map(|new| self.entry(&new.play, beat, self.reader.position));
         self.let_go(interp, rate);
         let old = std::mem::replace(&mut self.shot, shot);
-        let position = self.shot.as_ref().map(|new| match &old {
-            _ if !self.controls.punch => new.play.after(0.0),
-            Some(old) => new.play.after(old.play.elapsed(here)),
-            None => new.play.after(beat),
-        });
         self.spend(old);
-        if let Some(position) = position {
-            self.gain.target = self.shot.as_ref().map_or(1.0, |s| s.play.gain);
+        if let Some((shot, position)) = self.shot.as_ref().zip(position) {
+            self.gain.target = shot.play.gain;
             self.gain.snap();
-            self.pace(step, rate);
-            self.begin(interp, rate, position);
+            self.speed = shot.speed(step, rate);
+            let start = self.start(shot, self.speed, rate, position);
+            if ready.is_some_and(|ready| ready.serves(&start)) {
+                std::mem::swap(&mut self.reader, &mut self.spare);
+                self.fade_in = FADE_IN;
+            } else {
+                self.begin(interp, rate, position);
+            }
         }
     }
 
@@ -357,6 +411,8 @@ pub struct Remix {
     /// Los sonidos empiezan en múltiplos de tantos golpes; `None`, al momento.
     pub quantum: Option<f64>,
     rate: f64,
+    /// Muestras que faltan para poder preparar otro sonido.
+    rest: usize,
     apart: bool,
     monitored: bool,
 }
@@ -367,6 +423,7 @@ impl Remix {
             columns: std::array::from_fn(|_| Column::new(rate)),
             quantum: Some(1.0),
             rate: rate as f64,
+            rest: 0,
             apart: false,
             monitored: false,
         }
@@ -414,6 +471,7 @@ impl Remix {
             column.spend(waiting.and_then(|n| n.shot));
             return;
         }
+        column.ready = None;
         let old = column.next.replace(Next { shot, at });
         column.spend(old.and_then(|n| n.shot));
     }
@@ -501,6 +559,10 @@ impl Remix {
         (self.apart, self.monitored) = (false, false);
         let mut own = [[0.0; 2]; SLICE];
         let own = &mut own[..sound.len()];
+        self.rest = self.rest.saturating_sub(own.len());
+        if running && self.rest == 0 && self.columns.iter_mut().any(|c| c.prepare(interp, self.rate, beat)) {
+            self.rest = (APART * self.rate) as usize;
+        }
         for column in &mut self.columns {
             if !column.render(interp, self.rate, beat, running, own) {
                 column.smooths().into_iter().for_each(Smooth::snap);
