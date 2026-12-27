@@ -16,6 +16,7 @@ use kompas::{
     eq::EqModel,
     engine::{Band, Command, DECKS, Engine, Output, Remote, Side, Tape},
     grid::{Grid, Marker},
+    looper::{Reel, Source, Stage},
     kits::{self, KITS, Role},
     parts::PartControls,
     phones,
@@ -2034,4 +2035,98 @@ fn un_plato_de_remezcla_puede_ser_el_maestro_y_cambiar_de_tempo() {
     rig.render(3.0);
     near(rig.tempo(1), 120.0 / 110.0, 1e-9);
     near(rig.remote.shared.decks[1].phase.get() as f64, 0.0, 0.01);
+}
+
+fn record_loop(rig: &mut Rig, beats: u32) {
+    let reel = (rig.remote.shared.looper.stage() == Stage::Empty).then(|| Reel::for_beats(beats, 120.0, RATE));
+    rig.remote.send(Command::LoopRecord { reel, beats });
+}
+
+#[test]
+fn el_bucle_grabado_sigue_a_tiempo_sin_el_plato() {
+    let beats = grid(120.0, 0.0, RATE);
+    let mut rig = rig_with(clicks(&beats, 60.0, RATE, 900.0));
+    rig.remote.send(Command::LoopMix(1.0));
+    rig.play(0);
+    rig.render(1.05);
+    record_loop(&mut rig, 4);
+    rig.render(1.0);
+    assert_eq!(rig.remote.shared.looper.stage(), Stage::Recording);
+    rig.render(1.5);
+    assert_eq!(rig.remote.shared.looper.stage(), Stage::Ready);
+    rig.remote.send(Command::Play { deck: 0, on: false });
+    // Van 3,55 s, y los golpes caen cada medio segundo.
+    let heard = hits(&rig.render(4.0));
+    assert_eq!(heard.len(), 8, "{heard:?}");
+    // El limitador retrasa todo 2 ms.
+    heard.iter().enumerate().for_each(|(i, at)| near(*at, 0.452 + 0.5 * i as f64, 0.002));
+
+    rig.remote.send(Command::LoopPlay(false));
+    assert!(hits(&rig.render(1.0)).is_empty());
+    rig.remote.send(Command::LoopPlay(true));
+    let back = hits(&rig.render(1.0));
+    assert_eq!(back.len(), 2);
+    near(back[0], 0.452, 0.002);
+    rig.remote.send(Command::LoopDelete);
+    rig.render(0.5);
+    assert_eq!(rig.remote.shared.looper.stage(), Stage::Empty);
+    assert!(hits(&rig.render(1.0)).is_empty());
+}
+
+#[test]
+fn graba_un_canal_bajado_los_auriculares_o_la_mezcla() {
+    for (source, hz) in [(Source::Deck(1), 1000.0), (Source::Phones, 1700.0), (Source::Main, 220.0)] {
+        let mut rig = rig_with(tone(220.0, 30.0, RATE, 0.3));
+        rig.load(1, tone(1000.0, 30.0, RATE, 0.3));
+        rig.load(2, tone(1700.0, 30.0, RATE, 0.3));
+        for deck in [1, 2] {
+            rig.remote.send(Command::Volume { deck, gain: 0.0 });
+        }
+        rig.remote.send(Command::Monitor { deck: 2, on: true });
+        rig.remote.send(Command::LoopSource(source));
+        rig.remote.send(Command::LoopMix(1.0));
+        (0..3).for_each(|deck| rig.play(deck));
+        rig.render(0.02);
+        record_loop(&mut rig, 4);
+        rig.render(2.1);
+        (0..3).for_each(|deck| rig.remote.send(Command::Play { deck, on: false }));
+        rig.render(0.3);
+        let heard = rig.render(0.5);
+        for tone in [220.0, 1000.0, 1700.0] {
+            near(amplitude(&heard, tone), if tone == hz { 0.3 } else { 0.0 }, 0.01);
+        }
+    }
+}
+
+#[test]
+fn la_grabadora_de_bucles_no_reserva_memoria_mientras_suena() {
+    let mut rig = Rig::new();
+    let mut out = vec![0.0; BLOCK * 2];
+    let track = tone(300.0, 20.0, 44_100, 0.5);
+    rig.load_with_grid(0, track, &grid(240.0, 0.0, 44_100));
+    rig.play(0);
+    let mut reels: Vec<Reel> = (0..3).map(|_| Reel::for_beats(4, 240.0, RATE)).collect();
+    let (copy, _heard) = rtrb::RingBuffer::new(RATE as usize * 2);
+    let mut copy = Some(copy);
+    let mut measured = 0;
+    for step in 0..600 {
+        let command = match step {
+            5 | 420 | 560 => Some(Command::LoopRecord { reel: reels.pop(), beats: 4 }),
+            130 | 260 | 280 => Some(Command::LoopRecord { reel: None, beats: 4 }),
+            240 | 250 => Some(Command::LoopUndo),
+            300 => Some(Command::LoopSource(Source::Deck(0))),
+            320 => copy.take().map(Command::LoopCopy),
+            350 => Some(Command::Seek { deck: 0, frame: 30_000.0 }),
+            400 | 550 => Some(Command::LoopDelete),
+            _ => None,
+        };
+        command.into_iter().for_each(|c| rig.remote.send(c));
+        let before = ALLOCATIONS.get();
+        rig.engine.render(&mut out, 2);
+        measured += ALLOCATIONS.get() - before;
+        if step == 540 {
+            assert_eq!(rig.remote.shared.looper.stage(), Stage::Ready);
+        }
+    }
+    assert_eq!(measured, 0);
 }

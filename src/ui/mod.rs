@@ -9,6 +9,7 @@ mod fx;
 mod grid;
 mod keys;
 mod listen;
+mod looper;
 mod mixer;
 mod remix;
 mod stems;
@@ -188,6 +189,7 @@ pub struct App {
     decks: [Deck; DECKS],
     units: [UnitControls; UNITS],
     drums: [drums::DrumBox; UNITS],
+    looper: looper::LoopBox,
     crossfader: f32,
     master: f32,
     boost: bool,
@@ -246,6 +248,7 @@ impl App {
             decks: [Side::Left, Side::Right, Side::Left, Side::Right].map(Deck::new),
             units: settings.fx.map(UnitControls::new),
             drums: settings.kits.map(drums::DrumBox::new),
+            looper: Default::default(),
             crossfader: 0.5,
             master: 1.0,
             boost: false,
@@ -922,8 +925,8 @@ impl App {
         }
         let drumming = self.drums.iter().any(|d| d.on);
         let previewing = self.previewing();
-        moving |= drumming || previewing;
-        let busy = drumming || previewing || (0..DECKS).any(|d| self.playing(d) || self.decks[d].loading.is_some());
+        moving |= drumming || previewing || self.looping();
+        let busy = drumming || previewing || self.looping() || (0..DECKS).any(|d| self.playing(d) || self.decks[d].loading.is_some());
         self.library.busy.store(busy, Relaxed);
         if !busy {
             self.library.save_sometimes();
@@ -1025,7 +1028,19 @@ impl eframe::App for App {
         for unit in 0..rows * 2 {
             let x = if unit % 2 == 0 { main.left() } else { main.right() - side_width };
             let place = pos2(x, main.top() + (unit / 2) as f32 * fx_row);
-            self.fx_unit(ui, Rect::from_min_size(place, vec2(side_width, fx::HEIGHT)), unit);
+            let mut rect = Rect::from_min_size(place, vec2(side_width, fx::HEIGHT));
+            if unit % 2 == 0 {
+                rect.min.x += looper::EDGE + 2.0;
+            }
+            match (self.settings.loop_panel && unit / 2 == rows - 1, unit % 2) {
+                (false, _) => self.fx_unit(ui, rect, unit),
+                (true, 0) => self.loop_controls(ui, rect),
+                (true, _) => self.loop_wave(ui, rect),
+            }
+        }
+        if rows > 0 {
+            let height = rows as f32 * fx_row - GAP;
+            self.panel_switch(ui, Rect::from_min_size(main.min, vec2(looper::EDGE, height)));
         }
         let top = rows as f32 * fx_row;
         let area_height = main.height() - top;

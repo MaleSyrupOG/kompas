@@ -10,10 +10,14 @@ use std::{
         mpsc::{Receiver, Sender, channel},
     },
     thread,
+    time::{Duration, Instant},
 };
+
+use rtrb::Consumer;
 
 use crate::{
     analysis, controls,
+    dsp::Frame,
     lists::safe,
     loudness, notes,
     remix::{CELLS, COLUMNS, ColumnControls, Play, long_enough},
@@ -118,6 +122,29 @@ impl Cell {
         let sound = Arc::new(Track::from_samples(&take.name, samples, take.track.sample_rate));
         let span = take.start - from as f64..end - from as f64;
         Ok(Self { semitones: take.semitones, level: take.level, ..Self::new(&take.name, sound, span, take.beat) })
+    }
+
+    /// Un bucle recién grabado, que llega muestra a muestra. Alrededor lleva algo de margen, con
+    /// lo que sonaría antes y después al repetirse.
+    pub fn from_loop(name: &str, mut copy: Consumer<Frame>, frames: usize, rate: u32, beats: f64) -> Result<Self, String> {
+        // Si se está sumando una capa, la copia espera a que termine la vuelta.
+        let limit = Instant::now() + Duration::from_secs(90);
+        while copy.slots() < frames && !copy.is_abandoned() && Instant::now() < limit {
+            thread::sleep(Duration::from_millis(5));
+        }
+        let sound: Vec<Frame> = std::iter::from_fn(|| copy.pop().ok()).collect();
+        if frames == 0 || sound.len() != frames {
+            return Err("el bucle se ha borrado antes de copiarlo".into());
+        }
+        let beat = frames as f64 / beats;
+        let margin = (beat / 2.0) as usize;
+        // La mezcla puede pasarse del máximo que cabe en la celda: se baja y se compensa después.
+        let peak = sound.iter().flatten().fold(1.0f32, |a, b| a.max(b.abs()));
+        let around = sound[frames - margin..].iter().chain(&sound).chain(&sound[..margin]);
+        let samples = around.map(|x| x.map(|v| (v / peak * 32767.0).round() as i16)).collect();
+        let sound = Arc::new(Track::from_samples(name, samples, rate));
+        let span = margin as f64..(margin + frames) as f64;
+        Ok(Self { gain: 20.0 * peak.log10(), ..Self::new(name, sound, span, beat) })
     }
 
     /// Lee un archivo y decide cómo suena por lo que dura.
@@ -581,6 +608,25 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("kompas-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         folder
+    }
+
+    #[test]
+    fn un_bucle_grabado_llega_a_la_celda_con_margen_y_sin_saturar() {
+        let sound: Vec<Frame> = (0..8000).map(|i| [i as f32 / 4000.0, 0.5]).collect();
+        let (mut out, copy) = rtrb::RingBuffer::new(8000);
+        let maker = thread::spawn(move || Cell::from_loop("Bucle", copy, 8000, 48_000, 4.0));
+        sound.iter().for_each(|x| out.push(*x).unwrap());
+        let cell = maker.join().unwrap().unwrap();
+        assert_eq!((cell.start, cell.end, cell.beat), (1000.0, 9000.0, 2000.0));
+        assert!(cell.looped && cell.synced);
+        let at = |i: usize| cell.sound.samples[i][0] as f32 / 32768.0 * controls::db(cell.gain);
+        for (i, wanted) in [(0, 7000), (999, 7999), (1000, 0), (5000, 4000), (8999, 7999), (9000, 0), (9999, 999)] {
+            assert!((at(i) - sound[wanted][0]).abs() < 1e-3, "muestra {i}: {}", at(i));
+        }
+        // Si se borra a medias, da un error en vez de quedarse esperando.
+        let (out, copy) = rtrb::RingBuffer::new(8000);
+        drop(out);
+        assert!(Cell::from_loop("Bucle", copy, 8000, 48_000, 4.0).is_err());
     }
 
     #[test]
