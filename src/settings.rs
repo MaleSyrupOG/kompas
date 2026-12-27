@@ -4,6 +4,7 @@ use std::{collections::BTreeMap, path::PathBuf};
 
 use crate::{
     audio::Pair,
+    direct::Mode,
     engine::DECKS,
     eq::EqModel,
     filter::FilterModel,
@@ -128,6 +129,8 @@ pub struct Settings {
     pub device: Option<String>,
     /// Muestras por bloque; `None` deja el valor de la tarjeta.
     pub buffer: Option<u32>,
+    /// Cómo se usa la tarjeta. Fuera de Windows no hace nada.
+    pub mode: Mode,
     pub split_output: bool,
     /// Cada plato por su par de salidas, para una mesa de verdad.
     pub external: bool,
@@ -209,6 +212,7 @@ impl Default for Settings {
             recordings: None,
             device: None,
             buffer: None,
+            mode: Mode::Normal,
             split_output: false,
             external: false,
             phones: None,
@@ -288,6 +292,7 @@ impl Settings {
                 "carpeta" => s.folder = Some(value.into()),
                 "tarjeta" => s.device = Some(value.into()),
                 "bufer" => s.buffer = value.parse().ok(),
+                "modo_de_tarjeta" => s.mode = Mode::from_code(value).unwrap_or_default(),
                 "mesa_externa" => s.external = value == "si",
                 "salida_dividida" => s.split_output = value == "si",
                 "auriculares" => s.phones = Some(value.into()),
@@ -349,6 +354,7 @@ impl Settings {
         if let Some(device) = &self.device {
             text += &format!("tarjeta={device}\n");
         }
+        text += &format!("modo_de_tarjeta={}\n", self.mode.code());
         if let Some(buffer) = self.buffer {
             text += &format!("bufer={buffer}\n");
         }
@@ -418,6 +424,7 @@ mod tests {
             folder: Some("C:\\Música\\a=b".into()),
             device: Some("wasapi:{0.0.0}".into()),
             buffer: Some(256),
+            mode: Mode::Exclusive,
             split_output: true,
             external: true,
             phones: Some("wasapi:{1.0.0}".into()),
