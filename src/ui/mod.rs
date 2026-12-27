@@ -353,10 +353,10 @@ impl App {
             self.stop_recording();
         }
         let device = self.settings.device.clone();
-        let mut result = self.audio.open(device.as_deref(), self.settings.buffer);
+        let mut result = self.audio.open(device.as_deref(), self.settings.buffer, self.settings.mode);
         if result.is_err() && device.is_some() {
             // La tarjeta guardada puede estar desenchufada: se prueba con la de Windows.
-            result = self.audio.open(None, self.settings.buffer);
+            result = self.audio.open(None, self.settings.buffer, self.settings.mode);
             if result.is_ok() {
                 self.say("La tarjeta elegida no está disponible. Se usa la predeterminada.");
             }
@@ -390,7 +390,7 @@ impl App {
     /// Lleva los auriculares al dispositivo elegido, o los deja en la tarjeta de la mezcla.
     fn open_phones(&mut self) {
         let line = match self.settings.phones.clone() {
-            Some(id) if self.audio.opened.is_some() => match self.audio.open_phones(&id, self.settings.buffer) {
+            Some(id) if self.audio.opened.is_some() => match self.audio.open_phones(&id, self.settings.buffer, self.settings.mode) {
                 Ok(line) => Some(line),
                 Err(error) => {
                     self.say(format!("Los auriculares no suenan. {error}."));

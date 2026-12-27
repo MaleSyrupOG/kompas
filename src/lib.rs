@@ -6,6 +6,7 @@ pub mod audio;
 pub mod catalog;
 pub mod clock;
 pub mod controls;
+pub mod direct;
 pub mod drums;
 pub mod dsp;
 pub mod engine;

@@ -17,12 +17,15 @@ use cpal::{
 
 use crate::{
     clock,
+    direct::Mode,
     engine::{Engine, Remote, Shared},
     phones::{self, Line, Receiver},
 };
 
 /// Muestras que caben en el búfer intermedio; los bloques mayores se trocean.
 const SCRATCH: usize = 8192;
+/// Un modo de la tarjeta que dura menos que esto no funciona de verdad.
+const HASTY: Duration = Duration::from_secs(5);
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct DeviceInfo {
@@ -37,10 +40,21 @@ pub struct Opened {
     pub name: String,
     pub sample_rate: u32,
     pub channels: usize,
+    /// Cómo suena de verdad, que puede no ser como se ha pedido.
+    pub mode: Mode,
+    /// Muestras por bloque, si se saben.
+    pub frames: Option<u32>,
+}
+
+/// Lo que mantiene viva la tarjeta mientras no se suelte.
+enum Stream {
+    Usual { _stream: cpal::Stream },
+    #[cfg(windows)]
+    Direct { _stream: crate::direct::Stream },
 }
 
 enum Running {
-    Stream { _stream: cpal::Stream },
+    Stream { _stream: Stream },
     /// Sin tarjeta: el motor avanza en silencio para que todo lo demás funcione.
     Silent { stop: Arc<AtomicBool>, thread: Option<JoinHandle<()>> },
 }
@@ -101,7 +115,9 @@ struct Input {
 
 /// Auriculares en otro dispositivo.
 struct Phones {
-    _stream: cpal::Stream,
+    _stream: Stream,
+    opened: Opened,
+    since: Instant,
     failed: Arc<AtomicBool>,
 }
 
@@ -113,6 +129,9 @@ pub struct Audio {
     failed: Arc<AtomicBool>,
     shared: Arc<Shared>,
     pub opened: Option<Opened>,
+    since: Instant,
+    /// Modos y dispositivos que han fallado nada más abrirse: no se vuelve a intentar.
+    broken: Vec<(Mode, String)>,
     phones: Option<Phones>,
     input: Option<Input>,
 }
@@ -126,6 +145,8 @@ impl Audio {
             running: None,
             failed: Arc::default(),
             opened: None,
+            since: Instant::now(),
+            broken: Vec::new(),
             phones: None,
             input: None,
         };
@@ -147,13 +168,24 @@ impl Audio {
     }
 
     /// `true` una sola vez si la tarjeta ha dejado de funcionar (por ejemplo, al desenchufarla).
-    pub fn take_failure(&self) -> bool {
-        self.failed.swap(false, Relaxed)
+    pub fn take_failure(&mut self) -> bool {
+        let failed = self.failed.swap(false, Relaxed);
+        if failed && let Some(opened) = &self.opened {
+            distrust(&mut self.broken, opened, self.since);
+        }
+        failed
     }
 
     /// Lo mismo para el dispositivo de los auriculares.
-    pub fn take_phones_failure(&self) -> bool {
-        self.phones.as_ref().is_some_and(|p| p.failed.swap(false, Relaxed))
+    pub fn take_phones_failure(&mut self) -> bool {
+        let Some(phones) = self.phones.as_ref().filter(|p| p.failed.swap(false, Relaxed)) else { return false };
+        distrust(&mut self.broken, &phones.opened, phones.since);
+        true
+    }
+
+    /// Cómo se han abierto los auriculares aparte.
+    pub fn phones(&self) -> Option<&Opened> {
+        self.phones.as_ref().map(|p| &p.opened)
     }
 
     /// Los auriculares suenan por su propio dispositivo.
@@ -163,14 +195,17 @@ impl Audio {
 
     /// Abre una tarjeta (`None` = la predeterminada). Si no puede, deja el motor en silencio.
     /// Los auriculares se cierran: hay que volver a abrirlos con [`Self::open_phones`].
-    pub fn open(&mut self, id: Option<&str>, frames: Option<u32>) -> Result<(), String> {
+    pub fn open(&mut self, id: Option<&str>, frames: Option<u32>, mode: Mode) -> Result<(), String> {
+        self.broken.retain(|(broken, _)| *broken == mode);
+        self.since = Instant::now();
         self.phones = None;
         self.running = None;
         self.opened = None;
         self.failed = Arc::default();
         let shared = self.shared.clone();
         let result = find(id).and_then(|device| {
-            open_stream(&self.engine, &self.failed, &device, frames, move |used| {
+            let mode = trusted(&self.broken, &device, mode);
+            open_stream(&self.engine, &self.failed, &device, frames, mode, move |used| {
                 shared.load.set(shared.load.get() * 0.95 + used * 0.05);
             })
         });
@@ -188,7 +223,7 @@ impl Audio {
     }
 
     /// Abre otro dispositivo para los auriculares. Lo que devuelve va al motor.
-    pub fn open_phones(&mut self, id: &str, frames: Option<u32>) -> Result<Line, String> {
+    pub fn open_phones(&mut self, id: &str, frames: Option<u32>, mode: Mode) -> Result<Line, String> {
         self.phones = None;
         let main = self.opened.as_ref().ok_or("Antes hay que elegir los altavoces")?;
         if main.id == id {
@@ -197,8 +232,9 @@ impl Audio {
         let (line, receiver) = phones::line(main.sample_rate);
         let failed = Arc::new(AtomicBool::new(false));
         let device = find(Some(id))?;
-        let (stream, _) = open_stream(&Arc::new(Mutex::new(receiver)), &failed, &device, frames, |_| {})?;
-        self.phones = Some(Phones { _stream: stream, failed });
+        let mode = trusted(&self.broken, &device, mode);
+        let (stream, opened) = open_stream(&Arc::new(Mutex::new(receiver)), &failed, &device, frames, mode, |_| {})?;
+        self.phones = Some(Phones { _stream: stream, opened, since: Instant::now(), failed });
         Ok(line)
     }
 
@@ -254,6 +290,19 @@ impl Audio {
         });
         Running::Silent { stop, thread: Some(thread) }
     }
+}
+
+/// Apunta un modo que se ha roto nada más empezar.
+fn distrust(broken: &mut Vec<(Mode, String)>, opened: &Opened, since: Instant) {
+    if opened.mode != Mode::Normal && since.elapsed() < HASTY {
+        broken.push((opened.mode, opened.id.clone()));
+    }
+}
+
+/// El modo pedido, o el normal si con este dispositivo ya ha fallado.
+fn trusted(broken: &[(Mode, String)], device: &Device, mode: Mode) -> Mode {
+    let id = device.id().map_or_else(|_| String::new(), |id| id.to_string());
+    if broken.contains(&(mode, id)) { Mode::Normal } else { mode }
 }
 
 /// Por qué ha fallado, en pocas palabras.
@@ -372,6 +421,49 @@ fn describe(device: &Device, config: &StreamConfig) -> Opened {
         name: name(device),
         sample_rate: config.sample_rate,
         channels: config.channels as usize,
+        mode: Mode::Normal,
+        frames: match config.buffer_size {
+            BufferSize::Fixed(frames) => Some(frames),
+            BufferSize::Default => None,
+        },
+    }
+}
+
+/// Va llenando la tarjeta con lo que da `source`.
+struct Pump<S, U> {
+    source: Arc<Mutex<S>>,
+    scratch: Vec<f32>,
+    channels: usize,
+    rate: f64,
+    /// Recibe qué parte del tiempo disponible se ha gastado.
+    used: U,
+}
+
+impl<S: Source, U: Fn(f32)> Pump<S, U> {
+    fn new(source: Arc<Mutex<S>>, channels: usize, rate: u32, used: U) -> Self {
+        let channels = channels.max(1);
+        Self { source, scratch: vec![0.0; SCRATCH / channels * channels], channels, rate: rate as f64, used }
+    }
+
+    /// Da `samples` valores que se oirán dentro de `delay` segundos. `put` recibe cada trozo y dónde va.
+    fn run(&mut self, samples: usize, delay: f64, put: &mut dyn FnMut(usize, &[f32])) {
+        let started = Instant::now();
+        let mut source = self.source.try_lock().ok();
+        if let Some(source) = &mut source {
+            // Una tarjeta que diga un disparate no debe descolocar el reloj.
+            source.set_time(clock::now() + delay.min(0.5));
+        }
+        for at in (0..samples).step_by(self.scratch.len()) {
+            let len = self.scratch.len().min(samples - at);
+            let part = &mut self.scratch[..len];
+            match &mut source {
+                Some(source) => source.fill(part, self.channels),
+                None => part.fill(0.0),
+            }
+            put(at, part);
+        }
+        let available = (samples / self.channels) as f64 / self.rate;
+        (self.used)((started.elapsed().as_secs_f64() / available.max(1e-6)) as f32);
     }
 }
 
@@ -381,8 +473,37 @@ fn open_stream<S: Source>(
     failed: &Arc<AtomicBool>,
     device: &Device,
     frames: Option<u32>,
+    mode: Mode,
     used: impl Fn(f32) + Clone + Send + 'static,
-) -> Result<(cpal::Stream, Opened), String> {
+) -> Result<(Stream, Opened), String> {
+    #[cfg(windows)]
+    if mode != Mode::Normal
+        && let Ok(id) = device.id()
+    {
+        let (source, used) = (source.clone(), used.clone());
+        let ready = move |deal: crate::direct::Deal| {
+            if let Ok(mut source) = source.lock() {
+                source.set_rate(deal.rate);
+            }
+            let mut pump = Pump::new(source, deal.channels, deal.rate, used);
+            move |samples: usize, delay: f64, put: &mut dyn FnMut(usize, &[f32])| pump.run(samples, delay, put)
+        };
+        // Si la tarjeta no lo admite, sigue la salida normal.
+        if let Ok((stream, deal)) = crate::direct::open(id.id().to_string(), mode, frames, failed.clone(), ready) {
+            let opened = Opened {
+                id: id.to_string(),
+                name: name(device),
+                sample_rate: deal.rate,
+                channels: deal.channels,
+                mode,
+                frames: Some(deal.frames),
+            };
+            return Ok((Stream::Direct { _stream: stream }, opened));
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = mode;
+
     let supported =
         device.default_output_config().map_err(|e| format!("El dispositivo de sonido no responde: {}", reason(e)))?;
     let mut config: StreamConfig = supported.config();
@@ -402,7 +523,7 @@ fn open_stream<S: Source>(
         build(StreamConfig { buffer_size: BufferSize::Default, ..config })
     })?;
     stream.play().map_err(|e| format!("No se puede iniciar el sonido: {}", reason(e)))?;
-    Ok((stream, describe(device, &config)))
+    Ok((Stream::Usual { _stream: stream }, describe(device, &config)))
 }
 
 fn build<T: SizedSample + FromSample<f32>, S: Source>(
@@ -412,32 +533,19 @@ fn build<T: SizedSample + FromSample<f32>, S: Source>(
     config: StreamConfig,
     used: impl Fn(f32) + Send + 'static,
 ) -> Result<cpal::Stream, String> {
-    let (source, failed) = (source.clone(), failed.clone());
-    let channels = config.channels.max(1) as usize;
-    let rate = config.sample_rate as f32;
-    let mut scratch = vec![0.0f32; SCRATCH / channels * channels];
+    let failed = failed.clone();
+    let mut pump = Pump::new(source.clone(), config.channels as usize, config.sample_rate, used);
     device
         .build_output_stream(
             config,
             move |out: &mut [T], info| {
-                let started = Instant::now();
                 let times = info.timestamp();
                 let delay = times.playback.saturating_duration_since(times.callback).as_secs_f64();
-                let Ok(mut source) = source.try_lock() else {
-                    out.fill(T::EQUILIBRIUM);
-                    return;
-                };
-                // Una tarjeta que diga un disparate no debe descolocar el reloj.
-                source.set_time(clock::now() + delay.min(0.5));
-                for part in out.chunks_mut(scratch.len()) {
-                    let buffer = &mut scratch[..part.len()];
-                    source.fill(buffer, channels);
-                    for (o, v) in part.iter_mut().zip(buffer) {
+                pump.run(out.len(), delay, &mut |at, from| {
+                    for (o, v) in out[at..].iter_mut().zip(from) {
                         *o = T::from_sample(*v);
                     }
-                }
-                let available = (out.len() / channels) as f32 / rate;
-                used(started.elapsed().as_secs_f32() / available.max(1e-6));
+                });
             },
             move |error| {
                 if fatal(&error) {

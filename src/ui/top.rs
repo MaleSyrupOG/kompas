@@ -5,6 +5,7 @@ use eframe::egui::{self, Align2, ComboBox, Rect, Stroke, pos2, vec2};
 use super::{App, Pick, keys::Action, theme::*, widgets::*};
 use crate::{
     audio::Audio,
+    direct::Mode,
     engine::Command,
     eq::EqModel,
     filter::FilterModel,
@@ -121,6 +122,22 @@ impl App {
         painter.galley(rect.min, galley, BACKGROUND);
     }
 
+    /// Cómo suena la tarjeta de verdad, si no se ha pedido el modo normal.
+    fn mode_note(&self) -> Option<String> {
+        let wanted = self.settings.mode;
+        let opened = self.audio.opened.as_ref().filter(|_| wanted != Mode::Normal)?;
+        if opened.mode != wanted {
+            let name = wanted.name().to_lowercase();
+            return Some(format!("Esta tarjeta no admite el modo {name}, o la usa otro programa. Suena en modo normal."));
+        }
+        let length = opened.frames.unwrap_or(0) as f32 * 1000.0 / opened.sample_rate as f32;
+        let mut note = format!("Funciona, con bloques de {length:.1} ms.").replacen('.', ",", 1);
+        if self.audio.phones().is_some_and(|phones| phones.mode != wanted) {
+            note += " Los auriculares no lo admiten y suenan en modo normal.";
+        }
+        Some(note)
+    }
+
     pub(super) fn sound_window(&mut self, ctx: &egui::Context) {
         let mut open = self.sound_open;
         let before = self.settings.clone();
@@ -182,6 +199,18 @@ impl App {
                     ui.label(egui::RichText::new(text).color(DIM).small());
                 }
                 ui.add_space(8.0);
+                if cfg!(windows) {
+                    ui.horizontal(|ui| {
+                        ui.label("Modo de la tarjeta");
+                        for mode in Mode::ALL {
+                            ui.selectable_value(&mut self.settings.mode, mode, mode.name()).on_hover_text(mode.help());
+                        }
+                    });
+                    if let Some(note) = self.mode_note() {
+                        ui.label(egui::RichText::new(note).color(DIM).small());
+                    }
+                    ui.add_space(8.0);
+                }
                 ui.label("Tamaño del búfer (menos es más inmediato, pero puede cortarse)");
                 let name = |b: Option<u32>| b.map_or("El de la tarjeta".into(), |n| format!("{n} muestras"));
                 ComboBox::from_id_salt("bufer")
@@ -259,7 +288,7 @@ impl App {
             if self.settings.filter != before.filter {
                 self.send(Command::FilterModel(self.settings.filter));
             }
-            if self.settings.device != before.device || self.settings.buffer != before.buffer {
+            if (&self.settings.device, self.settings.buffer, self.settings.mode) != (&before.device, before.buffer, before.mode) {
                 self.open_audio();
             } else {
                 if self.settings.phones != before.phones {
