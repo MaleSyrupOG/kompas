@@ -81,7 +81,8 @@ La captura no muestra el crossfader. En Kompas va debajo de los canales, con el 
 | Control | Función | Desde |
 | --- | --- | --- |
 | Buscador | | 0.1 |
-| Árbol, a la izquierda | Colección, listas, explorador, grabaciones e historial | pendiente |
+| Árbol, a la izquierda | Colección por carpetas, listas, grabaciones e historial | 0.6 |
 | Favoritos, en dos filas | | pendiente |
-| Columnas | Color, número, candado, plato en el que está, ya pinchada, carátula, título, artista, BPM, tono, valoración y archivo | pendiente |
-| Tono en colores | Los colores vecinos combinan bien | pendiente |
+| Columnas | Plato en el que está, ya pinchada, número, carátula, título, artista, BPM, tono, duración, valoración y archivo | 0.6 |
+| Columnas de color y candado | | pendiente |
+| Tono en colores | Los colores vecinos combinan bien | 0.6 |

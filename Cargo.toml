@@ -1,6 +1,6 @@
 [package]
 name = "kompas"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 rust-version = "1.95"
 description = "Kompas: mezclador de DJ de escritorio, nativo y ligero, con hasta cuatro platos"
@@ -18,6 +18,7 @@ path = "src/main.rs"
 cpal = "0.18.2"
 rtrb = "0.4.1"
 rfd = "0.18.0"
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
 rustfft = "6.4.1"
 eframe = { version = "0.38.1", default-features = false, features = ["glow", "default_fonts", "system_fonts", "clipboard", "x11", "wayland"] }
 symphonia = { version = "0.6.1", default-features = false, features = ["aac", "aiff", "alac", "flac", "isomp4", "mp3", "ogg", "pcm", "vorbis", "wav", "id3v1", "id3v2", "opt-simd"] }

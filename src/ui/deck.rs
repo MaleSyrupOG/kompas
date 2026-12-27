@@ -8,7 +8,11 @@ use super::{App, Held, NUDGE, TEMPO_RANGES, keys::Holder, theme::*, wave, widget
 use crate::{controls, engine::Command, notes::SLOTS};
 
 /// Pista arrastrada desde la lista.
-pub(super) struct Dragged(pub std::path::PathBuf);
+pub(super) struct Dragged {
+    pub path: std::path::PathBuf,
+    /// Su sitio en la lista de la que sale.
+    pub order: usize,
+}
 
 fn clock(seconds: f64) -> String {
     let s = seconds.max(0.0) as u32;
@@ -90,7 +94,7 @@ impl App {
         }
         if let Some(dragged) = back.dnd_release_payload::<Dragged>() {
             self.focus = deck;
-            self.load(ui.ctx(), deck, dragged.0.clone());
+            self.load(deck, dragged.path.clone());
         }
     }
 
@@ -127,6 +131,15 @@ impl App {
             ui.painter().text(cell.right_center(), Align2::RIGHT_CENTER, time, digits(14.0), TEXT);
             if response.clicked() {
                 self.elapsed = !self.elapsed;
+            }
+
+            // El tono que se oye, contando lo que se haya movido KEY.
+            let shift = self.decks[deck].key.round() as i32;
+            let known = self.decks[deck].path.as_ref().and_then(|p| self.library.catalog.get(p)).and_then(|f| f.key);
+            if let Some(key) = known.map(|k| k.shifted(shift)) {
+                let cell = row.right(30.0);
+                ui.allocate_rect(cell, egui::Sense::hover()).on_hover_text(format!("{}. Combina bien con los números vecinos", key.name()));
+                ui.painter().text(cell.right_center(), Align2::RIGHT_CENTER, key.code(), font(13.5), key_color(key));
             }
         }
         let title = ui

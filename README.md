@@ -20,7 +20,9 @@ Mezclador de DJ de escritorio para Windows 11, nativo y ligero, con hasta cuatro
 - Crossfader, volumen general y limitador para que la suma de platos no sature. BOOST sube la mezcla sin deformarla.
 - Grabación de la mezcla en WAV de 24 bits.
 - Escucha previa por auriculares en las salidas 3 y 4 de la tarjeta, o con un cable en Y si solo tiene una salida.
-- Lista de canciones de una carpeta, con buscador. También se pueden arrastrar canciones a un plato.
+- Biblioteca con carátula, título, artista, BPM, tono, duración y valoración de cada canción, que se ordena por cualquier columna. Las canciones se analizan solas mientras no suena nada, y lo encontrado se recuerda.
+- Tono de cada canción detectado y escrito del 1 al 12 con m (menor) o d (mayor). Combinan bien el mismo número y los vecinos, que además tienen colores parecidos.
+- Listas propias, historial de lo que ha sonado cada día y acceso a las grabaciones. Las canciones se arrastran a un plato o a una lista.
 
 La comparación completa con Traktor Pro 4 está en [docs/FUNCIONES.md](docs/FUNCIONES.md), y la disposición de la pantalla, en [docs/DISPOSICION.md](docs/DISPOSICION.md).
 
@@ -38,11 +40,19 @@ El programa queda en `target\release\kompas.exe`.
 
 ## Primeros pasos
 
-1. Pulsa "Abrir carpeta" y elige tu carpeta de música.
+1. Pulsa "Abrir…" y elige tu carpeta de música.
 2. Elige una canción con las flechas y pulsa Intro para cargarla en el plato activo. El plato activo tiene el borde de color y se cambia con F1 a F4.
 3. Pulsa 1 para que suene el plato A.
 4. Elige el plato B con F2, cárgale otra canción y pulsa T para sincronizarlo. Pulsa 2 y entrará a tempo.
 5. Pasa de uno a otro con las flechas izquierda y derecha.
+
+## Biblioteca
+
+- A la izquierda están las carpetas, tus listas, las grabaciones y el historial. El + crea una lista; doble clic en su nombre la renombra.
+- Arrastra una canción a un plato para cargarla, o al nombre de una lista para guardarla en ella. Dentro de una lista, arrastrar cambia el orden.
+- Pulsa el título de una columna para ordenar, otra vez para invertir el orden y una tercera para volver al original.
+- Pulsa una estrella para valorar, y la misma para quitar la valoración. El botón derecho muestra lo demás.
+- La marca verde señala lo que ya ha sonado hoy más de 30 segundos.
 
 ## Teclado
 
@@ -104,7 +114,9 @@ Se compila a código nativo y no tiene recolector de basura, así que nada detie
 | `src/controls.rs` | Recorrido de los mandos, de 0 a 1 |
 | `src/audio.rs` | Tarjeta de sonido (WASAPI en Windows) |
 | `src/track.rs`, `src/waveform.rs` | Descodificación y forma de onda |
-| `src/library.rs`, `src/settings.rs` | Lista de canciones y preferencias |
+| `src/tonality.rs` | Detección del tono |
+| `src/library.rs`, `src/catalog.rs`, `src/lists.rs` | Biblioteca, lo que se recuerda de cada canción, y listas e historial |
+| `src/settings.rs` | Preferencias |
 | `src/ui/` | Interfaz. `keys.rs` contiene la tabla de atajos |
 
 Reglas que conviene mantener:
@@ -122,13 +134,15 @@ Reglas que conviene mantener:
 
 ## Pruebas
 
-`cargo test --release` carga pistas, las mezcla y mide el resultado: detección del BPM, sincronía, tono, bucles, saltos, puntos guardados, inversa, filtro, efectos, reparto del crossfader, cuatro platos a la vez, tempo, ecualizador, CUE, auriculares, limitador, grabación, ausencia de chasquidos y lectura de cada formato.
+`cargo test --release` carga pistas, las mezcla y mide el resultado: detección del BPM y de la tonalidad, sincronía, tono, biblioteca, listas, bucles, saltos, puntos guardados, inversa, filtro, efectos, reparto del crossfader, cuatro platos a la vez, tempo, ecualizador, CUE, auriculares, limitador, grabación, ausencia de chasquidos y lectura de cada formato.
 
 `cargo test --release -- --ignored --nocapture` mide cuánto procesador gasta el motor.
 
 ## Limitaciones conocidas
 
 - La detección del BPM se ha probado sobre todo con ritmos sintéticos. Con música real puede fallar en la mitad o el doble del BPM, o en el principio del compás: se corrige al pulsar el BPM del plato.
+- El tono detectado también se ha probado solo con música sintética. Cuando falla, suele dar un tono vecino. No se puede corregir a mano todavía.
+- Las sesiones de más de 20 minutos y las grabaciones no se analizan solas. Se analizan al cargarlas en un plato.
 - La sincronía junta los golpes, pero no los compases ni las frases.
 - Los WAV muestran el nombre del archivo, no sus etiquetas de título y artista.
 - Cada pista ocupa unos 10 MB de memoria por minuto mientras está cargada.

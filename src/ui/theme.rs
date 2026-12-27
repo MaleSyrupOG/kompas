@@ -1,5 +1,6 @@
 //! Colores y estilo general.
 
+use crate::tonality::Key;
 use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, Stroke, TextStyle};
 
 pub const BACKGROUND: Color32 = Color32::from_rgb(0x09, 0x0A, 0x0C);
@@ -27,6 +28,11 @@ pub const DECK: [Color32; 4] = [
 /// Un color por unidad de efectos.
 pub const UNIT: [Color32; 2] = [Color32::from_rgb(0x5B, 0xD8, 0x9C), Color32::from_rgb(0xF5, 0x86, 0x3D)];
 pub const LETTER: [&str; 4] = ["A", "B", "C", "D"];
+
+/// Color de un tono: los que combinan bien tienen colores vecinos.
+pub fn key_color(key: Key) -> Color32 {
+    egui::ecolor::Hsva::new((key.number() as f32 + 4.0) / 12.0 % 1.0, 0.62, 0.95, 1.0).into()
+}
 
 pub fn font(size: f32) -> FontId {
     FontId::new(size, FontFamily::Proportional)
