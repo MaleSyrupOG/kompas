@@ -92,7 +92,9 @@ impl App {
                 if ui.button("Dejar las cuatro partes como al principio").clicked() {
                     self.reset_parts(deck);
                 }
-                if ui.button("Borrar los stems guardados de esta canción").clicked()
+                let built_in = self.decks[deck].stems.as_ref().is_some_and(|stems| stems.built_in());
+                if !built_in
+                    && ui.button("Borrar los stems guardados de esta canción").clicked()
                     && let Some(path) = &self.decks[deck].path
                 {
                     self.shop.forget(path);
@@ -147,6 +149,7 @@ impl App {
     /// Una fila por parte: nombre, volumen, filtro y envío a efectos, cada uno con su luz.
     pub(super) fn part_rows(&mut self, ui: &mut egui::Ui, rect: Rect, deck: usize) {
         let height = rect.height() / PARTS as f32;
+        let stems = self.decks[deck].stems.clone();
         for part in 0..PARTS {
             let row = Rect::from_min_size(pos2(rect.left(), rect.top() + part as f32 * height), vec2(rect.width(), height));
             let row = row.with_max_y(row.bottom() - 1.0);
@@ -160,7 +163,9 @@ impl App {
             p.rect_filled(row, 1.0, if response.hovered() { LINE } else { RAISED });
             p.rect_filled(row.with_max_x(row.left() + 2.5), 0.0, if now.muted { DIM.gamma_multiply(0.5) } else { color });
             let ink = if now.muted { DIM.gamma_multiply(0.7) } else { TEXT };
-            p.text(pos2(row.left() + 7.0, row.center().y), Align2::LEFT_CENTER, NAMES[part], font(9.5), ink);
+            // Los nombres que trae un archivo pueden no caber.
+            let title = stems.as_ref().map_or(NAMES[part], |s| s.name(part)).chars().take(9).collect::<String>();
+            p.text(pos2(row.left() + 7.0, row.center().y), Align2::LEFT_CENTER, title, font(9.5), ink);
             let key = self.key_of(Action::MutePart(part));
             let response = response.on_hover_text(format!("Callarla o devolverla{key}. Clic derecho o Mayús: dejarla sola"));
             if response.secondary_clicked() || (response.clicked() && ui.input(|i| i.modifiers.shift)) {

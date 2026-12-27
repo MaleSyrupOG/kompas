@@ -5,7 +5,7 @@ use std::{fs::File, path::Path, sync::Arc};
 use symphonia::core::{
     codecs::audio::{AudioDecoder, AudioDecoderOptions},
     errors::Error,
-    formats::{FormatOptions, FormatReader, TrackType, probe::Hint},
+    formats::{FormatOptions, FormatReader, Track as Source, TrackType, probe::Hint},
     io::MediaSourceStream,
     meta::{MetadataOptions, MetadataRevision, StandardTag, StandardVisualKey},
 };
@@ -53,11 +53,18 @@ impl Track {
         }
         samples.shrink_to_fit();
 
-        let file_name = path.file_stem().unwrap_or_default().to_string_lossy();
-        let mut track = Self::from_samples(&decoder.title.unwrap_or(file_name.into()), samples, decoder.sample_rate);
+        let mut track = Self::from_samples(&decoder.title.unwrap_or(plain_name(path)), samples, decoder.sample_rate);
         track.artist = decoder.artist.unwrap_or_default();
         Ok(Arc::new(track))
     }
+}
+
+/// Nombre de un archivo sin su extensión, que puede ser doble: `.stem.mp4`.
+pub fn plain_name(path: &Path) -> String {
+    let name = path.file_stem().unwrap_or_default().to_string_lossy();
+    let cut = name.len().saturating_sub(".stem".len());
+    let double = name.get(cut..).is_some_and(|end| end.eq_ignore_ascii_case(".stem"));
+    if double && cut > 0 { name[..cut].into() } else { name.into() }
 }
 
 /// Lee un archivo de audio poco a poco.
@@ -77,11 +84,21 @@ pub struct Decoder {
 
 impl Decoder {
     pub fn open(path: &Path) -> Result<Self, String> {
+        Self::choose(path, |format| format.default_track(TrackType::Audio))
+    }
+
+    /// Abre la pista de audio número `part` de un archivo con varias.
+    pub fn open_part(path: &Path, part: usize) -> Result<Self, String> {
+        let audio = |t: &&Source| t.codec_params.as_ref().is_some_and(|p| p.audio().is_some());
+        Self::choose(path, |format| format.tracks().iter().filter(audio).nth(part))
+    }
+
+    fn choose(path: &Path, pick: impl Fn(&dyn FormatReader) -> Option<&Source>) -> Result<Self, String> {
         let mut format = probe(path)?;
         let mut tags = Info::default();
         each_revision(format.as_mut(), |rev| read_tags(rev, &mut tags));
 
-        let source = format.default_track(TrackType::Audio).ok_or("El archivo no tiene audio")?;
+        let source = pick(format.as_ref()).ok_or("El archivo no tiene audio")?;
         let params = source
             .codec_params
             .as_ref()

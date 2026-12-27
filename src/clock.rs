@@ -69,7 +69,7 @@ impl Timeline {
         let turn = self.turn.load(Ordering::Acquire);
         let moment = Moment { beat: self.beat.get(), at: self.at.get(), pace: self.pace.get() };
         std::sync::atomic::fence(Ordering::Acquire);
-        (turn > 0 && turn % 2 == 0 && self.turn.load(Ordering::Relaxed) == turn).then_some(moment)
+        (turn > 0 && turn.is_multiple_of(2) && self.turn.load(Ordering::Relaxed) == turn).then_some(moment)
     }
 }
 

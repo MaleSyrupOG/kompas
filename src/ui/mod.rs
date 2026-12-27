@@ -48,7 +48,7 @@ use crate::{
     sets::{Cell, Shelf},
     settings::Settings,
     stems::{PARTS, Stems, shop::{self, Shop}},
-    track::{EXTENSIONS, Track},
+    track::{EXTENSIONS, Track, plain_name},
 };
 use keys::Holder;
 use wave::View;
@@ -463,7 +463,7 @@ impl App {
         }
         let d = &mut self.decks[deck];
         d.request += 1;
-        d.loading = Some(path.file_stem().unwrap_or_default().to_string_lossy().into_owned());
+        d.loading = Some(plain_name(&path));
         self.library.load_track(deck, d.request, path);
     }
 

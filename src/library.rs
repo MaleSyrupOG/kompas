@@ -22,7 +22,7 @@ use crate::{
     settings::Favorite,
     smart::{Around, Rules, fold},
     tonality::{self, Key},
-    track::{EXTENSIONS, Track},
+    track::{EXTENSIONS, Track, plain_name},
 };
 
 const MAX_ENTRIES: usize = 50_000;
@@ -192,7 +192,7 @@ fn tree(files: &[File]) -> Vec<String> {
 
 /// Nombre del archivo sin la extensión.
 pub fn stem(path: &Path) -> String {
-    path.file_stem().unwrap_or_default().to_string_lossy().into_owned()
+    plain_name(path)
 }
 
 fn summarize(track: &Track, grid: Option<&Grid>, key: Option<Key>) -> Study {

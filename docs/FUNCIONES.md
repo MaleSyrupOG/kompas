@@ -31,7 +31,7 @@ Estados: **hecho**, **en parte**, **pendiente** y **fuera por ahora**.
 | Separar sin preparar la canción antes | En parte | Se separa entera en segundo plano, y mientras tanto suena sin separar. Solo la primera vez |
 | Volumen, filtro y efectos por stem | Hecho | También silencio y solo. La suma de las cuatro partes es exactamente la canción original |
 | Cuatro ondas en pantalla | Hecho | |
-| Abrir archivos .stem.mp4 | Pendiente | |
+| Abrir archivos .stem.mp4 | Hecho | Con los nombres de sus partes. Probado con archivos propios. No aplica el compresor ni el limitador que pueden llevar descritos |
 
 ## Efectos
 
@@ -82,7 +82,7 @@ Estados: **hecho**, **en parte**, **pendiente** y **fuera por ahora**.
 | --- | --- | --- |
 | Detección automática de la rejilla | Hecho | |
 | Edición manual de la rejilla | Hecho | |
-| MIDI Clock | Pendiente | |
+| MIDI Clock | Hecho | Manda el tempo o sigue el de otro. Probado con señales simuladas, sin un aparato de verdad |
 | Ableton Link | Pendiente | Su licencia es GPL o de pago: hay que decidir antes |
 
 ## Hardware
@@ -100,14 +100,14 @@ Estados: **hecho**, **en parte**, **pendiente** y **fuera por ahora**.
 | --- | --- | --- |
 | MP3, WAV, AIFF, FLAC, OGG Vorbis y AAC sin protección | Hecho | |
 | CD de audio | Pendiente | |
-| WASAPI | Hecho | |
-| ASIO | Pendiente | |
+| WASAPI | Hecho | Modos normal, rápido y exclusivo. Los dos últimos están sin probar en un Windows de verdad |
+| ASIO | Fuera por ahora | Obliga a firmar un acuerdo con Steinberg o a publicar Kompas con licencia GPL: hay que decidir antes. El modo exclusivo cubre lo mismo en la mayoría de tarjetas |
 
 ## Orden de las entregas
 
 1. **BPM, rejilla, sincronía y tono.** Hecha.
 2. **Bucles, saltos, puntos guardados, flux, inversa, KEY y la disposición de la captura.** Hecha.
 3. **Efectos, filtros, maximizador y grabación.** Hecho.
-4. **Biblioteca con listas, tonalidad, escucha previa y atajos a medida.** Hecha, salvo las listas inteligentes.
-5. **Stems, secuenciador y platos de remezcla.** Hechos, salvo abrir archivos .stem.mp4 y grabar secuencias de remezcla.
-6. **Lo demás**, que es lo siguiente. Hechos los modelos de ecualizador y de filtro, los efectos, las cuatro unidades, la grabadora de bucles, la entrada en directo, la mesa externa, las listas inteligentes, los colores de onda y las disposiciones. Faltan: ASIO, CD de audio y MIDI Clock. Es el orden que aceptó Aleix el 27 de diciembre de 2026.
+4. **Biblioteca con listas, tonalidad, escucha previa y atajos a medida.** Hecha.
+5. **Stems, secuenciador y platos de remezcla.** Hechos, salvo grabar secuencias de remezcla.
+6. **Lo demás**, que es lo siguiente. Hechos los modelos de ecualizador y de filtro, los efectos, las cuatro unidades, la grabadora de bucles, la entrada en directo, la mesa externa, las listas inteligentes, los colores de onda, las disposiciones, MIDI Clock y los modos de la tarjeta de sonido. Faltan: CD de audio, grabar secuencias de remezcla y más efectos. Es el orden que aceptó Aleix el 27 de diciembre de 2026.
