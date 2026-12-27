@@ -128,7 +128,7 @@ fn path() -> Option<PathBuf> {
 
 fn read_kinds(kinds: &mut [Kind; SLOTS], text: &str) {
     for (slot, name) in kinds.iter_mut().zip(text.split(',')) {
-        if let Some(kind) = Kind::ALL.into_iter().find(|k| k.name() == name) {
+        if let Some(kind) = Kind::all().find(|k| k.name() == name) {
             *slot = kind;
         }
     }
