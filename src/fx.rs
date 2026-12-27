@@ -697,6 +697,16 @@ impl Unit {
     /// Añade el efecto a `sound`. `audible` dice si el plato suena. Devuelve si la
     /// unidad tiene algo que añadir, aunque el plato esté parado.
     pub fn process(&mut self, sound: &mut [Frame], beat: Beat, audible: bool) -> bool {
+        self.add(sound, None, beat, audible)
+    }
+
+    /// Lo mismo, pero el efecto sale de `sent` y se oye en `sound`. También se queda en
+    /// `sent`, para que la siguiente unidad lo reciba.
+    pub fn process_apart(&mut self, sent: &mut [Frame], sound: &mut [Frame], beat: Beat, audible: bool) -> bool {
+        self.add(sent, Some(sound), beat, audible)
+    }
+
+    fn add(&mut self, sound: &mut [Frame], mut other: Option<&mut [Frame]>, beat: Beat, audible: bool) -> bool {
         let wanted = audible && self.assigned() && self.slots.iter().any(Slot::wanted);
         if !wanted && !self.running {
             // Roll necesita saber qué acaba de sonar aunque esté apagado.
@@ -721,12 +731,15 @@ impl Unit {
             slot.process(inside, beat);
         }
         let mut heard = 0.0f32;
-        for ((x, wet), dry) in sound.iter_mut().zip(inside.iter()).zip(dry.iter()) {
+        for (n, ((x, wet), dry)) in sound.iter_mut().zip(inside.iter()).zip(dry.iter()).enumerate() {
             let mix = self.mix.next();
             for c in 0..2 {
                 let added = wet[c] - dry[c];
                 heard = heard.max(added.abs());
                 x[c] += added * mix;
+                if let Some(other) = &mut other {
+                    other[n][c] += added * mix;
+                }
             }
         }
         self.quiet = if wanted || heard > INAUDIBLE { 0 } else { self.quiet + sound.len() as u32 };
@@ -746,6 +759,8 @@ impl Unit {
 pub struct Channel {
     slot: Slot,
     filter: Sweep,
+    /// El mismo filtro para lo que va a los efectos por su lado.
+    sent: Sweep,
     kind: Option<Kind>,
     /// De -1 a 1.
     amount: f32,
@@ -759,6 +774,7 @@ impl Channel {
         Self {
             slot: Slot::new(rate),
             filter: Sweep::new(rate),
+            sent: Sweep::new(rate),
             kind: None,
             amount: 0.0,
             on: false,
@@ -804,6 +820,17 @@ impl Channel {
                 self.slot.on.target = 0.0;
             }
         }
+    }
+
+    /// Pasa por el mismo filtro lo que va a los efectos por su lado. Se llama antes que
+    /// [`Self::process`].
+    pub fn follow(&mut self, sent: &mut [Frame], apart: bool) {
+        if !apart {
+            self.sent = self.filter;
+            return;
+        }
+        (self.sent.amount.target, self.sent.on.target) = (self.filter.amount.target, self.filter.on.target);
+        sent.iter_mut().for_each(|x| *x = self.sent.process(*x));
     }
 
     /// Devuelve si hay algo que oír, aunque el plato esté parado.

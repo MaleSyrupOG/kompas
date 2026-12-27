@@ -15,6 +15,7 @@ Mezclador de DJ de escritorio para Windows 11, nativo y ligero, con hasta cuatro
 - El tono se conserva al cambiar el tempo, y se puede subir o bajar hasta 12 semitonos.
 - Formas de onda coloreadas por frecuencia: dentro de cada plato, o juntas una sobre otra para comparar los golpes.
 - Por canal: ganancia, que puede igualar sola el volumen de todas las pistas, filtro de un mando, ecualizador de tres bandas que puede eliminarlas del todo, volumen, medidor y lado del crossfader.
+- Stems: separa cualquier canción en batería, bajo, voz y lo demás, sin conexión y sin preparar nada antes. Cada parte tiene su onda, volumen, filtro y envío a efectos, y se puede callar o dejar sola.
 - Dos unidades de efectos que se asignan a cada canal, con 13 efectos al compás de la mezcla. Cada unidad lleva tres efectos a la vez, o uno con tres mandos.
 - Cada unidad puede ser también una batería de 16 pasos, a tiempo con la mezcla, con seis kits propios. DUCK baja la pista en cada golpe.
 - El filtro de cada canal puede llevar un efecto detrás del mismo mando: Reverb, Delay, Noise, Gater, Flanger, Phaser o Lo-Fi.
@@ -69,6 +70,15 @@ Los auriculares Bluetooth llegan con retraso, así que para comparar golpes conv
 - Pulsa una estrella para valorar, y la misma para quitar la valoración. El botón derecho muestra lo demás.
 - La marca verde señala lo que ya ha sonado hoy más de 30 segundos.
 
+## Stems
+
+1. Carga una canción y pulsa STEMS en su plato (tecla Ins). Mientras se separa puedes seguir mezclando, también esa canción. En el botón se ve por dónde va, y si lo pulsas otra vez, lo deja.
+2. Al terminar, la onda se divide en cuatro: batería, bajo, otros y voz. STEMS las muestra u oculta. Con las ondas ocultas, una luz en el botón avisa de que hay stems, y es roja si alguno está cambiado.
+3. Pulsa el nombre de una parte para callarla, o el botón derecho para dejarla sola. Los tres mandos de cada una son el volumen, el filtro y cuánto pasa a los efectos del plato, y su luz los enciende o los apaga.
+4. El botón derecho sobre STEMS deja las cuatro partes como al principio o borra los stems guardados de esa canción.
+
+Cada canción se separa una sola vez. El resultado se guarda en `%LOCALAPPDATA%\kompas\stems` y aparece solo la próxima vez que la cargas. Para tener varias preparadas, haz clic con el botón derecho sobre ellas en la lista y elige "Separar sus stems". Las canciones de más de 20 minutos no se separan.
+
 ## Batería
 
 1. Pulsa el número de una unidad, arriba a la izquierda o a la derecha, y elige "Batería".
@@ -103,6 +113,8 @@ Estas son las teclas de fábrica. Para cambiar una, abre la ventana con F12, haz
 | La tecla a la derecha del punto | FLX |
 | Retroceso | REV mientras se mantiene |
 | N | SNAP: fijar puntos y bucles en el golpe más cercano |
+| Ins | Separar los stems del plato activo, y luego mostrarlos u ocultarlos |
+| Inicio, RePág, Fin, AvPág | Callar la batería, el bajo, los otros o la voz (con Mayús, dejarla sola) |
 | D, F, G | Quitar graves, medios o agudos |
 | V, B | Bajar o subir el volumen del canal |
 | H | Escuchar el canal en los auriculares |
@@ -134,6 +146,9 @@ Se compila a código nativo y no tiene recolector de basura, así que nada detie
 | `src/engine.rs` | Motor de mezcla. Recibe órdenes (`Command`) y publica su estado (`Shared`) |
 | `src/dsp.rs` | Ecualizador, filtro, lectura a velocidad variable, limitador y maximizador |
 | `src/fx.rs` | Efectos, sus dos unidades y los de canal |
+| `src/stems.rs`, `src/parts.rs` | Las cuatro partes de una canción y sus mandos |
+| `src/stems/` | Separación: la red neuronal, el taller que trabaja en segundo plano y el guardado en FLAC |
+| `modelo/` | Lo que ha aprendido la red, de dónde sale y su licencia |
 | `src/recorder.rs` | Grabación de la mezcla |
 | `src/stretch.rs`, `vendor/signalsmith/` | Cambio de tempo sin cambio de tono |
 | `src/analysis.rs`, `src/grid.rs` | Detección del BPM y rejilla de tiempos |
@@ -159,12 +174,11 @@ Reglas que conviene mantener:
 
 - **Más efectos:** una variante nueva de `fx::Kind`.
 - **Más platos:** la constante `DECKS` dimensiona el motor; la interfaz necesita sitio para dibujarlos.
-- **Stems:** `Track` pasaría a tener varias pistas de muestras que suenan en paralelo.
 - **Controladoras MIDI:** traducir cada mensaje a un `Command` con las curvas de `controls.rs`.
 
 ## Pruebas
 
-`cargo test --release` carga pistas, las mezcla y mide el resultado: detección del BPM y de la tonalidad, sincronía, tono, biblioteca, listas, bucles, saltos, puntos guardados, inversa, filtro, efectos, batería, reparto del crossfader, cuatro platos a la vez, tempo, ecualizador, CUE, auriculares, dos dispositivos con relojes distintos, escucha previa, atajos cambiados, limitador, grabación, ausencia de chasquidos y lectura de cada formato.
+`cargo test --release` carga pistas, las mezcla y mide el resultado: detección del BPM y de la tonalidad, sincronía, tono, biblioteca, listas, bucles, saltos, puntos guardados, inversa, filtro, efectos, stems, batería, reparto del crossfader, cuatro platos a la vez, tempo, ecualizador, CUE, auriculares, dos dispositivos con relojes distintos, escucha previa, atajos cambiados, limitador, grabación, ausencia de chasquidos y lectura de cada formato.
 
 `cargo test --release -- --ignored --nocapture` mide cuánto procesador gasta el motor.
 
@@ -177,6 +191,8 @@ Reglas que conviene mantener:
 - La sincronía junta los golpes, pero no los compases ni las frases.
 - Los WAV muestran el nombre del archivo, no sus etiquetas de título y artista.
 - Cada pista ocupa unos 10 MB de memoria por minuto mientras está cargada.
+- Con stems, unos 40 MB por minuto. El plato los lee por separado solo si has tocado alguna parte.
+- Al separar una canción, Kompas usa la mitad de los núcleos del procesador, con prioridad baja.
 - No abre archivos con protección anticopia ni música de servicios de streaming.
 
 ## Licencias

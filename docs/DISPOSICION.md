@@ -74,7 +74,8 @@ La captura no muestra el crossfader. En Kompas va debajo de los canales, con el 
 | Tamaño de bucle con flechas | Pulsar el número empieza o termina el bucle | 0.3 |
 | Tempo, en el borde derecho | | 0.3 |
 | Fila avanzada | Ocho puntos guardados, IN, OUT y saltos por golpes. No sale en la captura | 0.3 |
-| Stems: DRUMS, BASS, OTHER, VOCALS | Volumen, filtro y efectos por parte, con cuatro ondas | pendiente |
+| STEMS, junto a SYNC y MASTER | Separar la canción, y mostrar u ocultar las cuatro partes. No sale en la captura | 0.9 |
+| BATERÍA, BAJO, OTROS y VOZ, a la izquierda de sus cuatro ondas | Pulsar el nombre la calla. Volumen, filtro y envío a efectos, cada uno con su luz | 0.9 |
 
 ## Biblioteca
 

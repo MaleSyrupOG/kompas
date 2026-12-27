@@ -10,7 +10,7 @@ use crate::{
     grid::Grid,
     notes::{Hotcue, SLOTS},
     track::Track,
-    waveform::{BIN, Column},
+    waveform::{BIN, Column, Waveform},
 };
 
 /// Graves cálidos, medios dorados y agudos casi blancos.
@@ -74,14 +74,20 @@ fn marks(painter: &Painter, rect: Rect, deck: usize, view: &View, x_of: impl Fn(
     }
 }
 
+/// Una de las ondas que se dibujan una sobre otra, con su volumen.
+pub type Lane<'a> = (&'a Waveform, f32);
+
 /// Vista ampliada que se desplaza bajo un cabezal fijo. Está escalada por el
-/// tempo: un segundo de escucha mide lo mismo en todos los platos.
+/// tempo: un segundo de escucha mide lo mismo en todos los platos. Con `lanes`, en vez
+/// de la canción entera dibuja sus partes, una por fila.
 /// Devuelve la nueva posición si se arrastra.
+#[allow(clippy::too_many_arguments)]
 pub fn scrolling(
     ui: &mut Ui,
     rect: Rect,
     deck: usize,
     track: Option<&Track>,
+    lanes: &[Lane],
     grid: Option<&Grid>,
     view: &View,
     seconds: f32,
@@ -102,13 +108,23 @@ pub fn scrolling(
         let half = rect.width() as f64 / 2.0 * frames_per_px;
         let first = ((view.position - half) / span).floor().max(0.0) as usize;
         let last = ((view.position + half) / span).ceil().max(0.0) as usize;
+        let whole = [(&track.waveform, 1.0)];
+        let lanes = if lanes.is_empty() { &whole } else { lanes };
+        let height = rect.height() / lanes.len() as f32;
         let mut mesh = Mesh::default();
-        for (i, columns) in
-            track.waveform.detail.chunks(group).enumerate().take(last + 1).skip(first)
-        {
-            let c = columns.iter().fold(Column::default(), |a, b| a.max(*b));
-            let x = [x_of(i as f64 * span), x_of((i + 1) as f64 * span)];
-            bar(&mut mesh, rect, x, c.peak as f32 / 255.0 * 0.94, tint(c).into());
+        for (row, (waveform, volume)) in lanes.iter().enumerate() {
+            let min = pos2(rect.left(), rect.top() + row as f32 * height);
+            let lane = Rect::from_min_size(min, vec2(rect.width(), height));
+            // Lo que no suena se queda en una sombra, para ver qué se está quitando.
+            let (scale, light) = if *volume > 0.0 { (volume.sqrt(), 1.0) } else { (1.0, 0.16) };
+            for (i, columns) in waveform.detail.chunks(group).enumerate().take(last + 1).skip(first) {
+                let c = columns.iter().fold(Column::default(), |a, b| a.max(*b));
+                let x = [x_of(i as f64 * span), x_of((i + 1) as f64 * span)];
+                bar(&mut mesh, lane, x, c.peak as f32 / 255.0 * 0.94 * scale, (tint(c) * light).to_opaque().into());
+            }
+            if row > 0 {
+                painter.hline(rect.x_range(), min.y, Stroke::new(1.0, LINE));
+            }
         }
         painter.add(Shape::mesh(mesh));
         if let Some(grid) = grid {
