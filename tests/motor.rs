@@ -1176,6 +1176,26 @@ fn rendimiento() {
     let started = Instant::now();
     rig.render(15.0);
     println!("Y con los stems sueltos: {:.2} % de un núcleo", started.elapsed().as_secs_f64() / 15.0 * 100.0);
+    // Cuatro platos de remezcla con todas sus columnas sonando, y a otro tempo.
+    for deck in 0..DECKS {
+        rig.remote.send(Command::Remix { deck, grid: remix_grid(126.0) });
+        rig.remote.send(Command::Fire { deck, column: 0, shot: looped(0, &track, 120.0) });
+    }
+    rig.render(0.1);
+    for deck in 0..DECKS {
+        for column in 0..remix::COLUMNS {
+            rig.remote.send(Command::Fire { deck, column, shot: looped(1, &track, 120.0) });
+        }
+    }
+    let started = Instant::now();
+    let mut worst = 0.0f64;
+    for _ in 0..1500 {
+        let block = Instant::now();
+        rig.render(0.01);
+        worst = worst.max(block.elapsed().as_secs_f64() / 0.01 * 100.0);
+    }
+    let used = started.elapsed().as_secs_f64() / 15.0 * 100.0;
+    println!("Dieciséis columnas de remezcla: {used:.2} % de un núcleo; peor bloque, {worst:.0} %");
 }
 
 #[test]

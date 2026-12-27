@@ -23,6 +23,7 @@ use crate::{
     controls,
     engine::{Command, DECKS},
     grid::Grid,
+    lists::safe,
     loudness,
     remix::{CELLS, COLUMNS, RATE, Shot},
     stems::NAMES,
@@ -171,7 +172,10 @@ impl App {
         if new.trim() == old || new.trim().is_empty() {
             return;
         }
-        let Some(new) = self.sets.free(new, &self.sets_in_use(DECKS)) else { return };
+        // Cambiar solo mayúsculas no choca con nadie.
+        let same = new.trim().to_lowercase() == old.to_lowercase();
+        let free = if same { Some(safe(new)) } else { self.sets.free(new, &self.sets_in_use(DECKS)) };
+        let Some(new) = free else { return };
         self.sets.rename(old.into(), new.clone());
         if let Some(slots) = place.and_then(|d| self.decks[d].remix.as_mut()) {
             slots.set.name = new;
