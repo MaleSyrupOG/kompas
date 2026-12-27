@@ -31,6 +31,8 @@ Mezclador de DJ de escritorio para Windows 11, nativo y ligero, con hasta cuatro
 - Tono de cada canción detectado y escrito del 1 al 12 con m (menor) o d (mayor). Combinan bien el mismo número y los vecinos, que además tienen colores parecidos.
 - Favoritos: hasta doce accesos directos a listas y carpetas, encima de las canciones.
 - Todos los atajos de teclado se pueden cambiar.
+- Listas inteligentes, que se llenan solas con las canciones que cumplen unas condiciones: BPM, tono, género, valoración, cuándo sonaron por última vez…
+- Pantalla a tu gusto: dos o cuatro platos, mesa a la vista u oculta, biblioteca grande, cuatro colores de onda y disposiciones guardadas con nombre.
 - Listas propias, historial de lo que ha sonado cada día y acceso a las grabaciones. Las canciones se arrastran a un plato o a una lista.
 
 La comparación completa con Traktor Pro 4 está en [docs/FUNCIONES.md](docs/FUNCIONES.md), y la disposición de la pantalla, en [docs/DISPOSICION.md](docs/DISPOSICION.md).
@@ -66,13 +68,30 @@ Los auriculares Bluetooth llegan con retraso, así que para comparar golpes conv
 
 ## Biblioteca
 
-- A la izquierda están las carpetas, tus listas, las grabaciones y el historial. El + crea una lista; doble clic en su nombre la renombra.
+- A la izquierda están las carpetas, tus listas, las grabaciones y el historial. El + crea una lista, corriente o inteligente. Doble clic en el nombre de una corriente lo cambia.
 - Arrastra una canción a un plato para cargarla, o al nombre de una lista para guardarla en ella. Dentro de una lista, arrastrar cambia el orden.
 - Para oír una canción sin cargarla, señálala y pulsa los cascos, o elígela con las flechas y pulsa Ñ. Abajo a la izquierda aparece su onda: pulsa en ella para ir a otro punto.
+- Una lista inteligente se llena sola con las canciones de tu carpeta que cumplen sus condiciones, por ejemplo BPM entre 120 y 128, género que contiene "house" y que no haya sonado en los últimos 30 días. Se pueden pedir todas las condiciones o solo alguna. Doble clic en su nombre las cambia, y con el botón derecho se copia a una lista corriente.
+- Tab encoge los platos y deja el resto de la pantalla para la biblioteca. Otra vez Tab lo devuelve a su sitio.
 - Arrastra una lista o una carpeta a la barra de encima de las canciones para tenerla en favoritos. Ahí se pueden ordenar arrastrando, y soltar canciones sobre una lista. Se quitan con el botón derecho.
 - Pulsa el título de una columna para ordenar, otra vez para invertir el orden y una tercera para volver al original.
 - Pulsa una estrella para valorar, y la misma para quitar la valoración. El botón derecho muestra lo demás.
 - La marca verde señala lo que ya ha sonado hoy más de 30 segundos.
+
+## Pantalla
+
+El menú de arriba a la derecha ("2 platos" o "4 platos") reúne todo lo que se puede elegir:
+
+- **Platos**: dos o cuatro.
+- **Ondas**: dentro de cada plato, o juntas arriba para comparar los golpes.
+- **Efectos**: ocultos, dos unidades o cuatro.
+- **Mesa**: en el centro u oculta. Sin ella los platos son más anchos, que viene bien con una mesa externa. El teclado sigue manejando volúmenes, ecualizador y crossfader.
+- **Biblioteca**: normal, o grande con los platos pequeños. Es lo mismo que hace Tab.
+- **Color de onda**: Brasa, Hielo, Espectro o Gris. En todos, el color dice si mandan los graves, los medios o los agudos.
+
+La línea que separa los platos de la biblioteca se arrastra para repartir el alto. Doble clic la devuelve a su sitio.
+
+Para guardar una disposición, escribe un nombre al final del menú y pulsa "Guardar esta disposición". Caben ocho, y se vuelve a cada una con un clic.
 
 ## Stems
 
@@ -193,6 +212,7 @@ Estas son las teclas de fábrica. Para cambiar una, abre la ventana con F12, haz
 | Ñ | Escuchar la canción elegida en los auriculares, o parar |
 | La tecla a la derecha de la Ñ | Adelantar la escucha 15 segundos (con Mayús, atrás) |
 | Ctrl+R | Grabar la mezcla o terminar la grabación |
+| Tab | Biblioteca grande, con los platos pequeños |
 | Ctrl+F | Buscar en la lista (Esc para salir) |
 | F5, F6, F7 | Encender o apagar los efectos de la unidad 1. Si es una batería: reproducir, sonido siguiente y DUCK |
 | F8, F9, F10 | Lo mismo en la unidad 2 |
@@ -237,7 +257,7 @@ Se compila a código nativo y no tiene recolector de basura, así que nada detie
 | `src/preview.rs` | Escucha previa |
 | `src/track.rs`, `src/waveform.rs` | Descodificación y forma de onda |
 | `src/tonality.rs` | Detección del tono |
-| `src/library.rs`, `src/catalog.rs`, `src/lists.rs` | Biblioteca, lo que se recuerda de cada canción, y listas e historial |
+| `src/library.rs`, `src/catalog.rs`, `src/lists.rs`, `src/smart.rs` | Biblioteca, lo que se recuerda de cada canción, listas e historial, y condiciones de las listas inteligentes |
 | `src/settings.rs` | Preferencias |
 | `src/ui/` | Interfaz. `keys.rs` contiene los atajos de fábrica y sus cambios |
 
@@ -255,7 +275,7 @@ Reglas que conviene mantener:
 
 ## Pruebas
 
-`cargo test --release` carga pistas, las mezcla y mide el resultado: detección del BPM y de la tonalidad, sincronía, tono, biblioteca, listas, bucles, saltos, puntos guardados, inversa, filtro, efectos, stems, platos de remezcla, batería, reparto del crossfader, cuatro platos a la vez, tempo, ecualizador, CUE, auriculares, dos dispositivos con relojes distintos, escucha previa, grabadora de bucles, entrada en directo, mesa externa, atajos cambiados, limitador, grabación, ausencia de chasquidos y lectura de cada formato.
+`cargo test --release` carga pistas, las mezcla y mide el resultado: detección del BPM y de la tonalidad, sincronía, tono, biblioteca, listas corrientes e inteligentes, bucles, saltos, puntos guardados, inversa, filtro, efectos, stems, platos de remezcla, batería, reparto del crossfader, cuatro platos a la vez, tempo, ecualizador, CUE, auriculares, dos dispositivos con relojes distintos, escucha previa, grabadora de bucles, entrada en directo, mesa externa, atajos cambiados, limitador, grabación, ausencia de chasquidos y lectura de cada formato.
 
 `cargo test --release -- --ignored --nocapture` mide cuánto procesador gasta el motor.
 

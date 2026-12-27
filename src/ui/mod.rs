@@ -13,6 +13,7 @@ mod live;
 mod looper;
 mod mixer;
 mod remix;
+mod screen;
 mod smart;
 mod stems;
 mod theme;
@@ -224,6 +225,8 @@ pub struct App {
     swapped: Option<(keys::Action, keys::Action)>,
     help_open: bool,
     grid_open: bool,
+    /// Nombre que se está escribiendo para guardar la disposición.
+    layout_name: String,
     /// Lista inteligente cuyas condiciones se están cambiando.
     smart: Option<usize>,
     /// Plato de la ventana de la rejilla.
@@ -280,6 +283,7 @@ impl App {
             swapped: None,
             help_open: false,
             grid_open: false,
+            layout_name: String::new(),
             smart: None,
             grid_deck: 0,
             elapsed: false,
@@ -312,7 +316,7 @@ impl App {
         let files: Vec<PathBuf> =
             std::env::args_os().skip(1).map(PathBuf::from).filter(|p| is_audio(p)).collect();
         if files.len() > 2 {
-            app.settings.four_decks = true;
+            app.settings.layout.four_decks = true;
         }
         for (deck, path) in files.into_iter().take(DECKS).enumerate() {
             app.load(deck, path);
@@ -321,7 +325,7 @@ impl App {
     }
 
     fn visible_decks(&self) -> &'static [usize] {
-        if self.settings.four_decks { &[0, 1, 2, 3] } else { &[0, 1] }
+        if self.settings.layout.four_decks { &[0, 1, 2, 3] } else { &[0, 1] }
     }
 
     fn playing(&self, deck: usize) -> bool {
@@ -536,17 +540,6 @@ impl App {
     }
 
     /// Cuatro platos o dos, y ondas juntas o cada una en su plato.
-    fn set_layout(&mut self, (four, together): (bool, bool)) {
-        if !four && (self.playing(2) || self.playing(3)) {
-            self.say("Para los platos C y D antes de pasar a dos platos.");
-            return;
-        }
-        self.settings.four_decks = four;
-        self.settings.waves_together = together;
-        self.focus %= self.visible_decks().len();
-        self.settings.save();
-    }
-
     fn toggle_play(&mut self, deck: usize) {
         let state = &self.remote.shared.decks[deck];
         // Con CUE mantenido, PLAY deja la pista sonando en vez de pararla.
@@ -808,6 +801,7 @@ impl App {
         let state = &self.remote.shared.decks[deck];
         let known = |v: f64| Some(v).filter(|v| *v >= 0.0);
         View {
+            look: self.settings.look,
             position: self.decks[deck].position,
             tempo: self.decks[deck].ratio,
             cue: state.cue.get(),
@@ -988,6 +982,9 @@ fn waker(ctx: &egui::Context) -> impl Fn() + Send + 'static {
     move || ctx.request_repaint()
 }
 
+/// Separación entre las zonas de la pantalla.
+const GAP: f32 = 3.0;
+
 /// Dibuja dentro de un rectángulo exacto.
 fn inside<R>(ui: &mut egui::Ui, rect: Rect, id: &str, f: impl FnOnce(&mut egui::Ui) -> R) -> R {
     ui.scope_builder(UiBuilder::new().max_rect(rect).id_salt(id), f).inner
@@ -1018,7 +1015,7 @@ impl eframe::App for App {
         // Las ondas van dentro de cada plato o, si se prefiere, juntas una sobre
         // otra para comparar los golpes a la vista.
         let mut y = top.bottom() + 4.0;
-        let together = self.settings.waves_together;
+        let together = self.settings.layout.waves_together;
         if together {
             let height = (area.height() * if four { 0.06 } else { 0.1 }).clamp(36.0, 96.0);
             let order: &[usize] = if four { &[2, 0, 1, 3] } else { &[0, 1] };
@@ -1038,21 +1035,19 @@ impl eframe::App for App {
 
         // Platos a los lados y mesa en el centro.
         let free = area.bottom() - y;
-        let height = match (four, together) {
-            (true, false) => (free * 0.68).clamp(516.0, 780.0),
-            (true, true) => 492.0,
-            (false, false) => (free * 0.5).clamp(356.0, 480.0),
-            (false, true) => 340.0,
-        };
-        const GAP: f32 = 3.0;
+        let layout = self.settings.layout;
+        let height = self.decks_height(free);
         // Con cuatro unidades hay otra fila, y sale del sitio de la lista.
-        let rows = if self.settings.show_fx { self.visible_units() / 2 } else { 0 };
+        let rows = if layout.show_fx && !layout.big_library { self.visible_units() / 2 } else { 0 };
         let fx_row = fx::HEIGHT + GAP;
         let main = row(y, height + rows.saturating_sub(1) as f32 * fx_row);
-        let mixer_width = (area.width() * 0.17).clamp(214.0, 280.0).round();
-        let mixer = Rect::from_center_size(main.center(), vec2(mixer_width, main.height()));
-        self.mixer(ui, mixer);
-        let side_width = (main.width() - mixer_width) / 2.0 - GAP;
+        let mut middle = GAP;
+        if layout.mixer && !layout.big_library {
+            let width = (area.width() * 0.17).clamp(214.0, 280.0).round();
+            self.mixer(ui, Rect::from_center_size(main.center(), vec2(width, main.height())));
+            middle = width + GAP * 2.0;
+        }
+        let side_width = (main.width() - middle) / 2.0;
         // Las unidades de efectos van a la altura del panel central.
         for unit in 0..rows * 2 {
             let x = if unit % 2 == 0 { main.left() } else { main.right() - side_width };
@@ -1078,11 +1073,17 @@ impl eframe::App for App {
             let x = if deck % 2 == 0 { main.left() } else { main.right() - side_width };
             let y = main.top() + top + (deck / 2) as f32 * (deck_height + GAP);
             let rect = Rect::from_min_size(pos2(x, y), vec2(side_width, deck_height));
-            self.deck(ui, rect, *deck);
+            if layout.big_library {
+                self.small_deck(ui, rect, *deck);
+            } else {
+                self.deck(ui, rect, *deck);
+            }
         }
 
         let browser = Rect::from_min_max(pos2(area.left(), main.bottom() + GAP), area.max);
         self.browser(ui, browser);
+        let edge = Rect::from_x_y_ranges(area.x_range(), main.bottom() - 2.0..=browser.top() + 2.0);
+        self.divider(ui, edge, y + main.height() - height, free);
         self.sound_window(&ctx);
         self.help_window(&ctx);
         self.grid_window(&ctx);

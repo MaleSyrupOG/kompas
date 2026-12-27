@@ -398,7 +398,7 @@ impl App {
         }
     }
 
-    fn hush_all(&mut self, deck: usize) {
+    pub(super) fn hush_all(&mut self, deck: usize) {
         (0..COLUMNS).for_each(|column| self.send(Command::Hush { deck, column }));
     }
 
@@ -591,13 +591,7 @@ impl App {
     pub(super) fn remix_transport(&mut self, ui: &mut egui::Ui, bar: Rect, deck: usize) {
         ui.painter().rect_filled(bar, 0.0, BAR);
         let mut row = Row { rect: bar.shrink2(vec2(8.0, 3.0)), gap: 4.0 };
-        let on = self.playing(deck);
-        let cell = row.left(56.0);
-        let play = button(ui, cell, "", on, GREEN);
-        play_icon(ui.painter(), cell.center(), 14.0, on, if on { BACKGROUND } else { TEXT });
-        if pressed(&play) {
-            self.toggle_play(deck);
-        }
+        self.play_button(ui, row.left(56.0), deck);
         let help = format!("Callar las cuatro columnas en el próximo golpe{}", self.key_of(Action::Cue(deck)));
         if pressed(&plain(ui, row.left(44.0), "STOP", false, YELLOW).on_hover_text(help)) {
             self.hush_all(deck);
@@ -662,7 +656,7 @@ impl App {
     }
 
     /// Onda de lo que suena en una columna. Pulsarla la calla.
-    fn column_strip(&mut self, ui: &mut egui::Ui, rect: Rect, deck: usize, column: usize) {
+    pub(super) fn column_strip(&mut self, ui: &mut egui::Ui, rect: Rect, deck: usize, column: usize) {
         let id = ui.scope_id().with(("columna", deck, column));
         let response = ui.interact(rect, id, Sense::click());
         let state = &self.remote.shared.decks[deck].columns[column];
@@ -682,7 +676,7 @@ impl App {
                 let to = bin(i + 1).max(from + 1).min(columns.len());
                 let peak = columns[from..to].iter().fold(Column::default(), |a, b| a.max(*b));
                 let x = [i, i + 1].map(|i| rect.left() + i as f32);
-                wave::bar(&mut mesh, rect, x, peak.peak as f32 / 255.0 * 0.92 * scale, wave::shade(peak, light));
+                wave::bar(&mut mesh, rect, x, peak.peak as f32 / 255.0 * 0.92 * scale, wave::shade(self.settings.look, peak, light));
             }
             painter.add(Shape::mesh(mesh));
             let x = egui::lerp(rect.x_range(), ((position - c.start) / (c.end - c.start)) as f32);

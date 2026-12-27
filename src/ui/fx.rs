@@ -76,17 +76,11 @@ impl App {
     }
 
     pub(super) fn visible_units(&self) -> usize {
-        if self.settings.four_units { UNITS } else { 2 }
+        if self.settings.layout.four_units { UNITS } else { 2 }
     }
 
-    pub(super) fn set_four_units(&mut self, on: bool) {
-        self.settings.four_units = on;
-        self.settings.save();
-        if on {
-            self.settings.show_fx = true;
-            return;
-        }
-        // Lo que no se ve no debe seguir sonando.
+    /// Apaga las unidades 3 y 4: lo que no se ve no debe seguir sonando.
+    pub(super) fn close_units(&mut self) {
         for unit in 2..UNITS {
             for deck in 0..DECKS {
                 if self.decks[deck].fx[unit] {

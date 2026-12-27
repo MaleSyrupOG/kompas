@@ -62,6 +62,7 @@ pub(super) enum Action {
     LoopPlay,
     LoopUndo,
     FullScreen,
+    BigLibrary,
     Help,
 }
 
@@ -142,6 +143,7 @@ const BINDINGS: &[(Key, Action, &str)] = &[
     (Key::IntlBackslash, LoopRecord, "grabadora_rec"),
     (Key::Backtick, LoopPlay, "grabadora_play"),
     (Key::Backslash, LoopUndo, "grabadora_deshacer"),
+    (Key::Tab, BigLibrary, "biblioteca_grande"),
     (Key::F11, FullScreen, "pantalla_completa"),
     (Key::F12, Help, "ayuda"),
 ];
@@ -250,6 +252,7 @@ const HELP: [Section; 4] = [
             (&[LoopRecord], "Grabadora de bucles: grabar o sumar una capa"),
             (&[LoopPlay], "Oír o callar su bucle. Con Mayús, borrarlo"),
             (&[LoopUndo], "Quitar su última capa o volver a ponerla"),
+            (&[BigLibrary], "Biblioteca grande, con los platos pequeños"),
             (&[FullScreen], "Pantalla completa"),
             (&[Help], "Mostrar u ocultar esta ayuda"),
         ],
@@ -408,7 +411,7 @@ impl App {
     #[allow(clippy::too_many_arguments)]
     fn act(&mut self, ctx: &egui::Context, action: Action, key: Key, first: bool, hits: usize, down: bool, shift: bool, dt: f32) {
         let deck = self.focus;
-        let four = self.settings.four_units;
+        let four = self.settings.layout.four_units;
         let visible = |app: &Self, d: usize| app.visible_decks().contains(&d);
         let own = if let Cue(d) = action { d } else { deck };
         if hits > 0 && visible(self, own) && self.remix_key(own, action, Holder::Key(key), hits, first, shift) {
@@ -494,6 +497,7 @@ impl App {
             LoopPlay if first && shift => self.send(Command::LoopDelete),
             LoopPlay if first => self.toggle_loop_play(),
             LoopUndo if first => self.send(Command::LoopUndo),
+            BigLibrary if first => self.toggle_library(),
             FullScreen if first => self.toggle_fullscreen(ctx),
             Help if first => self.help_open = !self.help_open,
             _ => {}
@@ -653,11 +657,11 @@ mod tests {
         let mut map = keymap(&BTreeMap::new());
         assert!(changes(&map).is_empty());
         // Una tecla libre.
-        assert!(rebind(&mut map, Load, Some(Key::Tab)).is_none());
-        assert_eq!((key(&map, Load), changes(&map).len()), (Some(Key::Tab), 1));
+        assert!(rebind(&mut map, Load, Some(Key::F20)).is_none());
+        assert_eq!((key(&map, Load), changes(&map).len()), (Some(Key::F20), 1));
         // Una ocupada: se intercambian.
         assert!(rebind(&mut map, Load, Some(Key::Space)) == Some(PlayHere));
-        assert_eq!((key(&map, Load), key(&map, PlayHere)), (Some(Key::Space), Some(Key::Tab)));
+        assert_eq!((key(&map, Load), key(&map, PlayHere)), (Some(Key::Space), Some(Key::F20)));
         // Sin tecla. Otra acción sin tecla no se ve afectada.
         assert!(rebind(&mut map, Sync, None).is_none() && rebind(&mut map, Flux, None).is_none());
         let saved = changes(&map);

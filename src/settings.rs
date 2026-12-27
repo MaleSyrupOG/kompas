@@ -12,19 +12,102 @@ use crate::{
     looper::BEATS,
 };
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Settings {
+/// Lo que se ve en la pantalla, y cuánto ocupa.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Layout {
     pub four_decks: bool,
     /// Ondas ampliadas juntas arriba en vez de dentro de cada plato.
     pub waves_together: bool,
-    /// Los puntos CUE se ajustan al golpe más cercano.
-    pub snap: bool,
-    /// Los saltos no pierden el compás.
-    pub quantize: bool,
     /// Unidades de efectos a la vista.
     pub show_fx: bool,
     /// Cuatro unidades de efectos, en vez de dos.
     pub four_units: bool,
+    /// La mesa, entre los platos.
+    pub mixer: bool,
+    /// La biblioteca ocupa casi todo, y los platos se encogen.
+    pub big_library: bool,
+    /// Parte del alto que se llevan los platos; `None`, la de siempre.
+    pub share: Option<f32>,
+}
+
+impl Default for Layout {
+    fn default() -> Self {
+        Self {
+            four_decks: false,
+            waves_together: false,
+            show_fx: true,
+            four_units: false,
+            mixer: true,
+            big_library: false,
+            share: None,
+        }
+    }
+}
+
+impl Layout {
+    /// Lo que se ve, en palabras separadas por espacios. Lo que falta no se ve.
+    fn to_text(self) -> String {
+        let words = [
+            (self.four_decks, "cuatro_platos"),
+            (self.waves_together, "ondas_juntas"),
+            (self.show_fx, "efectos"),
+            (self.four_units, "cuatro_unidades"),
+            (self.mixer, "mesa"),
+            (self.big_library, "biblioteca_grande"),
+        ];
+        let mut words: Vec<String> = words.into_iter().filter(|w| w.0).map(|w| w.1.into()).collect();
+        words.extend(self.share.map(|s| format!("alto={s}")));
+        words.join(" ")
+    }
+
+    fn parse(text: &str) -> Self {
+        let has = |word: &str| text.split(' ').any(|w| w == word);
+        let share = text.split(' ').find_map(|w| w.strip_prefix("alto=")?.parse::<f32>().ok());
+        Self {
+            four_decks: has("cuatro_platos"),
+            waves_together: has("ondas_juntas"),
+            show_fx: has("efectos"),
+            four_units: has("cuatro_unidades"),
+            mixer: has("mesa"),
+            big_library: has("biblioteca_grande"),
+            share: share.filter(|s| (0.0..=1.0).contains(s)),
+        }
+    }
+}
+
+/// Colores de las ondas.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Look {
+    #[default]
+    Ember,
+    Ice,
+    Spectrum,
+    Grey,
+}
+
+impl Look {
+    pub const ALL: [Self; 4] = [Self::Ember, Self::Ice, Self::Spectrum, Self::Grey];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Ember => "Brasa",
+            Self::Ice => "Hielo",
+            Self::Spectrum => "Espectro",
+            Self::Grey => "Gris",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Settings {
+    pub layout: Layout,
+    /// Disposiciones guardadas, con su nombre.
+    pub layouts: Vec<(String, Layout)>,
+    pub look: Look,
+    /// Los puntos CUE se ajustan al golpe más cercano.
+    pub snap: bool,
+    /// Los saltos no pierden el compás.
+    pub quantize: bool,
     /// La grabadora de bucles, en el sitio de la última fila de efectos.
     pub loop_panel: bool,
     /// Golpes que graba.
@@ -58,6 +141,9 @@ pub struct Settings {
     /// Teclas cambiadas: nombre de la acción y de la tecla, vacío si no tiene ninguna.
     pub keys: BTreeMap<String, String>,
 }
+
+/// Disposiciones que se pueden guardar.
+pub const LAYOUTS: usize = 8;
 
 /// Favoritos que caben: dos filas de seis.
 pub const FAVORITES: usize = 12;
@@ -101,12 +187,11 @@ impl Favorite {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            four_decks: false,
-            waves_together: false,
+            layout: Layout::default(),
+            layouts: Vec::new(),
+            look: Look::default(),
             snap: true,
             quantize: true,
-            show_fx: true,
-            four_units: false,
             loop_panel: false,
             loop_beats: 8,
             fx: fx::FIRST,
@@ -164,12 +249,16 @@ impl Settings {
         let mut favorites = None;
         for (key, value) in text.lines().filter_map(|l| l.split_once('=')) {
             match key {
-                "cuatro_platos" => s.four_decks = value == "si",
-                "ondas_juntas" => s.waves_together = value == "si",
+                "pantalla" => s.layout = Layout::parse(value),
+                "disposicion" => s.layouts.extend(value.split_once('|').map(|(l, name)| (name.into(), Layout::parse(l)))),
+                "color_de_onda" => s.look = Look::ALL.into_iter().find(|l| l.name() == value).unwrap_or_default(),
+                // Así se guardaba la pantalla hasta la 0.12.
+                "cuatro_platos" => s.layout.four_decks = value == "si",
+                "ondas_juntas" => s.layout.waves_together = value == "si",
+                "ver_efectos" => s.layout.show_fx = value == "si",
+                "cuatro_unidades" => s.layout.four_units = value == "si",
                 "ajustar_cue" => s.snap = value == "si",
                 "saltos_a_tiempo" => s.quantize = value == "si",
-                "ver_efectos" => s.show_fx = value == "si",
-                "cuatro_unidades" => s.four_units = value == "si",
                 "ver_grabadora" => s.loop_panel = value == "si",
                 "golpes_de_grabadora" => {
                     s.loop_beats = value.parse().ok().filter(|b| BEATS.contains(b)).unwrap_or(s.loop_beats);
@@ -215,22 +304,24 @@ impl Settings {
         }
         s.favorites = favorites.unwrap_or(s.favorites);
         s.favorites.truncate(FAVORITES);
+        s.layouts.truncate(LAYOUTS);
         s
     }
 
     pub fn to_text(&self) -> String {
         let yes = |v: bool| if v { "si" } else { "no" };
         let mut text = format!(
-            "cuatro_platos={}\nondas_juntas={}\najustar_cue={}\nsaltos_a_tiempo={}\nver_efectos={}\ncuatro_unidades={}\nsalida_dividida={}\nmesa_externa={}\n",
-            yes(self.four_decks),
-            yes(self.waves_together),
+            "pantalla={}\ncolor_de_onda={}\najustar_cue={}\nsaltos_a_tiempo={}\nsalida_dividida={}\nmesa_externa={}\n",
+            self.layout.to_text(),
+            self.look.name(),
             yes(self.snap),
             yes(self.quantize),
-            yes(self.show_fx),
-            yes(self.four_units),
             yes(self.split_output),
             yes(self.external)
         );
+        for (name, layout) in &self.layouts {
+            text += &format!("disposicion={}|{name}\n", layout.to_text());
+        }
         for (i, kinds) in self.fx.iter().enumerate() {
             text += &format!("efectos_{}={}\n", i + 1, kinds.map(Kind::name).join(","));
         }
@@ -287,12 +378,14 @@ mod tests {
     #[test]
     fn se_guardan_y_se_recuperan_igual() {
         let settings = Settings {
-            four_decks: true,
-            waves_together: true,
+            layout: Layout { four_decks: true, show_fx: false, share: Some(0.625), ..Layout::default() },
+            layouts: vec![
+                ("Mezclar | 2=1".into(), Layout { waves_together: true, four_units: true, ..Layout::default() }),
+                ("Buscar".into(), Layout { mixer: false, big_library: true, ..Layout::default() }),
+            ],
+            look: Look::Spectrum,
             snap: false,
             quantize: false,
-            show_fx: false,
-            four_units: true,
             loop_panel: true,
             loop_beats: 16,
             fx: [
@@ -328,5 +421,7 @@ mod tests {
         let none = Settings { favorites: Vec::new(), ..Settings::default() };
         assert_eq!(Settings::parse(&none.to_text()), none);
         assert_eq!(Settings::parse("roto\n=\n"), Settings::default());
+        let old = Settings::parse("cuatro_platos=si\nondas_juntas=no\nver_efectos=no\ncuatro_unidades=si\n");
+        assert_eq!(old.layout, Layout { four_decks: true, show_fx: false, four_units: true, ..Layout::default() });
     }
 }
