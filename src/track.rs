@@ -5,9 +5,9 @@ use std::{fs::File, path::Path, sync::Arc};
 use symphonia::core::{
     codecs::audio::AudioDecoderOptions,
     errors::Error,
-    formats::{FormatOptions, TrackType, probe::Hint},
+    formats::{FormatOptions, FormatReader, TrackType, probe::Hint},
     io::MediaSourceStream,
-    meta::{MetadataOptions, MetadataRevision, StandardTag},
+    meta::{MetadataOptions, MetadataRevision, StandardTag, StandardVisualKey},
 };
 
 use crate::waveform::Waveform;
@@ -40,24 +40,9 @@ impl Track {
 
     /// Lee y descodifica un archivo completo.
     pub fn load(path: &Path) -> Result<Arc<Self>, String> {
-        let file = File::open(path).map_err(|e| format!("No se puede abrir el archivo: {e}"))?;
-        let stream = MediaSourceStream::new(Box::new(file), Default::default());
-        let mut hint = Hint::new();
-        if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-            hint.with_extension(ext);
-        }
-        let mut format = symphonia::default::get_probe()
-            .probe(&hint, stream, FormatOptions::default(), MetadataOptions::default())
-            .map_err(|_| "Formato de audio no reconocido".to_string())?;
-
+        let mut format = probe(path)?;
         let (mut title, mut artist) = (None, None);
-        let mut metadata = format.metadata();
-        while let Some(rev) = metadata.pop() {
-            read_tags(&rev, &mut title, &mut artist);
-        }
-        if let Some(rev) = metadata.current() {
-            read_tags(rev, &mut title, &mut artist);
-        }
+        each_revision(format.as_mut(), |rev| read_tags(rev, &mut title, &mut artist));
 
         let source = format.default_track(TrackType::Audio).ok_or("El archivo no tiene audio")?;
         let track_id = source.id;
@@ -112,6 +97,63 @@ impl Track {
         track.artist = artist.unwrap_or_default();
         Ok(Arc::new(track))
     }
+}
+
+fn probe(path: &Path) -> Result<Box<dyn FormatReader>, String> {
+    let file = File::open(path).map_err(|e| format!("No se puede abrir el archivo: {e}"))?;
+    let stream = MediaSourceStream::new(Box::new(file), Default::default());
+    let mut hint = Hint::new();
+    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+        hint.with_extension(ext);
+    }
+    symphonia::default::get_probe()
+        .probe(&hint, stream, FormatOptions::default(), MetadataOptions::default())
+        .map_err(|_| "Formato de audio no reconocido".to_string())
+}
+
+/// Recorre las etiquetas del archivo, de las más antiguas a las más nuevas.
+fn each_revision(format: &mut dyn FormatReader, mut f: impl FnMut(&MetadataRevision)) {
+    let mut metadata = format.metadata();
+    while let Some(rev) = metadata.pop() {
+        f(&rev);
+    }
+    if let Some(rev) = metadata.current() {
+        f(rev);
+    }
+}
+
+/// Lo que se puede saber de un archivo sin descodificarlo.
+#[derive(Default)]
+pub struct Info {
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub seconds: Option<f64>,
+}
+
+pub fn info(path: &Path) -> Result<Info, String> {
+    let mut format = probe(path)?;
+    let mut info = Info::default();
+    each_revision(format.as_mut(), |rev| read_tags(rev, &mut info.title, &mut info.artist));
+    if let Some(track) = format.default_track(TrackType::Audio) {
+        let rate = track.codec_params.as_ref().and_then(|p| p.audio()).and_then(|p| p.sample_rate);
+        info.seconds = rate.zip(track.num_frames).map(|(rate, frames)| frames as f64 / rate as f64);
+    }
+    Ok(info)
+}
+
+/// Carátula incluida en el archivo, tal como viene: suele ser JPEG o PNG.
+pub fn cover(path: &Path) -> Option<Box<[u8]>> {
+    let mut format = probe(path).ok()?;
+    let mut found: Option<(bool, Box<[u8]>)> = None;
+    each_revision(format.as_mut(), |rev| {
+        for visual in &rev.media.visuals {
+            let front = visual.usage == Some(StandardVisualKey::FrontCover);
+            if found.as_ref().is_none_or(|(was_front, _)| front && !was_front) {
+                found = Some((front, visual.data.clone()));
+            }
+        }
+    });
+    found.map(|(_, data)| data)
 }
 
 fn read_tags(rev: &MetadataRevision, title: &mut Option<String>, artist: &mut Option<String>) {

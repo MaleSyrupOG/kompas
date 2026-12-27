@@ -18,7 +18,7 @@ Estados: **hecho**, **en parte**, **pendiente** y **fuera por ahora**.
 | 8 puntos y bucles guardados por pista | Hecho | Se recuerdan al volver a cargar la pista |
 | Flux y reproducción inversa | Hecho | |
 | Cambiar la tonalidad | Hecho | Hasta 12 semitonos, con KEY |
-| Detectar la tonalidad | Pendiente | Entrega 4 |
+| Detectar la tonalidad | Hecho | Con un método propio. Se escribe del 1 al 12 con m (menor) o d (mayor): el mismo número y los vecinos combinan bien. Probado solo con música sintética |
 | Platos de stems, de remezcla y de entrada en directo | Pendiente | Entrega 5 |
 
 ## Stems
@@ -52,9 +52,10 @@ Estados: **hecho**, **en parte**, **pendiente** y **fuera por ahora**.
 
 | Función | Estado | Notas |
 | --- | --- | --- |
-| Lista de una carpeta con buscador | Hecho | |
+| Colección con buscador, carátulas, BPM, tono y valoración | Hecho | Se analiza sola mientras no suena nada, y se recuerda |
 | Ondas en paralelo | Hecho | Botón "Ondas juntas" |
-| Listas, favoritos, inteligentes e historial | Pendiente | Entrega 4 |
+| Listas propias e historial | Hecho | Las listas se guardan como .m3u8, que también leen otros programas. El historial apunta lo que suena más de 30 segundos |
+| Favoritos y listas inteligentes | Pendiente | Entrega 4 |
 | Plato de escucha previa | Pendiente | Entrega 4. Ya se puede oír cualquier canal en los auriculares |
 | Cuatro colores de onda | En parte | Hay uno, por frecuencia |
 | Interfaz personalizable | En parte | Dos o cuatro platos, ondas juntas o separadas. La disposición está en [DISPOSICION.md](DISPOSICION.md) |
@@ -92,5 +93,5 @@ Estados: **hecho**, **en parte**, **pendiente** y **fuera por ahora**.
 1. **BPM, rejilla, sincronía y tono.** Hecha.
 2. **Bucles, saltos, puntos guardados, flux, inversa, KEY y la disposición de la captura.** Hecha.
 3. **Efectos, filtros, maximizador y grabación.** Hecho, salvo elegir entre varios modelos de ecualizador y de filtro.
-4. **Biblioteca con listas, tonalidad y atajos a medida.**
+4. **Biblioteca con listas, tonalidad y atajos a medida.** Hechas la biblioteca, las listas, el historial y la tonalidad. Faltan favoritos, listas inteligentes, plato de escucha previa y atajos a medida.
 5. **Stems, secuenciador y platos de remezcla.**

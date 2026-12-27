@@ -272,10 +272,10 @@ impl App {
             ctx.memory_mut(|m| m.request_focus(search));
             return;
         }
-        // Solo el buscador puede quedarse el teclado: así un botón con foco no
+        // Solo el buscador y el nombre de una lista pueden quedarse el teclado: así un botón con foco no
         // se traga la barra espaciadora.
         if let Some(id) = ctx.memory(|m| m.focused()) {
-            if id == search {
+            if id == search || id == super::browser::rename_id() {
                 return;
             }
             ctx.memory_mut(|m| m.surrender_focus(id));

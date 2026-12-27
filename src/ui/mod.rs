@@ -1,6 +1,7 @@
 //! Interfaz. Solo envía órdenes al motor y dibuja su estado; no toca el audio.
 
 mod browser;
+mod covers;
 mod deck;
 mod fx;
 mod grid;
@@ -42,6 +43,8 @@ use wave::View;
 /// Márgenes de tempo disponibles, en tanto por ciento.
 const TEMPO_RANGES: [f64; 3] = [8.0, 16.0, 50.0];
 const NUDGE: f64 = 0.03;
+/// Segundos que tiene que sonar una canción para entrar en el historial.
+const HEARD: f32 = 30.0;
 const NOTICE: Duration = Duration::from_secs(7);
 /// Tamaños de bucle y de salto, como potencias de dos: de 1/32 a 32 golpes y de 1 a 64.
 const LOOP_SIZES: std::ops::RangeInclusive<i32> = -5..=5;
@@ -93,6 +96,8 @@ struct Deck {
     jump_size: i32,
     nudge: f64,
     level: f32,
+    /// Segundos que lleva sonando; `None` si ya está en el historial.
+    heard: Option<f32>,
 }
 
 impl Deck {
@@ -128,6 +133,7 @@ impl Deck {
             jump_size: 2,
             nudge: 0.0,
             level: 0.0,
+            heard: None,
         }
     }
 
@@ -163,7 +169,8 @@ pub struct App {
     master_level: [f32; 2],
     /// Segundos visibles en las ondas ampliadas.
     zoom: f32,
-    selected: Option<usize>,
+    tree: browser::Tree,
+    covers: covers::Covers,
     /// Desplazamiento y altura visible de la lista en el último dibujo.
     list_view: (f32, f32),
     /// Fila que hay que dejar a la vista.
@@ -199,7 +206,7 @@ impl App {
         let mut app = Self {
             audio,
             remote,
-            library: Library::default(),
+            library: Library::new(waker(&cc.egui_ctx)),
             decks: [Side::Left, Side::Right, Side::Left, Side::Right].map(Deck::new),
             units: settings.fx.map(UnitControls::new),
             crossfader: 0.5,
@@ -210,7 +217,8 @@ impl App {
             monitor_volume: 0.8,
             master_level: [0.0; 2],
             zoom: 8.0,
-            selected: None,
+            tree: browser::Tree::default(),
+            covers: covers::Covers::new(&cc.egui_ctx),
             list_view: (0.0, 0.0),
             reveal: None,
             focus: 0,
@@ -242,7 +250,7 @@ impl App {
         }
         app.remote.send(Command::MonitorVolume(controls::fader(app.monitor_volume)));
         if let Some(folder) = app.settings.folder.clone().filter(|f| f.is_dir()) {
-            app.library.open_folder(folder, waker(&cc.egui_ctx));
+            app.library.open_folder(folder);
         }
         // Permite abrir canciones desde la línea de comandos: una por plato.
         let files: Vec<PathBuf> =
@@ -251,7 +259,7 @@ impl App {
             app.settings.four_decks = true;
         }
         for (deck, path) in files.into_iter().take(DECKS).enumerate() {
-            app.load(&cc.egui_ctx, deck, path);
+            app.load(deck, path);
         }
         app
     }
@@ -346,7 +354,7 @@ impl App {
         self.send(Command::Boost(gain));
     }
 
-    fn load(&mut self, ctx: &egui::Context, deck: usize, path: PathBuf) {
+    fn load(&mut self, deck: usize, path: PathBuf) {
         if self.playing(deck) {
             self.say(format!("Para el plato {} antes de cargar otra pista.", theme::LETTER[deck]));
             return;
@@ -354,21 +362,21 @@ impl App {
         let d = &mut self.decks[deck];
         d.request += 1;
         d.loading = Some(path.file_stem().unwrap_or_default().to_string_lossy().into_owned());
-        self.library.load_track(deck, d.request, path, waker(ctx));
+        self.library.load_track(deck, d.request, path);
     }
 
     /// Carga en el primer plato libre: antes uno vacío que uno parado.
-    fn load_anywhere(&mut self, ctx: &egui::Context, path: PathBuf) {
+    fn load_anywhere(&mut self, path: PathBuf) {
         let free = |app: &Self, d: usize| !app.playing(d) && app.decks[d].loading.is_none();
         let decks = self.visible_decks();
         let empty = decks.iter().find(|d| free(self, **d) && self.decks[**d].track.is_none());
         match empty.or_else(|| decks.iter().find(|d| free(self, **d))) {
-            Some(deck) => self.load(ctx, *deck, path),
+            Some(deck) => self.load(*deck, path),
             None => self.say("Todos los platos están sonando. Para uno para cargar otra pista."),
         }
     }
 
-    fn finish_load(&mut self, deck: usize, request: u64, result: Result<Loaded, String>) {
+    fn finish_load(&mut self, deck: usize, request: u64, result: Result<Box<Loaded>, String>) {
         if request != self.decks[deck].request {
             return;
         }
@@ -378,12 +386,14 @@ impl App {
             Ok(_) if self.playing(deck) => {
                 self.say(format!("El plato {} ya está sonando: no se ha cargado {name}.", theme::LETTER[deck]));
             }
-            Ok(Loaded { track, path, grid, loudness, notes, key }) => {
+            Ok(loaded) => {
+                let Loaded { track, path, grid, loudness, notes, id, .. } = *loaded;
                 let d = &mut self.decks[deck];
                 d.track = Some(track.clone());
                 d.path = Some(path);
                 d.grid = grid.clone();
-                (d.notes, d.file, d.loudness) = (notes, key, loudness);
+                (d.notes, d.file, d.loudness) = (notes, id, loudness);
+                d.heard = Some(0.0);
                 d.position = 0.0;
                 d.held = None;
                 self.set_key(deck, 0.0);
@@ -420,10 +430,10 @@ impl App {
         });
     }
 
-    fn open_folder(&mut self, ctx: &egui::Context, folder: PathBuf) {
+    fn open_folder(&mut self, folder: PathBuf) {
         self.settings.folder = Some(folder.clone());
         self.settings.save();
-        self.library.open_folder(folder, waker(ctx));
+        self.library.open_folder(folder);
     }
 
     /// Cuatro platos o dos, y ondas juntas o cada una en su plato.
@@ -704,10 +714,6 @@ impl App {
         self.remote.pump();
         while let Some(event) = self.library.poll() {
             match event {
-                Event::Folder { root, entries } => {
-                    self.selected = None;
-                    self.library.set_entries(root, entries);
-                }
                 Event::Grid { deck, request, grid } => {
                     if request == self.decks[deck].request && self.decks[deck].loading.is_none() {
                         self.decks[deck].grid = grid.clone();
@@ -721,21 +727,21 @@ impl App {
             self.picking = false;
             match picked {
                 (_, None) => {}
-                (Pick::Music, Some(path)) => self.open_folder(ctx, path),
+                (Pick::Music, Some(path)) => self.open_folder(path),
                 (Pick::Recordings, Some(path)) => {
                     self.settings.recordings = Some(path);
                     self.settings.save();
                 }
-                (Pick::Track { deck }, Some(path)) => self.load(ctx, deck, path),
+                (Pick::Track { deck }, Some(path)) => self.load(deck, path),
             }
         }
         // Lo que se suelta desde el Explorador de Windows llega sin posición fiable.
         for file in ctx.input(|i| i.raw.dropped_files.clone()) {
             let path = file.path().to_path_buf();
             if path.is_dir() {
-                self.open_folder(ctx, path);
+                self.open_folder(path);
             } else if is_audio(&path) {
-                self.load_anywhere(ctx, path);
+                self.load_anywhere(path);
             } else {
                 self.say("Ese archivo no es de un formato de audio compatible.");
             }
@@ -790,6 +796,20 @@ impl App {
             }
             d.level = level.max(d.level * fall);
             moving |= playing || d.level > 0.003;
+            if playing && let Some(heard) = &mut d.heard {
+                *heard += dt;
+                if *heard > HEARD {
+                    d.heard = None;
+                    if let Some(path) = d.path.clone() {
+                        self.library.log_play(&path);
+                    }
+                }
+            }
+        }
+        let busy = (0..DECKS).any(|d| self.playing(d) || self.decks[d].loading.is_some());
+        self.library.busy.store(busy, Relaxed);
+        if !busy {
+            self.library.save_sometimes();
         }
         for (shown, level) in self.master_level.iter_mut().zip(&self.remote.shared.master_level) {
             *shown = level.get().max(*shown * fall);
@@ -803,6 +823,8 @@ impl App {
             ctx.request_repaint_after(Duration::from_millis(500));
         } else if moving || Instant::now() < self.awake_until {
             ctx.request_repaint();
+        } else if self.library.is_stale() {
+            ctx.request_repaint_after(Duration::from_millis(400));
         } else if self.notice.is_some() || self.recorder.is_some() {
             ctx.request_repaint_after(Duration::from_secs(1));
         } else {
@@ -828,7 +850,7 @@ impl eframe::App for App {
         self.receive(&ctx);
         self.keyboard(&ctx);
         if let Some((deck, path)) = self.want_load.take() {
-            self.load(&ctx, deck, path);
+            self.load(deck, path);
         }
         let moving = self.animate(ctx.input(|i| i.stable_dt).min(0.1));
 
@@ -899,6 +921,11 @@ impl eframe::App for App {
         self.notice(&ctx, area);
         self.schedule_repaint(&ctx, moving);
     }
+}
+
+/// Para dibujar encima de algo ya colocado, sin mover lo que viene después.
+fn floating(ui: &mut egui::Ui, rect: Rect) -> egui::Ui {
+    ui.new_child(UiBuilder::new().max_rect(rect))
 }
 
 /// Icono propio: una aguja de compás sobre un disco.

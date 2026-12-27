@@ -1,64 +1,397 @@
-//! Lista de canciones.
+//! Biblioteca: árbol a la izquierda y lista de canciones a la derecha.
+
+use std::{collections::HashSet, path::MAIN_SEPARATOR};
 
 use eframe::egui::{
-    self, Align2, CursorIcon, Rect, ScrollArea, Sense, TextEdit, pos2, vec2,
+    self, Align2, CursorIcon, Rect, Response, ScrollArea, Sense, Shape, Stroke, StrokeKind, TextEdit, pos2, vec2,
 };
 
-use super::{App, deck::Dragged, inside, theme::*, widgets::*};
+use super::{App, deck::Dragged, floating, inside, theme::*, widgets::*};
+use crate::{
+    catalog::Facts,
+    library::{Column, Source, stem},
+};
 
 const ROW: f32 = 25.0;
+const NODE: f32 = 21.0;
+const HEAD: f32 = 20.0;
+const STAR: f32 = 13.0;
 
 pub(super) fn search_id() -> egui::Id {
     egui::Id::unique("buscador")
 }
 
+pub(super) fn rename_id() -> egui::Id {
+    egui::Id::unique("nombre de la lista")
+}
+
+/// Lo que está desplegado en el árbol.
+pub(super) struct Tree {
+    music: bool,
+    folders: HashSet<String>,
+    lists: bool,
+    history: bool,
+    /// Lista a la que se está cambiando el nombre, y si acaba de empezar.
+    renaming: Option<(usize, String, bool)>,
+}
+
+impl Default for Tree {
+    fn default() -> Self {
+        Self { music: true, folders: HashSet::new(), lists: true, history: false, renaming: None }
+    }
+}
+
+/// Fila del árbol.
+struct Node<'a> {
+    label: &'a str,
+    depth: usize,
+    /// Si tiene algo dentro, y si está desplegado.
+    open: Option<bool>,
+    chosen: bool,
+    count: Option<usize>,
+}
+
+/// Dibuja una fila del árbol. Devuelve su respuesta y si se ha pulsado la flecha.
+fn node(ui: &mut egui::Ui, node: Node) -> (Response, bool) {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), NODE), Sense::click());
+    if node.chosen || response.hovered() {
+        ui.painter().rect_filled(rect, 2.0, if node.chosen { LINE } else { RAISED.gamma_multiply(0.6) });
+    }
+    let left = rect.left() + 4.0 + node.depth as f32 * 12.0;
+    let mut toggled = false;
+    if let Some(open) = node.open {
+        let at = pos2(left + 5.0, rect.center().y);
+        let points = if open {
+            vec![at + vec2(-4.0, -2.0), at + vec2(4.0, -2.0), at + vec2(0.0, 3.0)]
+        } else {
+            vec![at + vec2(-2.0, -4.0), at + vec2(3.0, 0.0), at + vec2(-2.0, 4.0)]
+        };
+        ui.painter().add(Shape::convex_polygon(points, DIM, Stroke::NONE));
+        toggled = response.clicked() && response.interact_pointer_pos().is_some_and(|p| p.x < left + 13.0);
+    }
+    let mut text = rect.with_min_x(left + 15.0).with_max_x(rect.right() - 6.0);
+    if let Some(count) = node.count {
+        let used = ui.painter().text(text.right_center(), Align2::RIGHT_CENTER, count.to_string(), font(11.0), DIM);
+        text.max.x = used.left() - 6.0;
+    }
+    line(ui.painter(), text, node.label, 13.0, TEXT);
+    (response, toggled)
+}
+
+/// Una columna de la lista, con su sitio.
+struct Cell {
+    column: Option<Column>,
+    name: &'static str,
+    left: f32,
+    width: f32,
+}
+
+/// Reparte el ancho. Si falta sitio, se quitan las columnas menos necesarias.
+fn cells(left: f32, width: f32) -> Vec<Cell> {
+    let narrow = width < 640.0;
+    let fixed: [(Option<Column>, &str, f32); 3] = [(None, "", 52.0), (Some(Column::Order), "Nº", 38.0), (None, "", 46.0)];
+    let known = [
+        (Some(Column::Bpm), "BPM", 58.0),
+        (Some(Column::Key), "Tono", 46.0),
+        (Some(Column::Seconds), "Dura", if narrow { 0.0 } else { 50.0 }),
+        (Some(Column::Rating), "Valoración", STAR * 5.0 + 14.0),
+    ];
+    let taken: f32 = fixed.iter().chain(&known).map(|c| c.2).sum();
+    let free = (width - taken).max(120.0);
+    let shares = if narrow { [0.6, 0.4, 0.0] } else { [0.38, 0.26, 0.36] };
+    let texts = [
+        (Some(Column::Title), "Título", free * shares[0]),
+        (Some(Column::Artist), "Artista", free * shares[1]),
+    ];
+    let file = (Some(Column::File), "Archivo", free * shares[2]);
+    let mut x = left;
+    let all = fixed.into_iter().chain(texts).chain(known).chain([file]);
+    all.filter(|c| c.2 > 0.0)
+        .map(|(column, name, width)| {
+            x += width;
+            Cell { column, name, left: x - width, width }
+        })
+        .collect()
+}
+
 impl App {
     pub(super) fn browser(&mut self, ui: &mut egui::Ui, rect: Rect) {
-        ui.painter().rect_filled(rect, 4.0, PANEL);
-        let area = rect.shrink(8.0);
-        let head = area.with_max_y(area.top() + 26.0);
-        let open = Rect::from_min_size(head.min, vec2(112.0, 26.0));
-        if button(ui, open, "Abrir carpeta", false, TEXT).clicked() {
+        self.covers.receive();
+        ui.painter().rect_filled(rect, 2.0, PANEL);
+        let area = rect.shrink(5.0);
+        let (side, list) = area.split_left_right_at_x(area.left() + (area.width() * 0.17).clamp(170.0, 260.0));
+        self.sidebar(ui, side.with_max_x(side.right() - 6.0));
+        self.songs(ui, list);
+    }
+
+    /// Buscador, árbol y, si hay trabajo pendiente, cuánto falta.
+    fn sidebar(&mut self, ui: &mut egui::Ui, rect: Rect) {
+        let head = rect.with_max_y(rect.top() + 24.0);
+        let open = head.with_min_x(head.right() - 52.0);
+        if button(ui, open, "Abrir…", false, TEXT).on_hover_text("Elegir tu carpeta de música").clicked() {
             self.pick(ui.ctx(), super::Pick::Music);
         }
-        let search = Rect::from_min_size(pos2(open.right() + 8.0, head.top()), vec2(280.0, 26.0));
         let edit = TextEdit::singleline(&mut self.library.filter)
             .hint_text("Buscar")
-            .align(egui::Align2::LEFT_CENTER)
+            .align(Align2::LEFT_CENTER)
             .id(search_id());
-        if ui.put(search, edit).changed() {
-            self.library.apply_filter();
-            self.selected = None;
+        if ui.put(head.with_max_x(open.left() - 4.0), edit).changed() {
+            self.library.refresh();
         }
-        let status = match (&self.library.root, self.library.scanning) {
-            (_, true) => "Leyendo la carpeta…".to_string(),
-            (None, _) => String::new(),
-            (Some(root), _) => {
-                let count = self.library.visible.len();
-                let noun = if count == 1 { "pista" } else { "pistas" };
-                format!("{count} {noun} en {}", root.display())
-            }
-        };
-        let place = Rect::from_min_max(pos2(search.right() + 12.0, head.top()), head.max);
-        line(ui.painter(), place, &status, 12.0, DIM);
 
-        let list = area.with_min_y(head.bottom() + 6.0);
-        if self.library.visible.is_empty() {
-            let text = if self.library.scanning {
-                ""
-            } else if self.library.root.is_none() {
-                "Abre tu carpeta de música, o arrastra aquí canciones desde el Explorador."
-            } else if self.library.entries.is_empty() {
-                "En esta carpeta no hay audio compatible (MP3, WAV, FLAC, M4A, OGG, AIFF)."
-            } else {
-                "Ninguna pista coincide con la búsqueda."
+        let mut body = rect.with_min_y(head.bottom() + 4.0);
+        let pending = self.library.pending();
+        let status = if self.library.scanning {
+            "Leyendo la carpeta…".to_string()
+        } else if pending > 0 && self.library.busy.load(std::sync::atomic::Ordering::Relaxed) {
+            format!("Faltan {pending} por analizar, al parar")
+        } else if pending > 0 {
+            format!("Analizando. Faltan {pending}")
+        } else {
+            String::new()
+        };
+        if !status.is_empty() {
+            let (rest, foot) = body.split_top_bottom_at_y(body.bottom() - 16.0);
+            line(ui.painter(), foot.shrink2(vec2(4.0, 0.0)), &status, 11.0, DIM);
+            body = rest;
+        }
+        inside(ui, body, "arbol", |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.nodes(ui));
+        });
+    }
+
+    fn nodes(&mut self, ui: &mut egui::Ui) {
+        let source = self.library.source.clone();
+        let mut show = None;
+
+        // Carpeta de música.
+        let name = self.library.root.as_deref().and_then(|r| r.file_name()).map(|n| n.to_string_lossy().into_owned());
+        let label = name.unwrap_or_else(|| "Música".into());
+        let has_folders = !self.library.folders.is_empty();
+        let music = Node {
+            label: &label,
+            depth: 0,
+            open: has_folders.then_some(self.tree.music),
+            chosen: source == Source::Music,
+            count: Some(self.library.count()),
+        };
+        let (response, toggled) = node(ui, music);
+        self.tree.music ^= toggled || response.double_clicked();
+        if response.clicked() && !toggled {
+            show = Some(Source::Music);
+        }
+        if self.tree.music {
+            for i in 0..self.library.folders.len() {
+                let folder = self.library.folders[i].clone();
+                let mut above = folder.match_indices(MAIN_SEPARATOR).map(|(at, _)| &folder[..at]);
+                if !above.all(|f| self.tree.folders.contains(f)) {
+                    continue;
+                }
+                let holds_more = self.library.folders.get(i + 1).is_some_and(|next| {
+                    next.strip_prefix(&folder).is_some_and(|rest| rest.starts_with(MAIN_SEPARATOR))
+                });
+                let open = self.tree.folders.contains(&folder);
+                let (response, toggled) = node(ui, Node {
+                    label: folder.rsplit(MAIN_SEPARATOR).next().unwrap_or(&folder),
+                    depth: 1 + folder.matches(MAIN_SEPARATOR).count(),
+                    open: holds_more.then_some(open),
+                    chosen: source == Source::Folder(folder.clone()),
+                    count: None,
+                });
+                if holds_more && (toggled || response.double_clicked()) {
+                    if !self.tree.folders.remove(&folder) {
+                        self.tree.folders.insert(folder);
+                    }
+                } else if response.clicked() {
+                    show = Some(Source::Folder(folder));
+                }
+            }
+        }
+
+        // Listas propias.
+        let (response, _) = node(ui, Node {
+            label: "Listas",
+            depth: 0,
+            open: Some(self.tree.lists),
+            chosen: false,
+            count: None,
+        });
+        let plus = Rect::from_center_size(response.rect.right_center() - vec2(12.0, 0.0), vec2(18.0, 17.0));
+        if button(&mut floating(ui, plus), plus, "+", false, TEXT).on_hover_text("Lista nueva").clicked() {
+            match self.library.create_list() {
+                // La lista de canciones no cambia, para poder arrastrarlas a la nueva.
+                Ok(list) => {
+                    self.tree.lists = true;
+                    self.tree.renaming = Some((list, self.library.lists[list].name.clone(), true));
+                }
+                Err(error) => self.say(format!("No se puede crear la lista: {error}.")),
+            }
+        } else if response.clicked() {
+            self.tree.lists ^= true;
+        }
+        if self.tree.lists {
+            self.list_nodes(ui, &source, &mut show);
+        }
+
+        let recordings = Node {
+            label: "Grabaciones",
+            depth: 0,
+            open: None,
+            chosen: source == Source::Recordings,
+            count: None,
+        };
+        if node(ui, recordings).0.clicked() {
+            self.library.read_recordings(self.recordings_folder());
+            show = Some(Source::Recordings);
+        }
+
+        // Una lista por día, de lo último a lo primero.
+        let days = !self.library.history.is_empty();
+        let (response, _) = node(ui, Node {
+            label: "Historial",
+            depth: 0,
+            open: days.then_some(self.tree.history),
+            chosen: false,
+            count: None,
+        });
+        if response.clicked() && days {
+            self.tree.history ^= true;
+        }
+        if self.tree.history {
+            for (i, day) in self.library.history.iter().enumerate() {
+                let (response, _) = node(ui, Node {
+                    label: &day.name,
+                    depth: 1,
+                    open: None,
+                    chosen: source == Source::History(i),
+                    count: Some(day.tracks.len()),
+                });
+                if response.clicked() {
+                    show = Some(Source::History(i));
+                }
+            }
+        }
+        if let Some(source) = show {
+            self.library.show(source);
+            self.reveal = Some(0);
+        }
+    }
+
+    fn list_nodes(&mut self, ui: &mut egui::Ui, source: &Source, show: &mut Option<Source>) {
+        let mut delete = None;
+        for i in 0..self.library.lists.len() {
+            if let Some((index, name, fresh)) = &mut self.tree.renaming
+                && *index == i
+            {
+                let edit = TextEdit::singleline(name).id(rename_id()).desired_width(f32::INFINITY);
+                let response = ui.add(edit);
+                if std::mem::take(fresh) {
+                    response.request_focus();
+                } else if response.lost_focus() || !response.has_focus() {
+                    let cancelled = ui.input(|input| input.key_pressed(egui::Key::Escape));
+                    let name = name.clone();
+                    self.tree.renaming = None;
+                    if !cancelled && let Err(error) = self.library.lists[i].rename(&name) {
+                        self.say(format!("No se puede cambiar el nombre: {error}."));
+                    }
+                }
+                continue;
+            }
+            let list = &self.library.lists[i];
+            let (name, count) = (list.name.clone(), list.tracks.len());
+            let (response, _) = node(ui, Node {
+                label: &name,
+                depth: 1,
+                open: None,
+                chosen: *source == Source::List(i),
+                count: Some(count),
+            });
+            if response.dnd_hover_payload::<Dragged>().is_some() {
+                ui.painter().rect_stroke(response.rect, 2.0, Stroke::new(1.5, TEXT), StrokeKind::Inside);
+            }
+            if let Some(dragged) = response.dnd_release_payload::<Dragged>() {
+                self.add_to_list(i, &dragged.path);
+            }
+            if response.double_clicked() {
+                self.tree.renaming = Some((i, name, true));
+            } else if response.clicked() {
+                *show = Some(Source::List(i));
+            }
+            response.context_menu(|ui| {
+                if ui.button("Cambiar el nombre").clicked() {
+                    self.tree.renaming = Some((i, self.library.lists[i].name.clone(), true));
+                }
+                ui.menu_button("Borrar la lista", |ui| {
+                    ui.label("Las canciones no se borran.");
+                    if ui.button("Borrar").clicked() {
+                        delete = Some(i);
+                    }
+                });
+            });
+        }
+        if let Some(i) = delete
+            && let Err(error) = self.library.delete_list(i)
+        {
+            self.say(format!("No se puede borrar la lista: {error}."));
+        }
+    }
+
+    fn add_to_list(&mut self, list: usize, path: &std::path::Path) {
+        match self.library.add_to_list(list, &[path.to_path_buf()]) {
+            Ok(()) => {
+                let text = format!("{} está en la lista {}.", self.library.title(path), self.library.lists[list].name);
+                self.say(text);
+            }
+            Err(error) => self.say(format!("No se puede guardar la lista: {error}.")),
+        }
+    }
+
+    fn songs(&mut self, ui: &mut egui::Ui, rect: Rect) {
+        let (head, list) = rect.split_top_bottom_at_y(rect.top() + HEAD);
+        // A la derecha va la barra de desplazamiento.
+        let cells = cells(list.left(), list.width() - 10.0);
+        ui.painter().rect_filled(head, 0.0, BAR);
+        for cell in &cells {
+            let Some(column) = cell.column else { continue };
+            let place = Rect::from_min_size(pos2(cell.left, head.top()), vec2(cell.width - 6.0, HEAD));
+            let response = ui.allocate_rect(place, Sense::click()).on_hover_text("Ordenar por esta columna");
+            let sorted = self.library.sort.0 == column && column != Column::Order;
+            let ink = if sorted || response.hovered() { TEXT } else { DIM };
+            let used = line(ui.painter(), place, cell.name, 11.5, ink);
+            if sorted {
+                let at = pos2((place.left() + used + 8.0).min(place.right()), place.center().y);
+                let down = if self.library.sort.1 { 1.0 } else { -1.0 };
+                let mut points = vec![at + vec2(-3.5, -2.0 * down), at + vec2(3.5, -2.0 * down), at + vec2(0.0, 2.5 * down)];
+                if down < 0.0 {
+                    points.reverse();
+                }
+                ui.painter().add(Shape::convex_polygon(points, TEXT, Stroke::NONE));
+            }
+            if response.clicked() {
+                self.library.sort_by(column);
+            }
+        }
+
+        if self.library.rows.is_empty() {
+            let text = match &self.library.source {
+                _ if self.library.scanning => "",
+                _ if !self.library.filter.trim().is_empty() => "Ninguna canción coincide con la búsqueda.",
+                Source::Music if self.library.root.is_none() => {
+                    "Abre tu carpeta de música, o arrastra aquí canciones desde el Explorador."
+                }
+                Source::Music | Source::Folder(_) => {
+                    "En esta carpeta no hay audio compatible (MP3, WAV, FLAC, M4A, OGG, AIFF)."
+                }
+                Source::List(_) => "Lista vacía. Arrastra canciones hasta su nombre, a la izquierda.",
+                Source::Recordings => "Aún no hay grabaciones. Ctrl+R graba la mezcla.",
+                Source::History(_) => "Aquí aparece lo que va sonando.",
             };
             ui.painter().text(list.center(), Align2::CENTER_CENTER, text, font(13.5), DIM);
             return;
         }
         inside(ui, list, "lista", |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            let total = self.library.visible.len();
             let mut scroll = ScrollArea::vertical().auto_shrink(false);
             if let Some(row) = self.reveal.take() {
                 // Se mueve lo justo para que la fila elegida quede a la vista.
@@ -66,81 +399,251 @@ impl App {
                 let top = row as f32 * ROW;
                 scroll = scroll.vertical_scroll_offset(offset.min(top).max(top + ROW - height));
             }
-            let output = scroll.show_rows(ui, ROW, total, |ui, rows| {
+            let output = scroll.show_rows(ui, ROW, self.library.rows.len(), |ui, rows| {
                 for row in rows {
-                    self.row(ui, row);
+                    self.song(ui, row, &cells);
                 }
             });
             self.list_view = (output.state.clamped_offset().y, output.inner_rect.height());
+
+            // Soltar debajo de la última canción la lleva al final.
+            let count = self.library.rows.len();
+            let end = list.top() + count as f32 * ROW - self.list_view.0;
+            if end < list.bottom() && self.can_reorder() {
+                let rest = list.with_min_y(end);
+                let response = ui.interact(rest, ui.scope_id().with("final"), Sense::hover());
+                if response.dnd_hover_payload::<Dragged>().is_some() {
+                    ui.painter().hline(rest.x_range(), end, Stroke::new(2.0, TEXT));
+                }
+                if let Some(dragged) = response.dnd_release_payload::<Dragged>() {
+                    self.edit_list(|list| list.shift(dragged.order, count));
+                }
+            }
         });
     }
 
+    /// Una lista propia se reordena arrastrando si se ve entera y en su orden.
+    fn can_reorder(&self) -> bool {
+        matches!(self.library.source, Source::List(_))
+            && self.library.sort == (Column::Order, false)
+            && self.library.filter.trim().is_empty()
+    }
+
     pub(super) fn move_selection(&mut self, by: isize) {
-        let Some(last) = self.library.visible.len().checked_sub(1) else { return };
-        let row = self.selected.map_or(0, |row| row.saturating_add_signed(by).min(last));
-        self.selected = Some(row);
+        let Some(last) = self.library.rows.len().checked_sub(1) else { return };
+        let row = self.library.selected.map_or(0, |row| row.saturating_add_signed(by).min(last));
+        self.library.selected = Some(row);
         self.reveal = Some(row);
     }
 
     pub(super) fn selected_path(&self) -> Option<std::path::PathBuf> {
-        let index = *self.library.visible.get(self.selected?)?;
-        Some(self.library.entries[index].path.clone())
+        Some(self.library.rows.get(self.library.selected?)?.path.clone())
     }
 
-    fn row(&mut self, ui: &mut egui::Ui, row: usize) {
-        let entry = &self.library.entries[self.library.visible[row]];
-        let (path, name, folder) = (entry.path.clone(), entry.name.clone(), entry.folder.clone());
-        let size = vec2(ui.available_width(), ROW);
-        let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
-        let fill = if self.selected == Some(row) {
-            RAISED
+    fn song(&mut self, ui: &mut egui::Ui, row: usize, cells: &[Cell]) {
+        // Una acción de esta misma pantalla puede haber acortado la lista.
+        let Some(crate::library::Row { path, order }) = self.library.rows.get(row).cloned() else { return };
+        let facts = self.library.catalog.get(&path).cloned().unwrap_or_default();
+        let title = if facts.title.is_empty() { stem(&path) } else { facts.title.clone() };
+        let (_, rect) = ui.allocate_space(vec2(ui.available_width(), ROW));
+        // Con su propio nombre: así los botones de la fila señalada no cambian el de las
+        // siguientes, y arrastrar hacia arriba deprisa no suelta la canción.
+        let response = ui.interact(rect, ui.scope_id().with(("canción", row)), Sense::click_and_drag());
+        let chosen = self.library.selected == Some(row);
+        let fill = if chosen {
+            LINE
         } else if response.hovered() {
-            RAISED.gamma_multiply(0.5)
+            RAISED.gamma_multiply(0.7)
+        } else if row % 2 == 1 {
+            BAR.gamma_multiply(0.45)
         } else {
             PANEL
         };
-        ui.painter().rect_filled(rect, 2.0, fill);
-
-        let decks = self.visible_decks();
-        let buttons = decks.len() as f32 * 28.0 + 8.0;
-        let text = rect.with_max_x(rect.right() - buttons - 8.0).shrink2(vec2(8.0, 0.0));
-        // Letra de los platos que la tienen cargada.
-        let mut x = text.left();
-        for deck in decks.iter().filter(|d| self.decks[**d].path.as_ref() == Some(&path)) {
-            ui.painter().text(pos2(x, text.center().y), Align2::LEFT_CENTER, LETTER[*deck], font(13.5), DECK[*deck]);
-            x += 14.0;
+        ui.painter().rect_filled(rect, 0.0, fill);
+        for cell in cells {
+            let place = Rect::from_min_size(pos2(cell.left, rect.top()), vec2(cell.width - 6.0, ROW));
+            self.song_cell(ui, place, cell.column, cell.width == 46.0, &path, order, &title, &facts);
         }
-        let text = text.with_min_x(text.left() + 34.0);
-        let (left, right) = text.split_left_right_at_fraction(0.62);
-        line(ui.painter(), left.with_max_x(left.right() - 12.0), &name, 13.5, TEXT);
-        line(ui.painter(), right, &folder, 12.0, DIM);
 
+        // Pulsar una estrella la pone; volver a pulsarla la quita.
+        let stars = cells.iter().find(|c| c.column == Some(Column::Rating)).map_or(0.0, |c| c.left);
+        let at = response.interact_pointer_pos().map_or(-1.0, |p| (p.x - stars) / STAR);
         if response.clicked() {
-            self.selected = Some(row);
+            self.library.selected = Some(row);
+            if (0.0..5.0).contains(&at) {
+                self.library.rate(&path, at as u8 + 1);
+            }
         }
-        if response.double_clicked() {
-            self.load_anywhere(ui.ctx(), path.clone());
+        if response.double_clicked() && !(0.0..5.0).contains(&at) {
+            self.load_anywhere(path.clone());
         }
-        response.dnd_set_drag_payload(Dragged(path.clone()));
+        response.dnd_set_drag_payload(Dragged { path: path.clone(), order });
         if response.dragged()
             && let Some(at) = ui.ctx().pointer_interact_pos()
         {
             ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
             let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("arrastre"));
             let painter = ui.ctx().layer_painter(layer);
-            let galley = painter.layout_no_wrap(name, font(13.0), TEXT);
+            let galley = painter.layout_no_wrap(title.clone(), font(13.0), TEXT);
             let min = at + vec2(14.0, 6.0);
-            let back = Rect::from_min_size(min, galley.size()).expand(6.0);
-            painter.rect_filled(back, 3.0, RAISED);
+            painter.rect_filled(Rect::from_min_size(min, galley.size()).expand(6.0), 3.0, RAISED);
             painter.galley(min, galley, TEXT);
         }
-        for (i, deck) in decks.iter().enumerate() {
-            let min = pos2(rect.right() - buttons + i as f32 * 28.0, rect.top() + 2.0);
-            let cell = Rect::from_min_size(min, vec2(26.0, ROW - 4.0));
-            if button(ui, cell, LETTER[*deck], false, DECK[*deck]).clicked() {
-                self.selected = Some(row);
-                self.load(ui.ctx(), *deck, path.clone());
+
+        if self.can_reorder() {
+            if response.dnd_hover_payload::<Dragged>().is_some() {
+                ui.painter().hline(rect.x_range(), rect.top(), Stroke::new(2.0, TEXT));
+            }
+            if let Some(dragged) = response.dnd_release_payload::<Dragged>() {
+                self.edit_list(|list| list.shift(dragged.order, order));
+            }
+        }
+        response.context_menu(|ui| self.song_menu(ui, &path, order));
+
+        // Botones para cargarla, en la fila que se señala.
+        if ui.rect_contains_pointer(rect) && !egui::DragAndDrop::has_any_payload(ui.ctx()) {
+            let decks = self.visible_decks();
+            let right = rect.right() - 8.0;
+            let width = decks.len() as f32 * 28.0;
+            ui.painter().rect_filled(rect.with_min_x(right - width - 6.0), 0.0, if chosen { LINE } else { RAISED });
+            for (i, deck) in decks.iter().enumerate() {
+                let min = pos2(right - width + i as f32 * 28.0, rect.top() + 2.0);
+                let cell = Rect::from_min_size(min, vec2(26.0, ROW - 4.0));
+                if button(&mut floating(ui, cell), cell, LETTER[*deck], false, DECK[*deck]).on_hover_text("Cargar en este plato").clicked() {
+                    self.library.selected = Some(row);
+                    self.load(*deck, path.clone());
+                }
             }
         }
     }
+
+    #[allow(clippy::too_many_arguments)]
+    fn song_cell(&mut self, ui: &mut egui::Ui, place: Rect, column: Option<Column>, cover: bool, path: &std::path::Path, order: usize, title: &str, facts: &Facts) {
+        let painter = ui.painter().clone();
+        let number = |text: String, ink| painter.text(place.left_center(), Align2::LEFT_CENTER, text, font(12.5), ink);
+        match column {
+            None if cover => {
+                let frame = Rect::from_center_size(place.center(), vec2(40.0, ROW - 2.0));
+                if let Some(texture) = self.covers.get(path) {
+                    // Se recorta la franja central para que no se deforme.
+                    let [w, h] = texture.resolution().map(|v| v as f32);
+                    let part = (w / h.max(1.0) * frame.height() / frame.width()).min(1.0) / 2.0;
+                    let uv = Rect::from_min_max(pos2(0.0, 0.5 - part), pos2(1.0, 0.5 + part));
+                    painter.image(texture.id(), frame, uv, egui::Color32::WHITE);
+                } else {
+                    painter.rect_filled(frame, 1.0, WELL);
+                    note(&painter, frame.center(), LINE);
+                }
+            }
+            None => {
+                // Platos en los que está, y si ya ha sonado hoy.
+                let mut x = place.left() + 5.0;
+                for deck in self.visible_decks().iter().filter(|d| self.decks[**d].path.as_deref() == Some(path)) {
+                    painter.text(pos2(x, place.center().y), Align2::LEFT_CENTER, LETTER[*deck], font(12.5), DECK[*deck]);
+                    x += 11.0;
+                }
+                if self.library.played.contains(path) {
+                    let at = pos2(place.right() - 8.0, place.center().y);
+                    let tick = vec![at + vec2(-4.0, 0.0), at + vec2(-1.0, 3.0), at + vec2(4.5, -4.0)];
+                    painter.add(Shape::line(tick, Stroke::new(1.6, GREEN)));
+                }
+            }
+            Some(Column::Order) => {
+                number((order + 1).to_string(), DIM);
+            }
+            Some(Column::Title) => {
+                line(&painter, place, title, 13.5, TEXT);
+            }
+            Some(Column::Artist) => {
+                line(&painter, place, &facts.artist, 13.0, TEXT);
+            }
+            Some(Column::Bpm) if facts.bpm > 0.0 => {
+                number(format!("{:.2}", facts.bpm), TEXT);
+            }
+            Some(Column::Bpm | Column::Key) if self.library.will_analyze(path, facts) => {
+                number("…".into(), LINE);
+            }
+            Some(Column::Key) => {
+                if let Some(key) = facts.key {
+                    number(key.code(), key_color(key));
+                }
+            }
+            Some(Column::Seconds) if facts.seconds > 0.0 => {
+                let s = facts.seconds.round() as u32;
+                number(format!("{}:{:02}", s / 60, s % 60), DIM);
+            }
+            Some(Column::Bpm | Column::Seconds) => {}
+            Some(Column::Rating) => {
+                for i in 0..5 {
+                    let at = pos2(place.left() + (i as f32 + 0.5) * STAR, place.center().y);
+                    painter.text(at, Align2::CENTER_CENTER, "★", font(12.0), if i < facts.rating { YELLOW } else { LINE });
+                }
+            }
+            Some(Column::File) => {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                line(&painter, place, &name, 12.5, DIM);
+            }
+        }
+    }
+
+    fn edit_list(&mut self, change: impl FnOnce(&mut crate::lists::List)) {
+        if let Err(error) = self.library.edit_shown(change) {
+            self.say(format!("No se puede guardar la lista: {error}."));
+        }
+    }
+
+    fn song_menu(&mut self, ui: &mut egui::Ui, path: &std::path::Path, order: usize) {
+        for deck in self.visible_decks() {
+            if ui.button(format!("Cargar en {}", LETTER[*deck])).clicked() {
+                self.load(*deck, path.to_path_buf());
+            }
+        }
+        ui.separator();
+        ui.menu_button("Añadir a una lista", |ui| {
+            for i in 0..self.library.lists.len() {
+                if ui.button(&self.library.lists[i].name).clicked() {
+                    self.add_to_list(i, path);
+                }
+            }
+            if ui.button("Lista nueva").clicked() {
+                match self.library.create_list() {
+                    Ok(list) => {
+                        self.add_to_list(list, path);
+                        self.tree.lists = true;
+                        self.tree.renaming = Some((list, self.library.lists[list].name.clone(), true));
+                    }
+                    Err(error) => self.say(format!("No se puede crear la lista: {error}.")),
+                }
+            }
+        });
+        if matches!(self.library.source, Source::List(_)) && ui.button("Quitar de esta lista").clicked() {
+            self.edit_list(|list| {
+                if order < list.tracks.len() {
+                    list.tracks.remove(order);
+                }
+            });
+        }
+        ui.separator();
+        if ui.button("Volver a analizar").clicked() {
+            self.library.analyze_again(path);
+        }
+        if ui.button("Ver el archivo").clicked()
+            && let Err(error) = reveal(path)
+        {
+            self.say(format!("No se puede abrir la carpeta: {error}."));
+        }
+    }
+}
+
+/// Abre la carpeta del archivo en el Explorador, con el archivo elegido.
+fn reveal(path: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // El Explorador exige las comillas solo alrededor de la ruta.
+        std::process::Command::new("explorer").raw_arg(format!("/select,\"{}\"", path.display())).spawn()?;
+    }
+    #[cfg(not(windows))]
+    std::process::Command::new("xdg-open").arg(path.parent().unwrap_or(path)).spawn()?;
+    Ok(())
 }

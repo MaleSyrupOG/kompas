@@ -125,7 +125,7 @@ impl App {
             if ui.button("Volver a detectar").clicked() {
                 self.decks[deck].notes.grid = None;
                 self.save_notes(deck);
-                self.library.detect(deck, self.decks[deck].request, track.clone(), super::waker(ui.ctx()));
+                self.library.detect(deck, self.decks[deck].request, track.clone());
             }
         });
         ui.label(RichText::new("Los retoques se guardan solos y no cambian tu archivo de música.").color(DIM));
