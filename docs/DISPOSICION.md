@@ -21,7 +21,7 @@ Regla: un control no aparece hasta que funciona. La columna "Desde" dice en qué
 | --- | --- | --- |
 | Unidad de tres efectos | D/W mezcla el sonido con y sin efecto. Tres menús eligen los efectos, por ejemplo Delay, Reverb y Gater. Cada uno tiene su mando y su ON/OFF. Se pueden ocultar con FX, en la franja | 0.4 |
 | La misma unidad con un solo efecto | Un menú y tres mandos con los ajustes de ese efecto, más RST para devolverlos a su sitio | 0.4 |
-| Secuenciador de batería | VOL, menú de sonidos, PLAY, dos filas de ocho pasos, mando de patrón, PITCH, DECAY, PREV y NEXT para cambiar de sonido, y DUCK para bajar la pista en cada golpe | pendiente |
+| Secuenciador de batería | VOL, menú de sonidos, PLAY, dos filas de ocho pasos, mando de patrón, PITCH, DECAY, PREV y NEXT para cambiar de sonido, y DUCK para bajar la pista en cada golpe | 0.7 |
 | Cambio de panel, en el borde | Alterna entre efectos y grabadora de bucles | pendiente |
 
 ## Panel central

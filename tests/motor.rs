@@ -11,9 +11,11 @@ use std::{
 
 use kompas::{
     controls,
-    fx::{CHANNEL, Kind, SlotControls, UnitControls},
+    drums::{DrumControls, pattern},
+    fx::{CHANNEL, Kind, Mode, SlotControls, UnitControls},
     engine::{Band, Command, DECKS, Engine, Output, Remote, Side, Tape},
     grid::{Grid, Marker},
+    kits::{self, KITS, Role},
     recorder::Recorder,
     track::Track,
 };
@@ -393,6 +395,7 @@ fn el_hilo_de_audio_no_reserva_ni_libera_memoria() {
                 51 => Command::ChannelFx { deck, kind: CHANNEL[deck * 2 + 1] },
                 52 => Command::Boost(4.0),
                 53 => Command::ChannelFx { deck, kind: CHANNEL[deck * 2] },
+                46 => Command::Drums { unit: deck % 2, controls: drums(Role::Ride, u16::MAX) },
                 54 if deck == 0 => Command::Record(Some(tape.take().unwrap())),
                 58 if deck == 0 => Command::Record(None),
                 _ => continue,
@@ -1010,7 +1013,7 @@ fn cada_efecto_cambia_el_sonido_y_a_cero_no_hace_nada() {
     for kind in Kind::ALL {
         for (amount, single) in [(0.0, false), (0.6, false), (1.0, false), (0.0, true)] {
             let mut controls = unit(kind, amount);
-            controls.single = single;
+            controls.mode = if single { Mode::One } else { Mode::Three };
             let mut rig = with_fx(track.clone(), controls);
             rig.play(0);
             let out = rig.render(4.0);
@@ -1268,5 +1271,173 @@ fn el_eco_del_canal_sigue_al_parar_y_el_ruido_calla() {
         // Al final se apaga del todo y deja de gastar procesador.
         rig.render(12.0);
         assert_eq!(energy(&rig.render(0.2)), 0.0, "{kind:?}");
+    }
+}
+
+fn drums(role: Role, steps: u16) -> DrumControls {
+    DrumControls { on: true, kit: kits::kit(0), role, steps, volume: 0.6, pitch: 0.0, decay: 1.0, duck: false }
+}
+
+/// Un plato en silencio a 125 BPM, que marca el tempo, con la batería de la unidad 1 asignada.
+fn with_drums() -> Rig {
+    let mut rig = Rig::new();
+    rig.load_with_grid(0, tone(100.0, 60.0, RATE, 0.0), &grid(125.0, 0.1, RATE));
+    rig.remote.send(Command::FxAssign { deck: 0, unit: 0, on: true });
+    rig
+}
+
+fn loudest(audio: &[[f32; 2]]) -> f32 {
+    audio.iter().flatten().fold(0.0, |a, v| a.max(v.abs()))
+}
+
+#[test]
+fn la_bateria_va_a_tiempo_con_el_maestro() {
+    let mut rig = with_drums();
+    let grid = grid(125.0, 0.1, RATE);
+    rig.play(0);
+    rig.render(0.7);
+    // Bombo en cada golpe.
+    let controls = DrumControls { decay: 0.2, ..drums(Role::Kick, pattern(Role::Kick, 2)) };
+    rig.remote.send(Command::Drums { unit: 0, controls });
+    // El limitador retrasa toda la salida lo mismo.
+    let delay = 0.002;
+    for ratio in [1.0, 1.06] {
+        rig.remote.send(Command::Tempo { deck: 0, ratio });
+        rig.render(0.5);
+        let start = rig.position(0);
+        let found = hits(&rig.render(4.0));
+        assert!((7..=10).contains(&found.len()), "{found:?}");
+        for hit in found.iter().skip(1) {
+            let beat = grid.beat_at(start + (hit - delay) * RATE as f64 * ratio);
+            near(beat, beat.round(), 0.012);
+        }
+    }
+
+    // Un salto del maestro que no pierde el compás tampoco se lo hace perder a la batería.
+    rig.remote.send(Command::Quantize(true));
+    rig.remote.send(Command::Jump { deck: 0, beats: 1.0 });
+    let found = hits(&rig.render(3.0));
+    for pair in found.windows(2) {
+        near(pair[1] - pair[0], 60.0 / 125.0 / 1.06, 0.002);
+    }
+}
+
+#[test]
+fn la_bateria_suena_sola_y_empieza_al_momento() {
+    let mut rig = with_drums();
+    rig.render(0.3);
+    let controls = DrumControls { decay: 0.2, ..drums(Role::Kick, 1) };
+    rig.remote.send(Command::Drums { unit: 0, controls });
+    let found = hits(&rig.render(4.3));
+    // Sin nada que marque el tempo va a 120: un compás dura dos segundos.
+    assert_eq!(found.len(), 3, "{found:?}");
+    near(found[0], 0.002, 0.004);
+    near(found[2] - found[1], 2.0, 0.001);
+    assert_eq!(rig.remote.shared.steps[0].load(Relaxed), 2);
+
+    // Al parar se apaga el último golpe, y no hay más.
+    rig.remote.send(Command::Drums { unit: 0, controls: DrumControls { on: false, ..controls } });
+    rig.render(1.5);
+    assert_eq!(loudest(&rig.render(2.0)), 0.0);
+    assert_eq!(rig.remote.shared.steps[0].load(Relaxed), 16);
+}
+
+#[test]
+fn la_bateria_solo_suena_si_un_plato_pasa_por_ella_y_nunca_doble() {
+    let level = |decks: &[usize]| {
+        let mut rig = Rig::new();
+        for deck in decks {
+            rig.remote.send(Command::FxAssign { deck: *deck, unit: 1, on: true });
+        }
+        // Ni el volumen del canal ni el crossfader la bajan.
+        rig.remote.send(Command::Volume { deck: 2, gain: 0.0 });
+        rig.remote.send(Command::Crossfader(1.0));
+        rig.render(0.1);
+        rig.remote.send(Command::Drums { unit: 1, controls: drums(Role::Snare, 0x1111) });
+        loudest(&rig.render(2.0))
+    };
+    assert_eq!(level(&[]), 0.0);
+    let one = level(&[2]);
+    assert!(one > 0.4, "{one}");
+    near(level(&[0, 2, 3]) as f64, one as f64, 1e-4);
+}
+
+#[test]
+fn duck_baja_el_plato_en_cada_golpe_y_luego_vuelve() {
+    for duck in [false, true] {
+        let mut rig = Rig::new();
+        rig.load_with_grid(0, tone(1000.0, 60.0, RATE, 0.3), &grid(120.0, 0.0, RATE));
+        rig.remote.send(Command::Crossfader(0.0));
+        rig.remote.send(Command::FxAssign { deck: 0, unit: 0, on: true });
+        rig.play(0);
+        rig.render(1.9);
+        // Un golpe por compás, muy corto, para que quede el hueco a la vista.
+        let controls = DrumControls { decay: 0.0, volume: 0.5, duck, ..drums(Role::Kick, 1) };
+        rig.remote.send(Command::Drums { unit: 0, controls });
+        let out = rig.render(1.5);
+        let at = |t: f64| amplitude(&out[(t * RATE as f64) as usize..][..RATE as usize / 50], 1000.0);
+        near(at(0.02), 0.3, 0.005);
+        let dipped = at(0.15);
+        if duck { assert!(dipped < 0.2, "{dipped}") } else { near(dipped, 0.3, 0.005) }
+        near(at(0.5), 0.3, 0.005);
+    }
+}
+
+#[test]
+fn pitch_y_decay_cambian_cada_golpe() {
+    // Una percusión con una nota clara: la del kit latino.
+    let render = |pitch: f32, decay: f32| {
+        let mut rig = with_drums();
+        rig.render(0.1);
+        let controls = DrumControls { kit: kits::kit(4), pitch, decay, ..drums(Role::Percussion, 1) };
+        rig.remote.send(Command::Drums { unit: 0, controls });
+        rig.render(1.0)
+    };
+    let from = RATE as usize / 10;
+    let note = |audio: &[[f32; 2]], hz: f64| amplitude(&audio[from..][..RATE as usize / 5], hz);
+    let (plain, higher) = (render(0.0, 1.0), render(12.0, 1.0));
+    assert!(note(&plain, 213.0) > note(&plain, 426.0) * 10.0);
+    assert!(note(&higher, 426.0) > note(&higher, 213.0) * 10.0);
+    let tail = |audio: &[[f32; 2]]| loudest(&audio[from..]);
+    assert!(tail(&plain) > 0.05 && tail(&render(0.0, 0.1)) < 0.001);
+}
+
+#[test]
+fn la_bateria_no_da_chasquidos_al_repetir_ni_al_parar() {
+    // El bombo grave se corta a sí mismo en cada semicorchea.
+    let mut rig = with_drums();
+    let kit = kits::kit(1);
+    let soft = DrumControls { kit, ..drums(Role::Kick, 1) };
+    rig.remote.send(Command::Drums { unit: 0, controls: soft });
+    let normal = steepest(&rig.render(1.0));
+    rig.remote.send(Command::Drums { unit: 0, controls: DrumControls { steps: u16::MAX, ..soft } });
+    let mut out = rig.render(2.0);
+    rig.remote.send(Command::Drums { unit: 0, controls: DrumControls { on: false, volume: 0.3, decay: 0.3, ..soft } });
+    out.extend(rig.render(0.05));
+    rig.remote.send(Command::FxAssign { deck: 0, unit: 0, on: false });
+    out.extend(rig.render(0.5));
+    let worst = steepest(&out);
+    assert!(worst < normal * 2.0, "escalón de {worst}, y lo normal es {normal}");
+}
+
+#[test]
+fn las_dos_baterias_comparten_compas_y_todos_los_kits_suenan() {
+    let mut rig = Rig::new();
+    for unit in 0..2 {
+        rig.remote.send(Command::FxAssign { deck: unit, unit, on: true });
+    }
+    rig.remote.send(Command::Drums { unit: 0, controls: drums(Role::Kick, 1) });
+    rig.render(1.3);
+    rig.remote.send(Command::Drums { unit: 1, controls: drums(Role::Clap, 1 << 4) });
+    rig.render(1.0);
+    let steps = rig.remote.shared.steps.each_ref().map(|s| s.load(Relaxed));
+    assert_eq!(steps[0], steps[1]);
+    for kit in 0..KITS {
+        for role in Role::ALL {
+            let mut rig = with_drums();
+            rig.remote.send(Command::Drums { unit: 0, controls: DrumControls { kit: kits::kit(kit), ..drums(role, 1) } });
+            let peak = loudest(&rig.render(0.4));
+            assert!((0.2..0.98).contains(&peak), "{} {}: {peak}", kits::name(kit), role.name());
+        }
     }
 }

@@ -35,7 +35,7 @@ Estados: **hecho**, **en parte**, **pendiente** y **fuera por ahora**.
 | --- | --- | --- |
 | Unidades de efectos asignables a cada plato | Hecho | Dos unidades, con tres efectos a la vez o uno con tres mandos. 13 efectos propios, al compás de la mezcla: Delay, Ping Pong, Reverb, Gater, Roll, Flanger, Phaser, Auto Filter, Auto Pan, Ring Mod, Lo-Fi, Drive y Noise |
 | Efectos de canal con un solo mando | Hecho | El filtro, solo o acompañado de Reverb, Delay, Noise, Gater, Flanger, Phaser o Lo-Fi |
-| Secuenciador de batería de 16 pasos con Duck | Pendiente | Entrega 5, con sonidos propios |
+| Secuenciador de batería de 16 pasos con Duck | Hecho | Una batería por unidad, así que pueden sonar dos sonidos a la vez. Seis kits propios de ocho sonidos, calculados con fórmulas, y ocho patrones propios por sonido |
 
 ## Mezcla
 
@@ -94,4 +94,4 @@ Estados: **hecho**, **en parte**, **pendiente** y **fuera por ahora**.
 2. **Bucles, saltos, puntos guardados, flux, inversa, KEY y la disposición de la captura.** Hecha.
 3. **Efectos, filtros, maximizador y grabación.** Hecho, salvo elegir entre varios modelos de ecualizador y de filtro.
 4. **Biblioteca con listas, tonalidad y atajos a medida.** Hechas la biblioteca, las listas, el historial y la tonalidad. Faltan favoritos, listas inteligentes, plato de escucha previa y atajos a medida.
-5. **Stems, secuenciador y platos de remezcla.**
+5. **Stems, secuenciador y platos de remezcla.** Hecho el secuenciador.
