@@ -10,6 +10,7 @@ use crate::{
     fx::Beat,
     parts::{Lanes, WHOLE},
     reader::{Mode, PLAIN, Reader, Region, SHORTEST, STRETCH_RANGE, Song, Start},
+    sequence::Sequence,
     track::Track,
 };
 
@@ -115,6 +116,8 @@ impl Shot {
 struct Next {
     shot: Option<Shot>,
     at: f64,
+    /// Lo ha puesto la secuencia, no una persona.
+    auto: bool,
 }
 
 struct Column {
@@ -260,7 +263,7 @@ impl Column {
     /// Deja listo el lector del sonido que espera, si ya le toca. Devuelve si ha tenido
     /// que calcular algo.
     fn prepare(&mut self, interp: &Interpolator, rate: f64, beat: Beat) -> bool {
-        let Some(Next { shot: Some(shot), at }) = &self.next else { return false };
+        let Some(Next { shot: Some(shot), at, .. }) = &self.next else { return false };
         let due = (at - beat.at) / beat.step;
         if !(0.0..AHEAD * rate).contains(&due) {
             return false;
@@ -411,6 +414,8 @@ pub struct Remix {
     columns: [Column; COLUMNS],
     /// Los sonidos empiezan en múltiplos de tantos golpes; `None`, al momento.
     pub quantum: Option<f64>,
+    /// Lo que se lanza solo.
+    pub sequence: Option<Box<Sequence>>,
     rate: f64,
     /// Muestras que faltan para poder preparar otro sonido.
     rest: usize,
@@ -423,6 +428,7 @@ impl Remix {
         Self {
             columns: std::array::from_fn(|_| Column::new(rate)),
             quantum: Some(1.0),
+            sequence: None,
             rate: rate as f64,
             rest: 0,
             apart: false,
@@ -432,7 +438,7 @@ impl Remix {
 
     /// Los mismos sonidos y mandos, para otra frecuencia de muestreo. Quedan en pausa.
     pub fn at_rate(self, rate: f32) -> Self {
-        let mut new = Self { quantum: self.quantum, ..Self::new(rate) };
+        let mut new = Self { quantum: self.quantum, sequence: self.sequence, ..Self::new(rate) };
         for (new, old) in new.columns.iter_mut().zip(self.columns) {
             new.filter = old.filter.at_rate(rate);
             new.set(old.controls);
@@ -467,28 +473,108 @@ impl Remix {
         self.columns[column].set(controls);
     }
 
+    /// Golpe en el que entra lo que se pide en `beat`.
+    pub fn next_beat(&self, beat: f64) -> f64 {
+        // Un clic justo después del golpe aún cuenta como suyo.
+        self.quantum.map_or(beat, |q| (beat / q - 0.01).ceil() * q)
+    }
+
+    /// Le cuenta a la secuencia lo que se lanza a mano.
+    fn note(&mut self, at: f64, column: usize, shot: Option<&Shot>) {
+        let old = self.sequence.as_mut().and_then(|s| s.note(at, column, shot));
+        self.columns[column].spend(old);
+    }
+
+    /// Cambia el sonido que la secuencia lanza en una celda.
+    pub fn fill(&mut self, column: usize, cell: usize, shot: Option<Shot>) {
+        let old = match &mut self.sequence {
+            Some(sequence) => sequence.fill(column, cell, shot),
+            None => shot,
+        };
+        self.columns[column].spend(old);
+    }
+
+    /// Pone en marcha la secuencia en el próximo golpe que toque, o la para.
+    pub fn run_sequence(&mut self, on: bool, beat: f64) {
+        let at = self.next_beat(beat);
+        if let Some(sequence) = &mut self.sequence {
+            sequence.run(on, at);
+        }
+        if !on {
+            self.drop_auto();
+        }
+    }
+
+    /// Cambia la secuencia. Devuelve la que había.
+    pub fn set_sequence(&mut self, sequence: Option<Box<Sequence>>) -> Option<Box<Sequence>> {
+        self.drop_auto();
+        std::mem::replace(&mut self.sequence, sequence)
+    }
+
+    /// Lo que había puesto a esperar la secuencia ya no suena.
+    fn drop_auto(&mut self) {
+        for column in &mut self.columns {
+            let waiting = column.next.take_if(|n| n.auto);
+            column.spend(waiting.and_then(|n| n.shot));
+        }
+    }
+
+    /// Pone a esperar lo que toca en la secuencia.
+    fn conduct(&mut self, beat: Beat, count: usize) {
+        let Some(sequence) = &mut self.sequence else { return };
+        let jump = sequence.advance(beat.at);
+        for next in self.columns.iter_mut().filter_map(|c| c.next.as_mut()).filter(|n| n.auto) {
+            next.at += jump;
+        }
+        // Con tiempo para prepararlo, como si se hubiera pulsado antes.
+        let until = beat.at + beat.step * (AHEAD * self.rate).max(count as f64);
+        for (i, column) in self.columns.iter_mut().enumerate().filter(|(_, c)| c.next.is_none()) {
+            if let Some((at, shot)) = sequence.due(i, until)
+                && (shot.is_some() || column.shot.is_some())
+            {
+                column.ready = None;
+                column.next = Some(Next { shot, at, auto: true });
+            }
+        }
+    }
+
     /// Prepara un sonido, o el silencio, para el próximo golpe que toque desde `beat`.
     pub fn cue(&mut self, column: usize, shot: Option<Shot>, beat: f64) {
-        // Un clic justo después del golpe aún cuenta como suyo.
-        let at = self.quantum.map_or(beat, |q| (beat / q - 0.01).ceil() * q);
-        let column = &mut self.columns[column];
-        if shot.is_none() && column.shot.is_none() {
-            let waiting = column.next.take();
-            column.spend(waiting.and_then(|n| n.shot));
-            return;
+        let at = self.next_beat(beat);
+        let silent = shot.is_none() && self.columns[column].shot.is_none();
+        if !silent {
+            self.note(at, column, shot.as_ref());
         }
+        if let Some(sequence) = &mut self.sequence {
+            sequence.yield_to(at, column);
+        }
+        if silent {
+            return self.drop_next(column);
+        }
+        let column = &mut self.columns[column];
         column.ready = None;
-        let old = column.next.replace(Next { shot, at });
+        let old = column.next.replace(Next { shot, at, auto: false });
         column.spend(old.and_then(|n| n.shot));
     }
 
+    /// Lo que esperaba su golpe en una columna ya no suena, ni cuenta para la secuencia.
+    fn drop_next(&mut self, column: usize) {
+        let waiting = self.columns[column].next.take();
+        if let Some((sequence, next)) = self.sequence.as_mut().zip(waiting.as_ref().filter(|n| !n.auto)) {
+            sequence.forget(next.at, column);
+        }
+        self.columns[column].spend(waiting.and_then(|n| n.shot));
+    }
+
     /// Suelta una celda que solo suena mientras se mantiene pulsada, y calla al momento.
-    pub fn release(&mut self, interp: &Interpolator, running: bool, column: usize, cell: usize) {
-        let column = &mut self.columns[column];
-        if column.next.as_ref().is_some_and(|n| n.shot.as_ref().is_some_and(|s| s.cell == cell)) {
-            let waiting = column.next.take();
-            column.spend(waiting.and_then(|n| n.shot));
-        } else if column.shot.as_ref().is_some_and(|s| s.cell == cell) {
+    pub fn release(&mut self, interp: &Interpolator, running: bool, beat: f64, column: usize, cell: usize) {
+        let this = |shot: &Option<Shot>| shot.as_ref().is_some_and(|s| s.cell == cell);
+        if self.columns[column].next.as_ref().is_some_and(|n| this(&n.shot)) {
+            self.drop_next(column);
+        }
+        if this(&self.columns[column].shot) {
+            self.note(beat, column, None);
+            let column = &mut self.columns[column];
             if running {
                 column.let_go(interp, self.rate);
             }
@@ -499,6 +585,9 @@ impl Remix {
 
     pub fn retouch(&mut self, interp: &Interpolator, step: f64, running: bool, column: usize, cell: usize, play: Play) {
         self.columns[column].retouch(interp, self.rate, step, running, cell, play);
+        if let Some(sequence) = &mut self.sequence {
+            sequence.retouch(column, cell, play);
+        }
     }
 
     /// Quita de una columna el sonido que está en pausa y el que esperaba.
@@ -566,6 +655,9 @@ impl Remix {
         let mut own = [[0.0; 2]; SLICE];
         let own = &mut own[..sound.len()];
         self.rest = self.rest.saturating_sub(own.len());
+        if running {
+            self.conduct(beat, own.len());
+        }
         if running && self.rest == 0 && self.columns.iter_mut().any(|c| c.prepare(interp, self.rate, beat)) {
             self.rest = (APART * self.rate) as usize;
         }
@@ -596,11 +688,15 @@ impl Remix {
     }
 
     pub fn shown(&self) -> [Shown; COLUMNS] {
-        self.columns.each_ref().map(|column| Shown {
-            cell: column.shot.as_ref().map_or(CELLS, |s| s.cell),
-            next: column.next.as_ref().and_then(|n| n.shot.as_ref()).map_or(CELLS, |s| s.cell),
-            stopping: column.next.as_ref().is_some_and(|n| n.shot.is_none()),
-            position: column.reader.position,
+        self.columns.each_ref().map(|column| {
+            // Lo que lanza la secuencia no parpadea: nadie espera a que entre.
+            let next = column.next.as_ref().filter(|n| !n.auto);
+            Shown {
+                cell: column.shot.as_ref().map_or(CELLS, |s| s.cell),
+                next: next.and_then(|n| n.shot.as_ref()).map_or(CELLS, |s| s.cell),
+                stopping: next.is_some_and(|n| n.shot.is_none()),
+                position: column.reader.position,
+            }
         })
     }
 }

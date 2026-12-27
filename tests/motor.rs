@@ -24,6 +24,7 @@ use kompas::{
     preview::Sound,
     recorder::Recorder,
     remix::{self, CELLS, ColumnControls, Play, Shot},
+    sequence::{self, Sequence, Step},
     stems::{PARTS, Stems},
     track::Track,
 };
@@ -389,7 +390,7 @@ fn el_hilo_de_audio_no_reserva_ni_libera_memoria() {
         rig.remote.send(Command::Cue { deck, down: true });
     }
     let mut remixed = remix_session().into_iter();
-    for step in 0..73 {
+    for step in 0..76 {
         for deck in 0..DECKS {
             rig.remote.send(match step {
                 5 => Command::Trigger { deck, frame: 9000.0, end: None },
@@ -416,7 +417,7 @@ fn el_hilo_de_audio_no_reserva_ni_libera_memoria() {
                 46 => Command::Drums { unit: deck % 2, controls: drums(Role::Ride, u16::MAX) },
                 54 if deck == 0 => Command::Record(Some(tape.take().unwrap())),
                 58 if deck == 0 => Command::Record(None),
-                59..=72 => remixed.next().unwrap(),
+                59..=75 => remixed.next().unwrap(),
                 12 if deck == 0 => Command::Phones(line.take()),
                 13 | 22 if deck < 2 => Command::Preview(previews[deck].take()),
                 16 if deck == 0 => Command::PreviewSeek(20_000.0),
@@ -1853,7 +1854,7 @@ fn looped(cell: usize, sound: &Arc<Track>, bpm: f64) -> Shot {
     Shot { cell, sound: sound.clone(), play }
 }
 
-/// Cincuenta y seis órdenes que pasan por todo lo que hace un plato de remezcla. Los
+/// Sesenta y ocho órdenes que pasan por todo lo que hace un plato de remezcla. Los
 /// sonidos no tienen más dueño que el motor.
 fn remix_session() -> Vec<Command> {
     let sound = |hz: f64| tone(hz, 0.5, 44_100, 0.3);
@@ -1864,6 +1865,7 @@ fn remix_session() -> Vec<Command> {
     let mut all = Vec::new();
     all.extend((0..DECKS).map(|deck| Command::Remix { deck, grid: remix_grid(130.0) }));
     all.extend((0..DECKS).map(|deck| Command::Quantum { deck, beats: None }));
+    all.extend((0..DECKS).map(|deck| Command::Sequence { deck, sequence: Some(Box::new(Sequence::new(0.25))) }));
     all.extend((0..DECKS).map(|deck| Command::Fire { deck, column: 0, shot: looped(0, &sound(300.0), 120.0) }));
     all.extend((0..DECKS).map(|deck| Command::Fire { deck, column: deck, shot: once(1, 500.0) }));
     let play = Play { semitones: 2.0, reverse: true, ..looped(0, &sound(1.0), 120.0).play };
@@ -1871,7 +1873,9 @@ fn remix_session() -> Vec<Command> {
     let controls = ColumnControls { filter: 0.5, fx: false, monitor: true, punch: true, ..ColumnControls::default() };
     all.extend((0..DECKS).map(|deck| Command::Column { deck, column: 0, controls }));
     all.extend((0..DECKS).map(|deck| Command::Fire { deck, column: 0, shot: looped(2, &sound(400.0), 125.0) }));
+    all.extend((0..DECKS).map(|deck| Command::DubSequence { deck, on: true }));
     all.extend((0..DECKS).map(|deck| Command::Let { deck, column: deck, cell: 1 }));
+    all.extend((0..DECKS).map(|deck| Command::Fill { deck, column: 0, cell: 2, shot: Some(looped(2, &sound(450.0), 125.0)) }));
     all.extend((0..DECKS).map(|deck| Command::Grid { deck, grid: Some(remix_grid(128.0)) }));
     all.extend((0..DECKS).map(|deck| Command::Play { deck, on: false }));
     all.extend((0..DECKS).map(|deck| Command::Play { deck, on: true }));
@@ -2098,6 +2102,170 @@ fn un_plato_de_remezcla_puede_ser_el_maestro_y_cambiar_de_tempo() {
     rig.render(3.0);
     near(rig.tempo(1), 120.0 / 110.0, 1e-9);
     near(rig.remote.shared.decks[1].phase.get() as f64, 0.0, 0.01);
+}
+
+/// Plato de remezcla a 120 BPM con cuantización de un cuarto de golpe.
+fn sequence_rig() -> Rig {
+    let mut rig = Rig::new();
+    rig.remote.send(Command::Remix { deck: 0, grid: remix_grid(120.0) });
+    rig.remote.send(Command::Quantum { deck: 0, beats: Some(0.25) });
+    rig.remote.send(Command::Crossfader(0.0));
+    rig
+}
+
+fn stage(rig: &Rig) -> sequence::Stage {
+    rig.remote.shared.decks[0].sequence.stage()
+}
+
+/// Un golpe suelto.
+fn hit(cell: usize) -> Shot {
+    let sound = clicks(&grid(120.0, 0.0, RATE), 0.2, RATE, 2000.0);
+    let shot = looped(cell, &sound, 120.0);
+    Shot { play: Play { looped: false, synced: false, ..shot.play }, ..shot }
+}
+
+fn fire(rig: &mut Rig, column: usize, shot: Shot) {
+    rig.remote.send(Command::Fire { deck: 0, column, shot });
+}
+
+/// Comprueba que los golpes de la salida caen donde se dice. El tramo empieza en el golpe `from`.
+fn expect_hits(out: &[[f32; 2]], from: f64, beats: &[f64]) {
+    let found: Vec<f64> = hits(out).iter().map(|t| from + t * 2.0).collect();
+    assert_eq!(found.len(), beats.len(), "{found:?}, y se esperaban {beats:?}");
+    found.iter().zip(beats).for_each(|(found, beat)| near(*found, *beat, 0.01));
+}
+
+#[test]
+fn una_secuencia_repite_lo_que_se_lanzo_en_su_golpe() {
+    use sequence::Stage::*;
+    let mut rig = sequence_rig();
+    rig.remote.send(Command::Sequence { deck: 0, sequence: Some(Box::new(Sequence::new(4.0))) });
+    rig.render(0.3);
+    assert_eq!(stage(&rig), Armed);
+    fire(&mut rig, 0, hit(0));
+    rig.render(0.7);
+    assert_eq!(stage(&rig), First);
+    // Al segundo va por el golpe 1,4 y entra en el 1,5. El otro, en el 3,25.
+    fire(&mut rig, 1, hit(5));
+    rig.render(0.88);
+    fire(&mut rig, 0, hit(1));
+    rig.render(0.37);
+    assert_eq!(stage(&rig), First);
+    // Desde el golpe 3,9, cuatro vueltas más.
+    let out = rig.render(8.0);
+    assert_eq!(stage(&rig), Playing);
+    let laps = |steps: &[f64], laps: std::ops::Range<i32>| -> Vec<f64> {
+        laps.flat_map(|lap| steps.iter().map(move |s| s + 4.0 * lap as f64)).collect()
+    };
+    expect_hits(&out, 3.9, &laps(&[0.0, 1.5, 3.25], 1..5));
+    let seen: Vec<Step> = rig.remote.shared.decks[0].sequence.steps().collect();
+    let step = |at, column, cell| Step { at, column, cell: Some(cell) };
+    assert_eq!(seen, [step(0.0, 0, 0), step(1.5, 1, 5), step(3.25, 0, 1)]);
+
+    // Encima se graba otro golpe, en el 2,75 de la vuelta, y se queda.
+    rig.remote.send(Command::DubSequence { deck: 0, on: true });
+    rig.render(1.35);
+    assert_eq!(stage(&rig), Over);
+    fire(&mut rig, 3, hit(2));
+    rig.render(1.65);
+    assert_eq!(stage(&rig), Playing);
+    let out = rig.render(4.0);
+    expect_hits(&out, 1.9, &laps(&[2.75, 3.25, 4.0, 5.5], 0..2));
+
+    // Parada no suena, ni siquiera lo que ya estaba esperando.
+    rig.remote.send(Command::RunSequence { deck: 0, on: false });
+    assert!(hits(&rig.render(3.0)).is_empty());
+    assert!(rig.playing(0));
+    // Al volver empieza por el principio, en el siguiente cuarto de golpe: el 0 del plato es ahora el 1,9.
+    rig.remote.send(Command::RunSequence { deck: 0, on: true });
+    expect_hits(&rig.render(2.5), 3.9, &[4.0, 5.5, 6.75, 7.25, 8.0]);
+    // Y con el plato parado, arranca también el plato.
+    rig.remote.send(Command::RunSequence { deck: 0, on: false });
+    rig.remote.send(Command::Play { deck: 0, on: false });
+    assert!(hits(&rig.render(1.0)).is_empty());
+    rig.remote.send(Command::RunSequence { deck: 0, on: true });
+    assert_eq!(hits(&rig.render(1.9)).len(), 4);
+    // Al borrarla no queda nada.
+    rig.remote.send(Command::Sequence { deck: 0, sequence: None });
+    assert!(hits(&rig.render(3.0)).is_empty());
+    assert_eq!((stage(&rig), rig.remote.shared.decks[0].sequence.steps().count()), (Empty, 0));
+}
+
+#[test]
+fn una_secuencia_recuerda_los_silencios_y_los_cambios_de_una_celda() {
+    let mut rig = sequence_rig();
+    let (low, high) = (tone(500.0, 2.0, RATE, 0.3), tone(1500.0, 2.0, RATE, 0.3));
+    rig.remote.send(Command::Sequence { deck: 0, sequence: Some(Box::new(Sequence::new(4.0))) });
+    let count = |rig: &Rig| rig.remote.shared.decks[0].sequence.steps().count();
+    fire(&mut rig, 0, looped(0, &low, 120.0));
+    // Una celda de las que se mantienen suena de 0,5 a 0,6 s.
+    rig.render(0.45);
+    let held = looped(3, &high, 120.0);
+    fire(&mut rig, 1, held.clone());
+    rig.render(0.15);
+    rig.remote.send(Command::Let { deck: 0, column: 1, cell: 3 });
+    rig.render(0.35);
+    rig.remote.send(Command::Hush { deck: 0, column: 0 });
+    rig.render(0.77);
+    assert_eq!(count(&rig), 4);
+    // Si se suelta antes de que llegue a sonar, no cuenta.
+    fire(&mut rig, 1, held);
+    rig.render(0.01);
+    assert_eq!(count(&rig), 5);
+    rig.remote.send(Command::Let { deck: 0, column: 1, cell: 3 });
+    rig.render(0.27);
+    assert_eq!(count(&rig), 4);
+    // Van dos segundos: empieza la segunda vuelta.
+    let lap = rig.render(2.0);
+    near(amplitude(&lap[2400..45_000], 500.0), 0.3, 0.01);
+    near(amplitude(&lap[25_000..28_600], 1500.0), 0.3, 0.02);
+    near(amplitude(&lap[30_000..45_000], 1500.0), 0.0, 0.001);
+    assert!(loudest(&lap[50_400..95_000]) < 1e-3, "se calla a la mitad");
+    // Otro sonido en la celda cambia lo que lanza; sin ninguno, no lanza nada.
+    rig.remote.send(Command::Fill { deck: 0, column: 0, cell: 0, shot: Some(looped(0, &high, 120.0)) });
+    rig.render(2.0);
+    let lap = rig.render(2.0);
+    near(amplitude(&lap[2400..21_600], 1500.0), 0.3, 0.01);
+    near(amplitude(&lap[2400..21_600], 500.0), 0.0, 0.001);
+    rig.remote.send(Command::Fill { deck: 0, column: 0, cell: 0, shot: None });
+    rig.render(2.0);
+    let lap = rig.render(2.0);
+    assert!(loudest(&lap[..21_600]) < 1e-3 && loudest(&lap[25_000..28_000]) > 0.2);
+}
+
+#[test]
+fn una_secuencia_guardada_suena_igual_y_sigue_a_otro_plato() {
+    let steps = [(0.0, Some(0)), (1.0, Some(0)), (2.5, Some(4)), (3.0, None)].map(|(at, cell)| Step { at, column: 2, cell });
+    let saved = || Some(Box::new(Sequence::from_steps(4.0, &steps, |_, cell| Some(hit(cell)))));
+    // En un plato recién cargado empieza por el primer golpe, también si no hay a quién seguir.
+    for synced in [false, true] {
+        let mut rig = sequence_rig();
+        rig.remote.send(Command::Sequence { deck: 0, sequence: saved() });
+        if synced {
+            rig.sync(0);
+        }
+        rig.render(0.5);
+        rig.remote.send(Command::RunSequence { deck: 0, on: true });
+        let mut out = vec![[0.0; 2]; 4800];
+        out.extend(rig.render(3.0));
+        expect_hits(&out, -0.2, &[0.0, 1.0, 2.5, 4.0, 5.0]);
+    }
+    let mut rig = remix_rig(100.0);
+    rig.sync(1);
+    rig.remote.send(Command::Quantum { deck: 1, beats: Some(4.0) });
+    rig.remote.send(Command::Sequence { deck: 1, sequence: saved() });
+    rig.remote.send(Command::RunSequence { deck: 1, on: true });
+    alone(&mut rig);
+    rig.render(30.0);
+    let base = grid(124.0, 0.30, 44_100).beat_at(rig.position(0));
+    let found: Vec<f64> = hits(&rig.render(8.0)).iter().map(|t| base + t * 124.0 / 60.0).collect();
+    assert!((11..=14).contains(&found.len()), "{found:?}");
+    for beat in &found {
+        let place = beat * 2.0;
+        near(place - place.round(), 0.0, 0.024);
+    }
+    let gaps: Vec<f64> = found.windows(2).map(|w| ((w[1] - w[0]) * 2.0).round() / 2.0).collect();
+    assert!(gaps.windows(3).all(|g| (g.iter().sum::<f64>() - 4.0).abs() < 1e-9), "{gaps:?}");
 }
 
 fn record_loop(rig: &mut Rig, beats: u32) {

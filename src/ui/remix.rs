@@ -16,6 +16,7 @@ use super::{
     deck::{Dragged, Row, beats_label, key_label},
     favorites::carry,
     keys::{Action, Holder},
+    sequence::BUTTONS,
     theme::*,
     wave,
     widgets::*,
@@ -26,7 +27,8 @@ use crate::{
     grid::Grid,
     lists::safe,
     loudness,
-    remix::{CELLS, COLUMNS, RATE, Shot},
+    remix::{CELLS, COLUMNS, RATE},
+    sequence::Stage,
     stems::PARTS,
     sets::{Cell, Knobs, News, QUANTA, Set, Take, guess_beats},
     waveform::{BIN, Column},
@@ -63,6 +65,9 @@ pub(super) struct Slots {
     /// Ya está en el disco.
     kept: bool,
     renaming: Option<(String, bool)>,
+    /// Golpes que durará la próxima secuencia, y en qué estaba la de ahora.
+    pub beats: u32,
+    pub sequencing: Stage,
 }
 
 fn base(bpm: f64) -> Arc<Grid> {
@@ -144,6 +149,8 @@ impl App {
             touched: None,
             kept,
             renaming: None,
+            beats: 16,
+            sequencing: Stage::Empty,
         }));
         d.keylock = knobs.iter().any(|k| k.keylock);
         self.send(Command::Remix { deck, grid: base(bpm) });
@@ -151,6 +158,7 @@ impl App {
         for (column, knobs) in knobs.into_iter().enumerate() {
             self.send(Command::Column { deck, column, controls: knobs.controls() });
         }
+        self.send_sequence(deck);
         self.keep_input();
         self.send_gain(deck);
         self.send_tempo(deck);
@@ -201,7 +209,7 @@ impl App {
     }
 
     /// Apunta que hay cambios que guardar. Un conjunto vacío no se guarda hasta que tiene algo.
-    fn touch(&mut self, deck: usize) {
+    pub(super) fn touch(&mut self, deck: usize) {
         if let Some(s) = &mut self.decks[deck].remix
             && (s.kept || !s.set.is_empty())
         {
@@ -220,7 +228,10 @@ impl App {
     }
 
     pub(super) fn keep_sets(&mut self, now: bool) {
-        (0..DECKS).for_each(|deck| self.keep_set(deck, now));
+        for deck in 0..DECKS {
+            self.keep_sequence(deck);
+            self.keep_set(deck, now);
+        }
     }
 
     /// Falta guardar algo: hay que volver a pasar pronto.
@@ -269,6 +280,8 @@ impl App {
         if let Some(s) = &mut self.decks[deck].remix {
             s.set.cells[column][cell] = sound;
         }
+        let shot = self.shot(deck, column, cell);
+        self.send(Command::Fill { deck, column, cell, shot });
         self.touch(deck);
     }
 
@@ -364,15 +377,14 @@ impl App {
 
     /// Lanza el sonido de una celda o, si está libre, captura en ella.
     fn press_cell(&mut self, deck: usize, at: (usize, usize), holder: Holder) {
-        let leveled = self.decks[deck].auto_gain;
-        let key = self.decks[deck].key;
+        let shot = self.shot(deck, at.0, at.1);
         let Some(s) = &mut self.decks[deck].remix else { return };
         let (column, cell) = at;
         s.chosen = Some(at);
         if s.waiting.contains(&at) {
             return;
         }
-        let Some(c) = &s.set.cells[column][cell] else {
+        let Some((c, shot)) = s.set.cells[column][cell].as_ref().zip(shot) else {
             match self.source_of(deck) {
                 Some(source) => self.capture(deck, at, source),
                 None => self.say("No hay ningún plato de pista del que capturar."),
@@ -382,7 +394,6 @@ impl App {
         if c.gate {
             s.held.push((column, cell, holder));
         }
-        let shot = Shot { cell, sound: c.sound.clone(), play: c.play(leveled, key) };
         self.send(Command::Fire { deck, column, shot });
     }
 
@@ -401,7 +412,11 @@ impl App {
         }
     }
 
+    /// Calla las cuatro columnas y para la secuencia. Mientras se graba una, queda grabado.
     pub(super) fn hush_all(&mut self, deck: usize) {
+        if self.remote.shared.decks[deck].sequence.stage() == Stage::Playing {
+            self.toggle_sequence(deck);
+        }
         (0..COLUMNS).for_each(|column| self.send(Command::Hush { deck, column }));
     }
 
@@ -480,14 +495,11 @@ impl App {
         }
     }
 
-    /// El tono o la ganancia del canal han cambiado: lo nota lo que está sonando.
+    /// El tono o la ganancia del canal han cambiado: lo nota lo que suena y la secuencia.
     pub(super) fn retouch_playing(&mut self, deck: usize) {
         for column in 0..COLUMNS {
-            let state = &self.remote.shared.decks[deck].columns[column];
-            for cell in [state.cell.load(Relaxed), state.next.load(Relaxed)] {
-                if cell < CELLS {
-                    self.retouch(deck, (column, cell));
-                }
+            for cell in self.cells_in_use(deck, column) {
+                self.retouch(deck, (column, cell));
             }
         }
     }
@@ -518,7 +530,9 @@ impl App {
                 let quantum = s.set.quantum + step;
                 self.set_quantum(deck, true, quantum);
             }
-            Action::LoopIn | Action::LoopOut | Action::Flux | Action::Reverse | Action::Stems if first => {
+            Action::LoopIn if first => self.record_sequence(deck),
+            Action::LoopOut if first => self.toggle_sequence(deck),
+            Action::Flux | Action::Reverse | Action::Stems if first => {
                 self.say("Esa tecla es para los platos de pista.");
             }
             Action::Hot(_) | Action::Cue(_) | Action::CuePlay | Action::MutePart(_) | Action::ToggleLoop => {}
@@ -590,12 +604,12 @@ impl App {
         }
     }
 
-    /// PLAY, STOP, páginas y cuándo entran los sonidos.
+    /// PLAY, STOP, páginas, la secuencia y cuándo entran los sonidos.
     pub(super) fn remix_transport(&mut self, ui: &mut egui::Ui, bar: Rect, deck: usize) {
         ui.painter().rect_filled(bar, 0.0, BAR);
         let mut row = Row { rect: bar.shrink2(vec2(8.0, 3.0)), gap: 4.0 };
         self.play_button(ui, row.left(56.0), deck);
-        let help = format!("Callar las cuatro columnas en el próximo golpe{}", self.key_of(Action::Cue(deck)));
+        let help = format!("Callar las cuatro columnas en el próximo golpe y parar la secuencia{}", self.key_of(Action::Cue(deck)));
         if pressed(&plain(ui, row.left(44.0), "STOP", false, YELLOW).on_hover_text(help)) {
             self.hush_all(deck);
         }
@@ -630,8 +644,13 @@ impl App {
         if button(ui, middle, &label, quantize, DECK[deck]).on_hover_text(help).clicked() {
             self.set_quantum(deck, !quantize, quantum);
         }
-        let name = row.right(44.0);
-        ui.painter().text(name.right_center(), Align2::RIGHT_CENTER, "QUANT", font(10.5), DIM);
+        // Si no hay sitio para todo, lo que sobra es el nombre.
+        if row.rect.width() > BUTTONS + 44.0 {
+            let name = row.right(40.0);
+            ui.painter().text(name.right_center(), Align2::RIGHT_CENTER, "QUANT", font(10.5), DIM);
+        }
+        row.rect.min.x += 8.0;
+        self.sequence_row(ui, row.rect, deck);
     }
 
     /// Las cuatro columnas: lo que suena, sus mandos y las celdas.

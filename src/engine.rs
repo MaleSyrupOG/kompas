@@ -25,6 +25,7 @@ use crate::{
     preview::{self, Sound},
     reader::{Mode, PLAIN, Reader, Region, SHORTEST, STRETCH_RANGE, Song, Start},
     remix::{self, CELLS, COLUMNS, ColumnControls, Play, Remix, Shot},
+    sequence::{Sequence, SequenceState},
     stems::Stems,
     track::Track,
 };
@@ -71,6 +72,14 @@ pub enum Command {
     LiveInput(Option<Box<Receiver>>),
     /// Deja el plato vacío, listo para una pista.
     Eject { deck: usize },
+    /// Cambia la secuencia de un plato de remezcla. Una nueva se graba desde el primer sonido.
+    Sequence { deck: usize, sequence: Option<Box<Sequence>> },
+    /// Pone en marcha la secuencia o la para.
+    RunSequence { deck: usize, on: bool },
+    /// Graba encima de la secuencia durante una vuelta, o deja de hacerlo.
+    DubSequence { deck: usize, on: bool },
+    /// Ha cambiado el sonido de una celda, y la secuencia lanzará el nuevo.
+    Fill { deck: usize, column: usize, cell: usize, shot: Option<Shot> },
     /// Lanza un sonido en una columna. Si el plato está parado, arranca.
     Fire { deck: usize, column: usize, shot: Shot },
     /// Calla una columna en el próximo golpe.
@@ -231,6 +240,7 @@ pub struct DeckState {
     pub level: AtomicF32,
     /// Columnas de un plato de remezcla.
     pub columns: [ColumnState; COLUMNS],
+    pub sequence: SequenceState,
 }
 
 pub struct ColumnState {
@@ -296,6 +306,7 @@ enum Retired {
     Stems(#[allow(dead_code)] Arc<Stems>),
     Loop(#[allow(dead_code)] Spent),
     Live(#[allow(dead_code)] Box<Receiver>),
+    Sequence(#[allow(dead_code)] Box<Sequence>),
 }
 
 /// Lado de la interfaz: envía órdenes y lee el estado.
@@ -1151,6 +1162,17 @@ impl Engine {
         [1.0, 0.5, 2.0].into_iter().min_by(|a, b| distance(a).total_cmp(&distance(b)))
     }
 
+    /// Arranca un plato de remezcla porque se ha lanzado algo en él.
+    fn start_remix(&mut self, deck: usize) {
+        let d = &mut self.decks[deck];
+        if d.remix.idle() {
+            // Sin nadie a quien seguir, suena en cuanto se pulsa.
+            d.set_position(0.0);
+        }
+        self.align(deck);
+        self.decks[deck].start(&self.interp);
+    }
+
     /// Mueve un plato al golpe del maestro.
     fn align(&mut self, deck: usize) {
         let Some(error) = self.sync_error(deck) else { return };
@@ -1279,6 +1301,9 @@ impl Engine {
         let old = d.track.take();
         let old_grid = std::mem::replace(&mut d.grid, grid);
         let old_stems = d.stems.take();
+        let old_sequence = d.remix.sequence.take();
+        self.shared.decks[deck].sequence.clear();
+        self.retire(old_sequence.map(Retired::Sequence));
         self.retire(old_stems.map(Retired::Stems));
         self.retire(old.map(Retired::Track));
         self.retire(old_grid.map(Retired::Grid));
@@ -1327,16 +1352,37 @@ impl Engine {
                     return self.retire(Some(Retired::Track(shot.sound)));
                 }
                 if !d.playing {
-                    if d.remix.idle() {
-                        // Sin nadie a quien seguir, suena en cuanto se pulsa.
-                        d.set_position(0.0);
-                    }
-                    self.align(deck);
-                    self.decks[deck].start(&self.interp);
+                    self.start_remix(deck);
                 }
                 let d = &mut self.decks[deck];
                 let beat = d.beat().unwrap_or(0.0);
                 d.remix.cue(column, Some(shot), beat);
+                self.collect(deck);
+            }
+            Command::Sequence { deck, sequence } => {
+                let old = self.decks[deck].remix.set_sequence(sequence);
+                self.shared.decks[deck].sequence.clear();
+                self.retire(old.map(Retired::Sequence));
+                self.collect(deck);
+            }
+            Command::RunSequence { deck, on } => {
+                if on && self.decks[deck].remixing && !self.decks[deck].playing {
+                    self.start_remix(deck);
+                }
+                let d = &mut self.decks[deck];
+                let beat = d.beat().unwrap_or(0.0);
+                d.remix.run_sequence(on, beat);
+                self.collect(deck);
+            }
+            Command::DubSequence { deck, on } => {
+                let d = &mut self.decks[deck];
+                let beat = d.beat().unwrap_or(0.0);
+                if let Some(sequence) = &mut d.remix.sequence {
+                    sequence.dub(on, beat);
+                }
+            }
+            Command::Fill { deck, column, cell, shot } => {
+                self.decks[deck].remix.fill(column, cell, shot);
                 self.collect(deck);
             }
             Command::Hush { deck, column } => {
@@ -1351,7 +1397,8 @@ impl Engine {
             }
             Command::Let { deck, column, cell } => {
                 let d = &mut self.decks[deck];
-                d.remix.release(&self.interp, d.playing, column, cell);
+                let beat = d.beat().unwrap_or(0.0);
+                d.remix.release(&self.interp, d.playing, beat, column, cell);
                 self.collect(deck);
             }
             Command::Retouch { deck, column, cell, play } => {
@@ -1672,6 +1719,9 @@ impl Engine {
                 shown.next.store(column.next, Relaxed);
                 shown.stopping.store(column.stopping, Relaxed);
                 shown.position.set(column.position);
+            }
+            if let Some(sequence) = &mut deck.remix.sequence {
+                sequence.publish(&state.sequence);
             }
         }
         (0..DECKS).for_each(|deck| self.collect(deck));
