@@ -15,6 +15,7 @@ use cpal::{
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
 
+use crate::language::tr;
 use crate::{
     clock,
     direct::Mode,
@@ -225,9 +226,9 @@ impl Audio {
     /// Abre otro dispositivo para los auriculares. Lo que devuelve va al motor.
     pub fn open_phones(&mut self, id: &str, frames: Option<u32>, mode: Mode) -> Result<Line, String> {
         self.phones = None;
-        let main = self.opened.as_ref().ok_or("Antes hay que elegir los altavoces")?;
+        let main = self.opened.as_ref().ok_or(tr("Antes hay que elegir los altavoces"))?;
         if main.id == id {
-            return Err("Ese dispositivo ya es el de los altavoces".into());
+            return Err(tr("Ese dispositivo ya es el de los altavoces").into());
         }
         let (line, receiver) = phones::line(main.sample_rate);
         let failed = Arc::new(AtomicBool::new(false));
@@ -246,7 +247,7 @@ impl Audio {
             None => host.default_input_device(),
             Some(id) => id.parse().ok().and_then(|id| host.device_by_id(&id)),
         }
-        .ok_or("No hay ningún micrófono ni otra entrada de sonido")?;
+        .ok_or(tr("No hay ningún micrófono ni otra entrada de sonido"))?;
         let failed = Arc::new(AtomicBool::new(false));
         let (stream, opened, receiver) = open_input_stream(&failed, &device, pair, frames)?;
         self.input = Some(Input { _stream: stream, failed, opened });
@@ -308,9 +309,9 @@ fn trusted(broken: &[(Mode, String)], device: &Device, mode: Mode) -> Mode {
 /// Por qué ha fallado, en pocas palabras.
 fn reason(error: cpal::Error) -> String {
     match error.kind() {
-        ErrorKind::DeviceNotAvailable => "no está disponible o se ha desconectado".into(),
-        ErrorKind::DeviceBusy => "lo está usando otro programa en exclusiva".into(),
-        ErrorKind::PermissionDenied => "el sistema no da permiso para usarlo".into(),
+        ErrorKind::DeviceNotAvailable => tr("no está disponible o se ha desconectado").into(),
+        ErrorKind::DeviceBusy => tr("lo está usando otro programa en exclusiva").into(),
+        ErrorKind::PermissionDenied => tr("el sistema no da permiso para usarlo").into(),
         _ => error.to_string(),
     }
 }
@@ -321,7 +322,7 @@ fn find(id: Option<&str>) -> Result<Device, String> {
         None => host.default_output_device(),
         Some(id) => id.parse().ok().and_then(|id| host.device_by_id(&id)),
     }
-    .ok_or("No se encuentra el dispositivo de sonido".into())
+    .ok_or(tr("No se encuentra el dispositivo de sonido").into())
 }
 
 fn buffer_size(frames: Option<u32>, supported: &SupportedBufferSize) -> BufferSize {
@@ -346,7 +347,7 @@ macro_rules! by_format {
             SampleFormat::U16 => { type $t = u16; $body }
             SampleFormat::U24 => { type $t = U24; $body }
             SampleFormat::U32 => { type $t = u32; $body }
-            other => Err(format!("Formato de sonido no compatible: {other}")),
+            other => Err(trf!("Formato de sonido no compatible: {}", other)),
         }
     };
 }
@@ -363,7 +364,7 @@ fn open_input_stream(
     frames: Option<u32>,
 ) -> Result<(cpal::Stream, Opened, Receiver), String> {
     let supported =
-        device.default_input_config().map_err(|e| format!("La entrada de sonido no responde: {}", reason(e)))?;
+        device.default_input_config().map_err(|e| trf!("La entrada de sonido no responde: {}", reason(e)))?;
     let mut config: StreamConfig = supported.config();
     config.buffer_size = buffer_size(frames, supported.buffer_size());
     let format = supported.sample_format();
@@ -378,7 +379,7 @@ fn open_input_stream(
         }
         build(StreamConfig { buffer_size: BufferSize::Default, ..config })
     })?;
-    stream.play().map_err(|e| format!("No se puede abrir la entrada: {}", reason(e)))?;
+    stream.play().map_err(|e| trf!("No se puede abrir la entrada: {}", reason(e)))?;
     Ok((stream, describe(device, &config), receiver))
 }
 
@@ -412,7 +413,7 @@ where
             },
             None,
         )
-        .map_err(|e| format!("No se puede abrir la entrada: {}", reason(e)))
+        .map_err(|e| trf!("No se puede abrir la entrada: {}", reason(e)))
 }
 
 fn describe(device: &Device, config: &StreamConfig) -> Opened {
@@ -505,10 +506,10 @@ fn open_stream<S: Source>(
     let _ = mode;
 
     let supported =
-        device.default_output_config().map_err(|e| format!("El dispositivo de sonido no responde: {}", reason(e)))?;
+        device.default_output_config().map_err(|e| trf!("El dispositivo de sonido no responde: {}", reason(e)))?;
     let mut config: StreamConfig = supported.config();
     config.buffer_size = buffer_size(frames, supported.buffer_size());
-    source.lock().map_err(|_| "El motor de audio se ha detenido")?.set_rate(config.sample_rate);
+    source.lock().map_err(|_| tr("El motor de audio se ha detenido"))?.set_rate(config.sample_rate);
 
     let format = supported.sample_format();
     let build = |config: StreamConfig| {
@@ -522,7 +523,7 @@ fn open_stream<S: Source>(
         }
         build(StreamConfig { buffer_size: BufferSize::Default, ..config })
     })?;
-    stream.play().map_err(|e| format!("No se puede iniciar el sonido: {}", reason(e)))?;
+    stream.play().map_err(|e| trf!("No se puede iniciar el sonido: {}", reason(e)))?;
     Ok((Stream::Usual { _stream: stream }, describe(device, &config)))
 }
 
@@ -554,9 +555,9 @@ fn build<T: SizedSample + FromSample<f32>, S: Source>(
             },
             None,
         )
-        .map_err(|e| format!("No se puede abrir el dispositivo de sonido: {}", reason(e)))
+        .map_err(|e| trf!("No se puede abrir el dispositivo de sonido: {}", reason(e)))
 }
 
 fn name(device: &Device) -> String {
-    device.description().map_or_else(|_| "Tarjeta de sonido".into(), |d| d.name().to_string())
+    device.description().map_or_else(|_| tr("Tarjeta de sonido").into(), |d| d.name().to_string())
 }

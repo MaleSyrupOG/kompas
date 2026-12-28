@@ -35,6 +35,7 @@ use std::{
 
 use eframe::egui::{self, Rect, UiBuilder, pos2, vec2};
 
+use crate::language::{self, tr};
 use crate::{
     audio::{Audio, DeviceInfo},
     controls,
@@ -252,12 +253,13 @@ impl App {
         theme::apply(&cc.egui_ctx);
         let (audio, remote) = Audio::new();
         let settings = Settings::load();
+        language::choose(settings.language);
         let mut app = Self {
             audio,
             remote,
             library: Library::new(waker(&cc.egui_ctx)),
             shop: Shop::new(shop::folder(), waker(&cc.egui_ctx)),
-            sets: Shelf::new(recorder::default_folder().join("Remezclas"), waker(&cc.egui_ctx)),
+            sets: Shelf::new(recorder::default_folder().join(tr("Remezclas")), waker(&cc.egui_ctx)),
             copied: None,
             decks: [Side::Left, Side::Right, Side::Left, Side::Right].map(Deck::new),
             units: settings.fx.map(UnitControls::new),
@@ -360,11 +362,11 @@ impl App {
             // La tarjeta guardada puede estar desenchufada: se prueba con la de Windows.
             result = self.audio.open(None, self.settings.buffer, self.settings.mode);
             if result.is_ok() {
-                self.say("La tarjeta elegida no está disponible. Se usa la predeterminada.");
+                self.say(tr("La tarjeta elegida no está disponible. Se usa la predeterminada."));
             }
         }
         if let Err(error) = result {
-            self.say(format!("Sin sonido. {error}"));
+            self.say(trf!("Sin sonido. {}", error));
         }
         self.send_output();
         self.open_phones();
@@ -395,7 +397,7 @@ impl App {
             Some(id) if self.audio.opened.is_some() => match self.audio.open_phones(&id, self.settings.buffer, self.settings.mode) {
                 Ok(line) => Some(line),
                 Err(error) => {
-                    self.say(format!("Los auriculares no suenan. {error}."));
+                    self.say(trf!("Los auriculares no suenan. {}.", error));
                     None
                 }
             },
@@ -420,7 +422,7 @@ impl App {
             }
             Err(error) => {
                 let folder = self.recordings_folder();
-                self.say(format!("No se puede grabar en {}: {error}.", folder.display()));
+                self.say(trf!("No se puede grabar en {}: {}.", folder.display(), error));
             }
         }
     }
@@ -430,15 +432,16 @@ impl App {
         self.send(Command::Record(None));
         let rate = self.audio.opened.as_ref().map_or(48_000, |o| o.sample_rate);
         self.say(match recorder.finish() {
-            Err(error) => format!("La grabación se ha cortado: {error}. Lo anterior está en {}.", self.recordings_folder().display()),
+            Err(error) => trf!("La grabación se ha cortado: {}. Lo anterior está en {}.", error, self.recordings_folder().display()),
             Ok(done) => {
                 let file = done.files.last().map(|f| f.display().to_string()).unwrap_or_default();
-                let mut text = format!("Grabado en {file}");
+                let mut text = trf!("Grabado en {}", file);
                 if done.files.len() > 1 {
-                    text += &format!(" y {} archivos anteriores", done.files.len() - 1);
+                    text += " ";
+                    text += &trf!("y {} archivos anteriores", done.files.len() - 1);
                 }
                 if done.lost > 0 {
-                    text += &format!(". Faltan {:.1} s: el disco no daba abasto", done.lost as f64 / rate as f64);
+                    text += &trf!(". Faltan {} s: el disco no daba abasto", format_args!("{:.1}", done.lost as f64 / rate as f64));
                 }
                 text + "."
             }
@@ -460,7 +463,7 @@ impl App {
             return self.fill_cell(deck, path, None);
         }
         if self.playing(deck) {
-            self.say(format!("Para el plato {} antes de cargar otra pista.", theme::LETTER[deck]));
+            self.say(trf!("Para el plato {} antes de cargar otra pista.", theme::LETTER[deck]));
             return;
         }
         let d = &mut self.decks[deck];
@@ -476,7 +479,7 @@ impl App {
         let empty = decks.iter().find(|d| free(self, **d) && self.decks[**d].track.is_none());
         match empty.or_else(|| decks.iter().find(|d| free(self, **d))) {
             Some(deck) => self.load(*deck, path),
-            None => self.say("No hay ningún plato de pista libre. Para uno para cargar otra."),
+            None => self.say(tr("No hay ningún plato de pista libre. Para uno para cargar otra.")),
         }
     }
 
@@ -488,7 +491,7 @@ impl App {
         match result {
             Err(error) => self.say(format!("{name}: {error}.")),
             Ok(_) if self.playing(deck) => {
-                self.say(format!("El plato {} ya está sonando: no se ha cargado {name}.", theme::LETTER[deck]));
+                self.say(trf!("El plato {} ya está sonando: no se ha cargado {}.", theme::LETTER[deck], name));
             }
             Ok(loaded) => {
                 let Loaded { track, path, grid, loudness, notes, id, .. } = *loaded;
@@ -529,10 +532,10 @@ impl App {
                 dialog = dialog.set_directory(folder);
             }
             let picked = match what {
-                Pick::Music => dialog.set_title("Elige tu carpeta de música").pick_folder(),
-                Pick::Recordings => dialog.set_title("Elige dónde guardar las grabaciones").pick_folder(),
+                Pick::Music => dialog.set_title(tr("Elige tu carpeta de música")).pick_folder(),
+                Pick::Recordings => dialog.set_title(tr("Elige dónde guardar las grabaciones")).pick_folder(),
                 Pick::Track { .. } | Pick::Cell { .. } => {
-                    dialog.set_title("Elige una pista").add_filter("Audio", EXTENSIONS).pick_file()
+                    dialog.set_title(tr("Elige una pista")).add_filter("Audio", EXTENSIONS).pick_file()
                 }
             };
             let _ = sender.send((what, picked));
@@ -735,7 +738,7 @@ impl App {
 
     fn toggle_sync(&mut self, deck: usize) {
         if self.decks[deck].grid.is_none() && self.decks[deck].track.is_some() && !self.decks[deck].synced {
-            self.say("Esta pista no tiene rejilla de tiempos. Pulsa su BPM para marcar el ritmo.");
+            self.say(tr("Esta pista no tiene rejilla de tiempos. Pulsa su BPM para marcar el ritmo."));
         }
         self.decks[deck].synced ^= true;
         let on = self.decks[deck].synced;
@@ -875,7 +878,7 @@ impl App {
             } else if is_audio(&path) {
                 self.load_anywhere(path);
             } else {
-                self.say("Ese archivo no es de un formato de audio compatible.");
+                self.say(tr("Ese archivo no es de un formato de audio compatible."));
             }
         }
         if self.recorder.as_ref().is_some_and(Recorder::failed) {
@@ -884,13 +887,13 @@ impl App {
         if self.audio.take_failure() {
             self.open_audio();
             if self.audio.opened.is_some() {
-                self.say("Se ha perdido la tarjeta de sonido. Sigue por la predeterminada.");
+                self.say(tr("Se ha perdido la tarjeta de sonido. Sigue por la predeterminada."));
             }
         }
         if self.audio.take_phones_failure() {
             self.open_phones();
             if !self.audio.has_phones() {
-                self.say("Se han desconectado los auriculares. Cuando vuelvan, pulsa Volver a buscar en Sonido.");
+                self.say(tr("Se han desconectado los auriculares. Cuando vuelvan, pulsa Volver a buscar en Sonido."));
             }
         }
         self.check_preview();
@@ -1110,6 +1113,13 @@ impl eframe::App for App {
 /// Para dibujar encima de algo ya colocado, sin mover lo que viene después.
 fn floating(ui: &mut egui::Ui, rect: Rect) -> egui::Ui {
     ui.new_child(UiBuilder::new().max_rect(rect))
+}
+
+/// Textos que están en tablas y se traducen al mostrarlos.
+#[cfg(test)]
+pub fn table_texts() -> impl Iterator<Item = &'static str> {
+    let tags = theme::TAGS.iter().map(|(name, _)| *name);
+    tags.chain(keys::help_texts()).chain([deck::CUE_HELP])
 }
 
 /// Icono propio: una aguja de compás sobre un disco.

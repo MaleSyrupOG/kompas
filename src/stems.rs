@@ -76,7 +76,7 @@ impl Stems {
     }
 
     pub fn name(&self, part: usize) -> &str {
-        self.names.as_ref().map_or(NAMES[part], |names| &names[part])
+        self.names.as_ref().map_or(crate::language::tr(NAMES[part]), |names| &names[part])
     }
 
     /// Un trozo de la canción con cada parte a su volumen.

@@ -11,6 +11,7 @@ use super::{
     wave,
     widgets::*,
 };
+use crate::language::{self, Language, tr};
 use crate::{
     remix::COLUMNS,
     settings::{LAYOUTS, Layout, Look},
@@ -38,7 +39,7 @@ fn sample(painter: &egui::Painter, rect: Rect, look: Look) {
 }
 
 fn caption(ui: &mut egui::Ui, text: &str) {
-    let (rect, _) = ui.allocate_exact_size(vec2(92.0, 20.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(110.0, 20.0), Sense::hover());
     ui.painter().text(rect.left_center(), Align2::LEFT_CENTER, text, font(13.0), DIM);
 }
 
@@ -57,8 +58,8 @@ impl App {
     pub(super) fn screen_menu(&mut self, ui: &mut egui::Ui, cell: Rect) {
         let current = self.settings.layout;
         let saved = self.settings.layouts.iter().find(|(_, l)| *l == current).map(|(name, _)| name.clone());
-        let label = saved.unwrap_or(if current.four_decks { "4 platos" } else { "2 platos" }.into());
-        let response = button(ui, cell, "", false, TEXT).on_hover_text("Elegir lo que se ve en la pantalla");
+        let label = saved.unwrap_or(if current.four_decks { tr("4 platos") } else { tr("2 platos") }.into());
+        let response = button(ui, cell, "", false, TEXT).on_hover_text(tr("Elegir lo que se ve en la pantalla"));
         line(ui.painter(), cell.shrink2(vec2(9.0, 0.0)).with_max_x(cell.right() - 20.0), &label, 13.0, TEXT);
         let at = pos2(cell.right() - 12.0, cell.center().y);
         let points = vec![at + vec2(-4.5, -2.5), at + vec2(4.5, -2.5), at + vec2(0.0, 3.5)];
@@ -72,36 +73,46 @@ impl App {
         ui.set_min_width(430.0);
         let current = self.settings.layout;
         let mut layout = current;
-        options(ui, "Platos", &mut layout.four_decks, &[(false, "Dos"), (true, "Cuatro")]);
-        options(ui, "Ondas", &mut layout.waves_together, &[(false, "En cada plato"), (true, "Juntas, arriba")]);
+        options(ui, tr("Platos"), &mut layout.four_decks, &[(false, tr("Dos")), (true, tr("Cuatro"))]);
+        options(ui, tr("Ondas"), &mut layout.waves_together, &[(false, tr("En cada plato")), (true, tr("Juntas, arriba"))]);
         let mut units = if layout.show_fx { 1 + layout.four_units as u8 } else { 0 };
-        options(ui, "Efectos", &mut units, &[(0, "Ocultos"), (1, "2 unidades"), (2, "4 unidades")]);
+        options(ui, tr("Efectos"), &mut units, &[(0, tr("Ocultos")), (1, tr("2 unidades")), (2, tr("4 unidades"))]);
         layout.show_fx = units > 0;
         if units > 0 {
             layout.four_units = units == 2;
         }
-        options(ui, "Mesa", &mut layout.mixer, &[(true, "En el centro"), (false, "Oculta")]);
-        options(ui, "Biblioteca", &mut layout.big_library, &[(false, "Normal"), (true, "Grande, con platos pequeños")]);
+        options(ui, tr("Mesa"), &mut layout.mixer, &[(true, tr("En el centro")), (false, tr("Oculta"))]);
+        options(ui, tr("Biblioteca"), &mut layout.big_library, &[(false, "Normal"), (true, tr("Grande, con platos pequeños"))]);
         if layout != current {
             self.set_layout(layout);
         }
 
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            caption(ui, "Color de onda");
+            caption(ui, tr("Color de onda"));
             for look in Look::ALL {
                 let (rect, response) = ui.allocate_exact_size(vec2(74.0, 42.0), Sense::click());
                 let chosen = self.settings.look == look;
                 ui.painter().rect_filled(rect, 3.0, if chosen || response.hovered() { LINE } else { WELL });
                 sample(ui.painter(), rect.shrink2(vec2(8.0, 4.0)).with_max_y(rect.bottom() - 16.0), look);
                 let ink = if chosen { TEXT } else { DIM };
-                ui.painter().text(rect.center_bottom() - vec2(0.0, 8.0), Align2::CENTER_CENTER, look.name(), font(11.5), ink);
+                ui.painter().text(rect.center_bottom() - vec2(0.0, 8.0), Align2::CENTER_CENTER, tr(look.name()), font(11.5), ink);
                 if response.clicked() {
                     self.settings.look = look;
                     self.settings.save();
                 }
             }
         });
+
+        // En los dos idiomas, para poder encontrarlo si está en el que no se entiende.
+        let mut language = self.settings.language;
+        let own = Language::ALL.map(|l| (Some(l), l.name()));
+        options(ui, "Idioma · Language", &mut language, &[(None, tr("El de Windows")), own[0], own[1]]);
+        if language != self.settings.language {
+            self.settings.language = language;
+            self.settings.save();
+            language::choose(language);
+        }
 
         ui.separator();
         let mut removed = None;
@@ -113,7 +124,7 @@ impl App {
                         self.set_layout(saved);
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("×").on_hover_text("Olvidar esta disposición").clicked() {
+                        if ui.button("×").on_hover_text(tr("Olvidar esta disposición")).clicked() {
                             removed = Some(i);
                         }
                     });
@@ -125,9 +136,9 @@ impl App {
             self.settings.save();
         }
         ui.horizontal(|ui| {
-            let edit = ui.add(TextEdit::singleline(&mut self.layout_name).hint_text("Nombre").desired_width(180.0));
+            let edit = ui.add(TextEdit::singleline(&mut self.layout_name).hint_text(tr("Nombre")).desired_width(180.0));
             let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if ui.button("Guardar esta disposición").clicked() || enter {
+            if ui.button(tr("Guardar esta disposición")).clicked() || enter {
                 self.keep_layout();
             }
         });
@@ -138,13 +149,13 @@ impl App {
         let name = self.layout_name.trim().to_string();
         let layouts = &mut self.settings.layouts;
         if name.is_empty() {
-            self.say("Escribe antes un nombre para la disposición.");
+            self.say(tr("Escribe antes un nombre para la disposición."));
             return;
         }
         match layouts.iter().position(|(n, _)| *n == name) {
             Some(i) => layouts[i].1 = self.settings.layout,
             None if layouts.len() >= LAYOUTS => {
-                self.say(format!("Caben {LAYOUTS} disposiciones. Olvida antes alguna."));
+                self.say(trf!("Caben {} disposiciones. Olvida antes alguna.", LAYOUTS));
                 return;
             }
             None => layouts.push((name, self.settings.layout)),
@@ -155,7 +166,7 @@ impl App {
 
     pub(super) fn set_layout(&mut self, layout: Layout) {
         if !layout.four_decks && (self.playing(2) || self.playing(3)) {
-            self.say("Para los platos C y D antes de pasar a dos platos.");
+            self.say(tr("Para los platos C y D antes de pasar a dos platos."));
             return;
         }
         self.settings.layout = layout;
@@ -218,7 +229,7 @@ impl App {
         }
         response
             .on_hover_cursor(CursorIcon::ResizeVertical)
-            .on_hover_text_at_pointer("Arrastra para repartir el alto. Doble clic: como estaba");
+            .on_hover_text_at_pointer(tr("Arrastra para repartir el alto. Doble clic: como estaba"));
     }
 
     /// Un plato con lo justo: PLAY, CUE, SYNC, título, tiempo, BPM y la canción entera.
@@ -232,7 +243,7 @@ impl App {
         self.letter(ui, letter.with_max_y(letter.top() + 22.0), deck);
         if live {
             let (head, foot) = row.rect.split_top_bottom_at_y(area.center().y);
-            line(ui.painter(), head, if self.playing(deck) { "Entrada en directo, abierta" } else { "Entrada en directo, cerrada" }, 14.0, TEXT);
+            line(ui.painter(), head, if self.playing(deck) { tr("Entrada en directo, abierta") } else { tr("Entrada en directo, cerrada") }, 14.0, TEXT);
             let strip = Rect::from_center_size(foot.center(), vec2(foot.width(), 6.0));
             let level = self.decks[deck].level;
             meter(ui.painter(), strip, Axis::Horizontal, level);
@@ -243,12 +254,12 @@ impl App {
         let (above, below) = column.split_top_bottom_at_y(column.center().y);
         let (above, below) = (above.with_max_y(above.bottom() - 1.0), below.with_min_y(below.top() + 1.0));
         if remix {
-            if pressed(&button(ui, above, "STOP", false, YELLOW).on_hover_text("Callar las cuatro columnas en el próximo golpe")) {
+            if pressed(&button(ui, above, "STOP", false, YELLOW).on_hover_text(tr("Callar las cuatro columnas en el próximo golpe"))) {
                 self.hush_all(deck);
             }
         } else {
             let on = self.decks[deck].held.is_some_and(|(h, _)| h == Held::Cue);
-            if pressed(&button(ui, above, "CUE", on, YELLOW).on_hover_text(CUE_HELP)) {
+            if pressed(&button(ui, above, "CUE", on, YELLOW).on_hover_text(tr(CUE_HELP))) {
                 self.hold(deck, Held::Cue, Holder::Mouse);
             }
         }
@@ -274,7 +285,7 @@ impl App {
     /// Botón que abre y cierra la biblioteca grande.
     pub(super) fn library_button(&mut self, ui: &mut egui::Ui, cell: Rect) {
         let on = self.settings.layout.big_library;
-        let help = format!("Biblioteca grande, con los platos pequeños{}", self.key_of(Action::BigLibrary));
+        let help = trf!("Biblioteca grande, con los platos pequeños{}", self.key_of(Action::BigLibrary));
         if button(ui, cell, "", on, TEXT).on_hover_text(help).clicked() {
             self.toggle_library();
         }

@@ -12,6 +12,7 @@ use std::{
 };
 
 use super::{KEPT, Stems, file, flac, math::Team, net::Net, separate::separate};
+use crate::language::tr;
 use crate::{
     notes,
     track::{Decoder, Track},
@@ -107,7 +108,7 @@ fn work(job: &Job, net: &mut Option<Net>, folder: Option<&Path>, tell: &dyn Fn(N
         return Ok(());
     }
     if track.seconds() > LONGEST {
-        return Err("Dura más de 20 minutos, demasiado para separarla".into());
+        return Err(tr("Dura más de 20 minutos, demasiado para separarla").into());
     }
     let place = folder.zip(notes::key(&job.path)).map(|(folder, key)| folder.join(key));
     if let Some(stems) = place.as_ref().and_then(|place| read(place, &track)) {
@@ -123,9 +124,9 @@ fn work(job: &Job, net: &mut Option<Net>, folder: Option<&Path>, tell: &dyn Fn(N
     let Some(parts) = separate(net, &track, &team, progress) else { return Ok(()) };
     let stems = Arc::new(Stems::new(&track, parts));
     tell(News::Ready { track: track.clone(), stems: stems.clone() });
-    let saved = place.ok_or("no se puede leer el archivo".to_string());
+    let saved = place.ok_or(tr("no se puede leer el archivo").to_string());
     let saved = saved.and_then(|place| write(&place, &stems, track.sample_rate).map_err(|e| e.to_string()));
-    saved.map_err(|e| format!("Los stems suenan, pero no se han podido guardar: {e}"))
+    saved.map_err(|e| trf!("Los stems suenan, pero no se han podido guardar: {}", e))
 }
 
 impl Shop {
@@ -170,7 +171,7 @@ impl Shop {
                     continue;
                 }
                 let run = std::panic::AssertUnwindSafe(|| work(&job, &mut net, folder.as_deref(), &tell));
-                let result = std::panic::catch_unwind(run).unwrap_or_else(|_| Err("No se ha podido separar".into()));
+                let result = std::panic::catch_unwind(run).unwrap_or_else(|_| Err(tr("No se ha podido separar").into()));
                 // Una que se ha dejado a medias ya no está en la lista: podría haber vuelto a entrar.
                 if !job.cancel.load(Relaxed) {
                     tell(News::Done { path: job.path.clone(), problem: result.err() });

@@ -14,6 +14,7 @@ use super::{
     wave,
     widgets::*,
 };
+use crate::language::{decimal, tr};
 use crate::{controls, engine::Command, notes::SLOTS};
 
 pub(super) const CUE_HELP: &str =
@@ -39,7 +40,7 @@ pub(super) fn beats_label(beats: f64) -> String {
     } else if beats < 0.99 && (inverse - inverse.round()).abs() < 0.02 * inverse {
         format!("1/{:.0}", inverse)
     } else {
-        format!("{beats:.1}").replace('.', ",")
+        decimal(format!("{beats:.1}"))
     }
 }
 
@@ -160,12 +161,10 @@ impl App {
         if let Some(track) = &track {
             let d = &self.decks[deck];
             let bpm = d.bpm();
-            let own = bpm.map_or(String::new(), |b| format!("Original: {:.2}. ", b / d.ratio));
+            let own = bpm.map_or(String::new(), |b| trf!("Original: {}.", format_args!("{:.2}", b / d.ratio)) + " ");
             let shown = bpm.map_or("--".into(), |b| format!("{b:.2}"));
             let cell = row.right(60.0);
-            let response = ui.allocate_rect(cell, egui::Sense::click()).on_hover_text(format!(
-                "{own}Pulsa para retocar el BPM y dónde cae cada golpe"
-            ));
+            let response = ui.allocate_rect(cell, egui::Sense::click()).on_hover_text(own + tr("Pulsa para retocar el BPM y dónde cae cada golpe"));
             let ink = if response.hovered() { DECK[deck] } else { TEXT };
             ui.painter().text(cell.right_center(), Align2::RIGHT_CENTER, shown, digits(15.0), ink);
             if response.clicked() {
@@ -182,7 +181,7 @@ impl App {
             let cell = row.right(56.0);
             let response = ui
                 .allocate_rect(cell, egui::Sense::click())
-                .on_hover_text("Cambia entre tiempo restante y transcurrido");
+                .on_hover_text(tr("Cambia entre tiempo restante y transcurrido"));
             ui.painter().text(cell.right_center(), Align2::RIGHT_CENTER, time, digits(14.0), TEXT);
             if response.clicked() {
                 self.elapsed = !self.elapsed;
@@ -193,13 +192,13 @@ impl App {
             let known = self.decks[deck].path.as_ref().and_then(|p| self.library.catalog.get(p)).and_then(|f| f.key);
             if let Some(key) = known.map(|k| k.shifted(shift)) {
                 let cell = row.right(30.0);
-                ui.allocate_rect(cell, egui::Sense::hover()).on_hover_text(format!("{}. Combina bien con los números vecinos", key.name()));
+                ui.allocate_rect(cell, egui::Sense::hover()).on_hover_text(trf!("{}. Combina bien con los números vecinos", key.name()));
                 ui.painter().text(cell.right_center(), Align2::RIGHT_CENTER, key.code(), font(13.5), key_color(key));
             }
         }
         let title = ui
             .allocate_rect(row.rect, egui::Sense::click_and_drag())
-            .on_hover_text("Pulsa para elegir un archivo");
+            .on_hover_text(tr("Pulsa para elegir un archivo"));
         if title.clicked() {
             self.pick(ui.ctx(), super::Pick::Track { deck });
         }
@@ -211,9 +210,9 @@ impl App {
             title.dnd_set_drag_payload(Grabbed(deck));
         }
         let (first, second) = match (&self.decks[deck].loading, &track) {
-            (Some(name), _) => (name.as_str(), "Cargando…"),
+            (Some(name), _) => (name.as_str(), tr("Cargando…")),
             (None, Some(t)) => (t.title.as_str(), t.artist.as_str()),
-            (None, None) => ("Vacío", "Arrastra una pista"),
+            (None, None) => (tr("Vacío"), tr("Arrastra una pista")),
         };
         let ink = if title.hovered() { DECK[deck] } else { TEXT };
         let used = line(ui.painter(), row.rect, first, 15.0, ink) + 10.0;
@@ -224,7 +223,7 @@ impl App {
 
     pub(super) fn sync_button(&mut self, ui: &mut egui::Ui, cell: Rect, deck: usize) {
         let sync = button(ui, cell, "SYNC", self.decks[deck].synced, DECK[deck])
-            .on_hover_text("Sigue el tempo y los golpes del maestro");
+            .on_hover_text(tr("Sigue el tempo y los golpes del maestro"));
         if sync.clicked() {
             self.toggle_sync(deck);
         }
@@ -246,7 +245,7 @@ impl App {
         self.sync_button(ui, row.left(48.0), deck);
         let master = self.master();
         let lead = button(ui, row.left(60.0), "MASTER", master == Some(deck), TEXT)
-            .on_hover_text("Este plato marca el tempo de los demás");
+            .on_hover_text(tr("Este plato marca el tempo de los demás"));
         if lead.clicked() {
             self.send(Command::Master { deck });
         }
@@ -258,7 +257,7 @@ impl App {
         for direction in [1.0, -1.0] {
             let amount = NUDGE * direction;
             let r = arrow_button(ui, row.right(32.0), direction as f32, nudge == amount, DECK[deck])
-                .on_hover_text("Mantén pulsado para frenar o acelerar un momento");
+                .on_hover_text(tr("Mantén pulsado para frenar o acelerar un momento"));
             if r.is_pointer_button_down_on() {
                 nudge = amount;
             }
@@ -286,7 +285,7 @@ impl App {
     pub(super) fn whole_track(&mut self, ui: &mut egui::Ui, rect: Rect, deck: usize) {
         let mut row = Row { rect, gap: 3.0 };
         let home = row.left(20.0);
-        let response = button(ui, home, "", false, TEXT).on_hover_text("Volver al principio de la pista");
+        let response = button(ui, home, "", false, TEXT).on_hover_text(tr("Volver al principio de la pista"));
         arrow(ui.painter(), home.center() + vec2(2.0, 0.0), -1.0, TEXT);
         let x = home.center().x - 4.5;
         ui.painter().vline(x, home.center().y - 4.5..=home.center().y + 4.5, Stroke::new(1.5, TEXT));
@@ -298,14 +297,14 @@ impl App {
         let middle = row.right(28.0);
         let down = row.right(16.0);
         for (cell, step) in [(down, -1.0), (up, 1.0)] {
-            if arrow_button(ui, cell, step, false, TEXT).on_hover_text("Bajar o subir un semitono").clicked() {
+            if arrow_button(ui, cell, step, false, TEXT).on_hover_text(tr("Bajar o subir un semitono")).clicked() {
                 self.set_key(deck, self.decks[deck].key + step as f64);
             }
         }
         let (on, key) = (self.decks[deck].keylock, self.decks[deck].key);
         let label = if key == 0.0 { String::new() } else { key_label(key) };
         let lock = button(ui, middle, &label, on, DECK[deck])
-            .on_hover_text("Encendido, el tono no cambia con el tempo");
+            .on_hover_text(tr("Encendido, el tono no cambia con el tempo"));
         if key == 0.0 {
             note(ui.painter(), middle.center(), if on { BACKGROUND } else { TEXT });
         }
@@ -337,19 +336,19 @@ impl App {
         self.play_button(ui, row.left(56.0), deck);
         let holds = |held: Held| self.decks[deck].held.is_some_and(|(h, _)| h == held);
         let (cue, cup) = (holds(Held::Cue), holds(Held::CuePlay));
-        if pressed(&plain(ui, row.left(38.0), "CUE", cue, YELLOW).on_hover_text(CUE_HELP)) {
+        if pressed(&plain(ui, row.left(38.0), "CUE", cue, YELLOW).on_hover_text(tr(CUE_HELP))) {
             self.hold(deck, Held::Cue, Holder::Mouse);
         }
-        let help = "Vuelve al punto CUE y suena al soltar";
+        let help = tr("Vuelve al punto CUE y suena al soltar");
         if pressed(&plain(ui, row.left(38.0), "CUP", cup, YELLOW).on_hover_text(help)) {
             self.hold(deck, Held::CuePlay, Holder::Mouse);
         }
         row.rect.min.x += 6.0;
-        let help = "Con FLX encendido, al terminar un bucle o soltar un punto la pista sigue por donde iría";
+        let help = tr("Con FLX encendido, al terminar un bucle o soltar un punto la pista sigue por donde iría");
         if plain(ui, row.left(38.0), "FLX", flux, color).on_hover_text(help).clicked() {
             self.toggle_flux(deck);
         }
-        let help = "Suena hacia atrás. Al quitarlo, la pista sigue por donde iría";
+        let help = tr("Suena hacia atrás. Al quitarlo, la pista sigue por donde iría");
         if plain(ui, row.left(38.0), "REV", reverse, color).on_hover_text(help).clicked() {
             self.send(Command::Reverse { deck, on: !reverse });
         }
@@ -358,15 +357,15 @@ impl App {
         let bigger = row.right(20.0);
         let middle = row.right(40.0);
         let smaller = row.right(20.0);
-        if arrow_button(ui, smaller, -1.0, false, GREEN).on_hover_text("La mitad").clicked() {
+        if arrow_button(ui, smaller, -1.0, false, GREEN).on_hover_text(tr("La mitad")).clicked() {
             self.resize_loop(deck, -1);
         }
-        if arrow_button(ui, bigger, 1.0, false, GREEN).on_hover_text("El doble").clicked() {
+        if arrow_button(ui, bigger, 1.0, false, GREEN).on_hover_text(tr("El doble")).clicked() {
             self.resize_loop(deck, 1);
         }
         let active = self.region(deck).is_some();
         let label = beats_label(self.loop_beats(deck));
-        if pressed(&button(ui, middle, &label, active, GREEN).on_hover_text("Repetir ese número de golpes, o salir del bucle")) {
+        if pressed(&button(ui, middle, &label, active, GREEN).on_hover_text(tr("Repetir ese número de golpes, o salir del bucle"))) {
             self.toggle_loop(deck);
         }
     }
@@ -378,12 +377,12 @@ impl App {
         let middle = row.right(28.0);
         let back = row.right(24.0);
         for (cell, sign) in [(back, -1.0), (forward, 1.0)] {
-            if pressed(&arrow_button(ui, cell, sign, false, TEXT).on_hover_text("Saltar ese número de golpes")) {
+            if pressed(&arrow_button(ui, cell, sign, false, TEXT).on_hover_text(tr("Saltar ese número de golpes"))) {
                 self.jump(deck, sign as f64);
             }
         }
         let size = button(ui, middle, &beats_label(2f64.powi(self.decks[deck].jump_size)), false, TEXT)
-            .on_hover_text("Golpes de cada salto. Clic: el doble. Clic derecho: la mitad");
+            .on_hover_text(tr("Golpes de cada salto. Clic: el doble. Clic derecho: la mitad"));
         if size.clicked() {
             self.resize_jump(deck, 1);
         } else if size.secondary_clicked() {
@@ -391,10 +390,10 @@ impl App {
         }
         row.rect.max.x -= 8.0;
         let marked = self.remote.shared.decks[deck].loop_in.get() >= 0.0;
-        if pressed(&button(ui, row.right(30.0), "OUT", false, GREEN).on_hover_text("Cierra el bucle aquí")) {
+        if pressed(&button(ui, row.right(30.0), "OUT", false, GREEN).on_hover_text(tr("Cierra el bucle aquí"))) {
             self.send(Command::LoopOut { deck });
         }
-        if pressed(&button(ui, row.right(26.0), "IN", marked, GREEN).on_hover_text("El bucle empieza aquí")) {
+        if pressed(&button(ui, row.right(26.0), "IN", marked, GREEN).on_hover_text(tr("El bucle empieza aquí"))) {
             self.send(Command::LoopIn { deck });
         }
         row.rect.max.x -= 8.0;
@@ -407,9 +406,9 @@ impl App {
             let cell = row.left(width);
             let fill = if held { TEXT } else { color };
             let help = if cue.is_some() {
-                "Saltar a este punto. Clic derecho: borrarlo"
+                tr("Saltar a este punto. Clic derecho: borrarlo")
             } else {
-                "Guardar aquí un punto. Con un bucle activo, guarda el bucle"
+                tr("Guardar aquí un punto. Con un bucle activo, guarda el bucle")
             };
             let response: Response =
                 button(ui, cell, &(slot + 1).to_string(), cue.is_some() || held, fill).on_hover_text(help);
@@ -430,7 +429,7 @@ impl App {
         }
         ui.painter().text(letter.center(), Align2::CENTER_CENTER, LETTER[deck], font(21.0), DECK[deck]);
         egui::Popup::menu(&menu).show(|ui| self.deck_menu(ui, deck));
-        menu.on_hover_text("Elegir si es un plato de pista, de remezcla o de entrada en directo");
+        menu.on_hover_text(tr("Elegir si es un plato de pista, de remezcla o de entrada en directo"));
     }
 
     /// Letra del plato y mando de tempo.
@@ -441,7 +440,7 @@ impl App {
         let reach = TEMPO_RANGES[self.decks[deck].range];
         let foot = rect.with_min_y(rect.bottom() - 16.0);
         let range = button(ui, foot, "", false, TEXT)
-            .on_hover_text(format!("Margen del mando: ±{reach:.0} %. Pulsa para cambiarlo"));
+            .on_hover_text(trf!("Margen del mando: ±{} %. Pulsa para cambiarlo", format_args!("{reach:.0}")));
         // Redondeado antes, para que no salga un -0,00. Sumarle cero le quita el signo.
         let shown = (percent * 100.0).round() / 100.0;
         let ink = if shown == 0.0 { DIM } else { TEXT };
@@ -450,7 +449,7 @@ impl App {
             // La velocidad no cambia; si no cabe en el margen nuevo, el mando se queda en el tope.
             let d = &mut self.decks[deck];
             d.range = (d.range + 1) % TEMPO_RANGES.len();
-            self.say(format!("Margen del tempo: ±{:.0} %", TEMPO_RANGES[self.decks[deck].range]));
+            self.say(trf!("Margen del tempo: ±{} %", format_args!("{:.0}", TEMPO_RANGES[self.decks[deck].range])));
         }
         let slot = Rect::from_min_max(
             pos2(rect.center().x - 16.0, rect.top() + 25.0),

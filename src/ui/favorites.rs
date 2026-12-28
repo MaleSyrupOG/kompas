@@ -3,6 +3,7 @@
 use eframe::egui::{self, CursorIcon, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 
 use super::{App, deck::Dragged, theme::*, widgets::*};
+use crate::language::tr;
 use crate::{
     library::Source,
     settings::{FAVORITES, Favorite},
@@ -66,15 +67,15 @@ impl App {
             response.dnd_set_drag_payload(Moved(i));
             carry(ui, &response, &name);
             response.context_menu(|ui| {
-                if ui.button("Quitar de favoritos").clicked() {
+                if ui.button(tr("Quitar de favoritos")).clicked() {
                     self.remove_favorite(favorite);
                 }
             });
             if source.is_none() {
                 response.on_hover_text(match favorite {
-                    Favorite::History => "Aquí aparece lo que va sonando.",
-                    Favorite::Folder(_) => "Esta carpeta no está en tu carpeta de música.",
-                    _ => "Esta lista ya no existe.",
+                    Favorite::History => tr("Aquí aparece lo que va sonando."),
+                    Favorite::Folder(_) => tr("Esta carpeta no está en tu carpeta de música."),
+                    _ => tr("Esta lista ya no existe."),
                 });
             } else if response.clicked()
                 && let Some(source) = source
@@ -94,7 +95,7 @@ impl App {
             self.place_favorite(favorite, at);
         }
         if favorites.is_empty() {
-            line(ui.painter(), rect.shrink2(vec2(6.0, 0.0)), "Favoritos: arrastra aquí una lista o una carpeta.", 12.5, DIM);
+            line(ui.painter(), rect.shrink2(vec2(6.0, 0.0)), tr("Favoritos: arrastra aquí una lista o una carpeta."), 12.5, DIM);
         }
     }
 
@@ -108,7 +109,7 @@ impl App {
                 at -= usize::from(at > old);
             }
             None if favorites.len() >= FAVORITES => {
-                self.say(format!("Caben {FAVORITES} favoritos. Quita alguno con el botón derecho."));
+                self.say(trf!("Caben {} favoritos. Quita alguno con el botón derecho.", FAVORITES));
                 return;
             }
             None => {}
@@ -125,10 +126,10 @@ impl App {
     /// Entrada del menú de una rama del árbol.
     pub(super) fn favorite_item(&mut self, ui: &mut egui::Ui, favorite: &Favorite) {
         if self.settings.favorites.contains(favorite) {
-            if ui.button("Quitar de favoritos").clicked() {
+            if ui.button(tr("Quitar de favoritos")).clicked() {
                 self.remove_favorite(favorite);
             }
-        } else if ui.button("Añadir a favoritos").clicked() {
+        } else if ui.button(tr("Añadir a favoritos")).clicked() {
             self.place_favorite(favorite.clone(), usize::MAX);
         }
     }

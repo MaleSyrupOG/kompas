@@ -6,6 +6,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use eframe::egui::{self, Align2, Color32, ComboBox, CursorIcon, Rect, Shape, Stroke, pos2, vec2};
 
 use super::{App, favorites::carry, inside, keys::Action, remix::kind_icon, theme::*, widgets::*};
+use crate::language::tr;
 use crate::{
     engine::Command,
     looper::{BEATS, PEAKS, Reel, Source, Stage},
@@ -32,9 +33,9 @@ impl Default for LoopBox {
 
 fn source_name(source: Source) -> String {
     match source {
-        Source::Main => "Mezcla".into(),
-        Source::Phones => "Auriculares".into(),
-        Source::Deck(deck) => format!("Canal {}", LETTER[deck]),
+        Source::Main => tr("Mezcla").into(),
+        Source::Phones => tr("Auriculares").into(),
+        Source::Deck(deck) => trf!("Canal {}", LETTER[deck]),
     }
 }
 
@@ -74,9 +75,9 @@ impl App {
         }
         let (frames, rate, beats) = (state.frames.load(Relaxed), state.rate.get(), state.beats.get());
         let name = match self.looper.source {
-            Source::Main => "Bucle de la mezcla".into(),
-            Source::Phones => "Bucle de los auriculares".into(),
-            Source::Deck(deck) => format!("Bucle del canal {}", LETTER[deck]),
+            Source::Main => tr("Bucle de la mezcla").into(),
+            Source::Phones => tr("Bucle de los auriculares").into(),
+            Source::Deck(deck) => trf!("Bucle del canal {}", LETTER[deck]),
         };
         let (out, copy) = rtrb::RingBuffer::new(frames);
         self.send(Command::LoopCopy(out));
@@ -87,12 +88,12 @@ impl App {
     pub(super) fn panel_switch(&mut self, ui: &mut egui::Ui, rect: Rect) {
         let shown = self.settings.loop_panel;
         let (top, bottom) = rect.split_top_bottom_at_fraction(0.5);
-        let help = "Unidades de efectos";
+        let help = tr("Unidades de efectos");
         if pressed(&button(ui, top.with_max_y(top.bottom() - 1.0), "FX", !shown, TEXT).on_hover_text(help)) {
             self.show_loop_panel(false);
         }
         let place = bottom.with_min_y(bottom.top() + 1.0);
-        let help = "Grabadora de bucles";
+        let help = tr("Grabadora de bucles");
         if pressed(&button(ui, place, "", shown, TEXT).on_hover_text(help)) {
             self.show_loop_panel(true);
         }
@@ -133,7 +134,7 @@ impl App {
         let cell = place(52.0);
         let dial = Rect::from_center_size(pos2(cell.center().x, cell.top() + 17.0), vec2(33.0, 33.0));
         let (changed, response) = knob_from(ui, dial, &mut self.looper.mix, 0.5, 0.5, COLOR);
-        response.on_hover_text("A la izquierda se oye solo la mezcla, y a la derecha, solo el bucle");
+        response.on_hover_text(tr("A la izquierda se oye solo la mezcla, y a la derecha, solo el bucle"));
         ui.painter().text(pos2(cell.center().x, cell.top() + 42.0), Align2::CENTER_CENTER, "D/W", font(9.5), DIM);
         if changed {
             self.send(Command::LoopMix(self.looper.mix));
@@ -151,7 +152,7 @@ impl App {
                 }
             })
             .response
-            .on_hover_text("Qué se graba. Un canal se graba antes de su volumen, así que puede estar bajado");
+            .on_hover_text(tr("Qué se graba. Un canal se graba antes de su volumen, así que puede estar bajado"));
         });
         if source != self.looper.source {
             self.looper.source = source;
@@ -170,7 +171,7 @@ impl App {
                 ui.painter().text(chip.center(), Align2::CENTER_CENTER, option.to_string(), font(12.0), LINE);
                 continue;
             }
-            let help = if free { "Golpes que dura el bucle" } else { "Golpes que dura. Para cambiarlo, borra el bucle" };
+            let help = if free { tr("Golpes que dura el bucle") } else { tr("Golpes que dura. Para cambiarlo, borra el bucle") };
             if pressed(&button(ui, chip, &option.to_string(), chosen, COLOR).on_hover_text(help)) && free {
                 self.settings.loop_beats = option;
                 self.settings.save();
@@ -182,21 +183,21 @@ impl App {
         let (layered, undone) = (state.layered.load(Relaxed), state.undone.load(Relaxed));
         let ready = stage == Stage::Ready;
         let help = match stage {
-            Stage::Empty => "Grabar. Empieza en el golpe, termina solo y se queda repitiendo",
-            Stage::Ready if recording => "Dejar de sumar",
-            Stage::Ready => "Sumar otra capa encima durante una vuelta",
-            _ => "Dejarlo sin guardar nada",
+            Stage::Empty => tr("Grabar. Empieza en el golpe, termina solo y se queda repitiendo"),
+            Stage::Ready if recording => tr("Dejar de sumar"),
+            Stage::Ready => tr("Sumar otra capa encima durante una vuelta"),
+            _ => tr("Dejarlo sin guardar nada"),
         };
         let buttons = [
             ("REC", true, recording, format!("{help}{}", self.key_of(Action::LoopRecord))),
-            ("PLAY", ready, playing, format!("Oír el bucle o callarlo{}", self.key_of(Action::LoopPlay))),
+            ("PLAY", ready, playing, trf!("Oír el bucle o callarlo{}", self.key_of(Action::LoopPlay))),
             (
-                if undone { "REHACER" } else { "DESHACER" },
+                if undone { tr("REHACER") } else { tr("DESHACER") },
                 layered,
                 false,
-                format!("{}{}", if undone { "Volver a poner la última capa" } else { "Quitar la última capa" }, self.key_of(Action::LoopUndo)),
+                format!("{}{}", if undone { tr("Volver a poner la última capa") } else { tr("Quitar la última capa") }, self.key_of(Action::LoopUndo)),
             ),
-            ("BORRAR", !free, false, "Borrar el bucle entero".to_string()),
+            (tr("BORRAR"), !free, false, tr("Borrar el bucle entero").to_string()),
         ];
         for (i, (name, usable, on, help)) in buttons.into_iter().enumerate() {
             let cell = place(56.0);
@@ -249,8 +250,8 @@ impl App {
             line(&p, Rect::from_center_size(well.center(), vec2(well.width() - 20.0, 16.0)), text, 12.5, DIM);
         };
         match stage {
-            Stage::Empty => return help("Elige qué grabar y cuántos golpes, y pulsa REC."),
-            Stage::Waiting => return help("Empieza en el próximo golpe…"),
+            Stage::Empty => return help(tr("Elige qué grabar y cuántos golpes, y pulsa REC.")),
+            Stage::Waiting => return help(tr("Empieza en el próximo golpe…")),
             _ => {}
         }
         let beats = state.beats.get();
@@ -282,9 +283,9 @@ impl App {
             p.rect_stroke(well, 2.0, Stroke::new(1.5, ACCENT), egui::StrokeKind::Inside);
         }
         if stage == Stage::Ready {
-            carry(ui, &response, &format!("Bucle de {beats} golpes"));
+            carry(ui, &response, &trf!("Bucle de {} golpes", beats));
             response.dnd_set_drag_payload(LoopGrip);
-            response.on_hover_cursor(CursorIcon::Grab).on_hover_text("Arrástralo a una celda de un plato de remezcla");
+            response.on_hover_cursor(CursorIcon::Grab).on_hover_text(tr("Arrástralo a una celda de un plato de remezcla"));
         }
     }
 }

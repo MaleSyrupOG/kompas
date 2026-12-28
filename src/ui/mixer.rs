@@ -5,6 +5,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use eframe::egui::{self, Align2, Rect, pos2, vec2};
 
 use super::{App, deck::key_label, theme::*, widgets::*};
+use crate::language::tr;
 use crate::{
     controls,
     engine::{Band, Command, Side},
@@ -39,12 +40,12 @@ impl App {
         let area = rect.shrink(6.0);
         let side = Rect::from_min_size(area.min, vec2(46.0, 18.0));
         let snap = button(ui, side, "SNAP", self.settings.snap, TEXT)
-            .on_hover_text("Los puntos y los bucles se fijan en el golpe más cercano");
+            .on_hover_text(tr("Los puntos y los bucles se fijan en el golpe más cercano"));
         if snap.clicked() {
             self.toggle_snap();
         }
         let quant = button(ui, side.translate(vec2(0.0, 21.0)), "QUANT", self.settings.quantize, TEXT)
-            .on_hover_text("Los saltos entran a tiempo, sin perder el compás");
+            .on_hover_text(tr("Los saltos entran a tiempo, sin perder el compás"));
         if quant.clicked() {
             self.toggle_quantize();
         }
@@ -72,7 +73,7 @@ impl App {
             if change != 0.0 {
                 self.send(Command::ClockTempo(own + change));
             }
-            response.on_hover_text("Arrastra hacia arriba o hacia abajo para cambiar el tempo").on_hover_cursor(egui::CursorIcon::ResizeVertical);
+            response.on_hover_text(tr("Arrastra hacia arriba o hacia abajo para cambiar el tempo")).on_hover_cursor(egui::CursorIcon::ResizeVertical);
         }
 
         self.midi_button(ui, number);
@@ -81,7 +82,7 @@ impl App {
         let buttons = middle.with_min_y(middle.bottom() - 18.0);
         let (left, right) = buttons.split_left_right_at_fraction(0.44);
         let auto = button(ui, left.with_max_x(left.right() - 2.0), "AUTO", self.auto_master && own == 0.0, TEXT)
-            .on_hover_text("El tempo lo marca un plato que esté sonando, elegido solo");
+            .on_hover_text(tr("El tempo lo marca un plato que esté sonando, elegido solo"));
         if auto.clicked() {
             let clocked = own > 0.0;
             self.auto_master = clocked || !self.auto_master;
@@ -89,9 +90,9 @@ impl App {
             self.send(Command::AutoMaster(self.auto_master));
         }
         let (name, on, help) = if self.hears_clock() {
-            ("EXT", guided, "El tempo lo marca el aparato MIDI que has elegido en la ventana de MIDI")
+            ("EXT", guided, tr("El tempo lo marca el aparato MIDI que has elegido en la ventana de MIDI"))
         } else {
-            ("MASTER", own > 0.0, "El tempo lo marca un reloj propio, y no cambia aunque paren los platos")
+            ("MASTER", own > 0.0, tr("El tempo lo marca un reloj propio, y no cambia aunque paren los platos"))
         };
         if button(ui, right, name, on, TEXT).on_hover_text(help).clicked() {
             self.send(match (on, self.hears_clock()) {
@@ -117,11 +118,8 @@ impl App {
 
         let auto = self.decks[deck].auto_gain;
         let help = match self.decks[deck].loudness {
-            Some(_) => format!(
-                "Igualar el volumen de todas las pistas. En esta: {:+.1} dB",
-                loudness::correction(self.decks[deck].loudness)
-            ),
-            None => "Igualar el volumen de todas las pistas".into(),
+            Some(_) => trf!("Igualar el volumen de todas las pistas. En esta: {} dB", format_args!("{:+.1}", loudness::correction(self.decks[deck].loudness))),
+            None => tr("Igualar el volumen de todas las pistas").into(),
         };
         let light = Lit { label: "GAIN", help: &help, lit: auto, color };
         let (moved, toggled) = lit_knob(ui, cell(outer, 0), &mut self.decks[deck].trim, light);
@@ -133,7 +131,7 @@ impl App {
         let kind = self.settings.channels[deck];
         let light = Lit {
             label: kind.map_or("FLTR", fx::Kind::short),
-            help: "Activar o quitar el filtro y su efecto. A la izquierda quita agudos; a la derecha, graves",
+            help: tr("Activar o quitar el filtro y su efecto. A la izquierda quita agudos; a la derecha, graves"),
             lit: self.decks[deck].filter_on,
             color: ACCENT,
         };
@@ -149,7 +147,7 @@ impl App {
                 ui.selectable_value(&mut chosen, option, fx::channel_name(option));
             }
         });
-        menu.on_hover_text("Elegir el efecto que acompaña al filtro");
+        menu.on_hover_text(tr("Elegir el efecto que acompaña al filtro"));
         if chosen != kind {
             self.choose_channel(deck, chosen);
         }
@@ -163,7 +161,7 @@ impl App {
             let chip = Rect::from_center_size(pos2(x, row.top() + 9.0), vec2(width, 18.0));
             let on = self.decks[deck].fx[unit];
             let response = button(ui, chip, &(unit + 1).to_string(), on, UNIT[unit])
-                .on_hover_text(format!("Pasar este canal por la unidad de efectos {}", unit + 1));
+                .on_hover_text(trf!("Pasar este canal por la unidad de efectos {}", unit + 1));
             if pressed(&response) {
                 self.toggle_fx(deck, unit);
             }
@@ -178,7 +176,7 @@ impl App {
         let listen = pos2(outer.center().x, outer.top() + step * 3.0 + 46.0);
         let listen = Rect::from_center_size(listen, vec2(34.0, 22.0));
         let on = self.decks[deck].monitor;
-        if button(ui, listen, "", on, color).on_hover_text("Escuchar este canal en los auriculares").clicked() {
+        if button(ui, listen, "", on, color).on_hover_text(tr("Escuchar este canal en los auriculares")).clicked() {
             self.toggle_listen(deck);
         }
         headphones(ui.painter(), listen.center(), if on { BACKGROUND } else { TEXT });
@@ -194,7 +192,7 @@ impl App {
         };
         for (i, &(label, band)) in bands.iter().enumerate() {
             let killed = self.decks[deck].kill[band as usize];
-            let light = Lit { label, help: "Quitar o devolver esta banda", lit: killed, color: ACCENT };
+            let light = Lit { label, help: tr("Quitar o devolver esta banda"), lit: killed, color: ACCENT };
             let mut v = self.decks[deck].eq[band as usize];
             let (moved, toggled) = lit_knob(ui, place(i), &mut v, light);
             self.decks[deck].eq[band as usize] = v;
@@ -211,7 +209,7 @@ impl App {
         let slot = Rect::from_min_max(pos2(inner.center().x - 15.0, low.bottom() + 4.0), pos2(inner.center().x + 15.0, area.bottom()));
         if self.external() {
             let channels = self.audio.opened.as_ref().map_or(0, |o| o.channels);
-            let text = if deck * 2 + 1 < channels { format!("{}-{}", deck * 2 + 1, deck * 2 + 2) } else { "sin\nsalida".into() };
+            let text = if deck * 2 + 1 < channels { format!("{}-{}", deck * 2 + 1, deck * 2 + 2) } else { tr("sin\nsalida").into() };
             ui.painter().text(slot.center(), Align2::CENTER_CENTER, text, font(12.0), DIM);
             return;
         }
@@ -230,16 +228,16 @@ impl App {
         let external = self.external();
         if external {
             let text = pos2(area.center().x, area.top() + 9.0);
-            ui.painter().text(text, Align2::CENTER_CENTER, "Mesa externa", font(12.0), DIM);
+            ui.painter().text(text, Align2::CENTER_CENTER, tr("Mesa externa"), font(12.0), DIM);
         }
         for (i, deck) in order.iter().enumerate().filter(|_| !external) {
             let min = pos2(area.left() + i as f32 * width, area.top());
             let chip = Rect::from_min_size(min, vec2(width - 2.0, 17.0));
             let side = self.decks[*deck].side;
             let (next, help) = match side {
-                Side::Left => (Side::Thru, "Suena con el crossfader a la izquierda. Pulsa para cambiarlo"),
-                Side::Thru => (Side::Right, "No pasa por el crossfader. Pulsa para cambiarlo"),
-                Side::Right => (Side::Left, "Suena con el crossfader a la derecha. Pulsa para cambiarlo"),
+                Side::Left => (Side::Thru, tr("Suena con el crossfader a la izquierda. Pulsa para cambiarlo")),
+                Side::Thru => (Side::Right, tr("No pasa por el crossfader. Pulsa para cambiarlo")),
+                Side::Right => (Side::Left, tr("Suena con el crossfader a la derecha. Pulsa para cambiarlo")),
             };
             if button(ui, chip, "", false, TEXT).on_hover_text(help).clicked() {
                 self.decks[*deck].side = next;
@@ -257,12 +255,12 @@ impl App {
         let (left, rest) = row.split_left_right_at_x(row.left() + 28.0);
         let (slider, right) = rest.split_left_right_at_x(rest.right() - 28.0);
         let (moved, response) = knob(ui, left, &mut self.monitor_mix, 0.0, TEXT);
-        response.on_hover_text("Auriculares: a la izquierda, los canales elegidos; a la derecha, la mezcla");
+        response.on_hover_text(tr("Auriculares: a la izquierda, los canales elegidos; a la derecha, la mezcla"));
         if moved {
             self.send(Command::MonitorMix(self.monitor_mix));
         }
         let (moved, response) = knob(ui, right, &mut self.monitor_volume, 0.8, TEXT);
-        response.on_hover_text("Volumen de los auriculares");
+        response.on_hover_text(tr("Volumen de los auriculares"));
         if moved {
             self.send(Command::MonitorVolume(controls::fader(self.monitor_volume)));
         }
@@ -279,7 +277,7 @@ impl App {
     fn main_volume(&mut self, ui: &mut egui::Ui, main: Rect) {
         let dial = main.with_max_y(main.top() + 29.0);
         let (moved, response) = knob(ui, dial, &mut self.master, 1.0, TEXT);
-        response.on_hover_text("Volumen general");
+        response.on_hover_text(tr("Volumen general"));
         if moved {
             self.send(Command::MasterVolume(controls::fader(self.master)));
         }
@@ -288,7 +286,7 @@ impl App {
         let (label, ink) = if limiting { ("LIMIT", ACCENT) } else { ("MAIN", DIM) };
         ui.painter().text(pos2(main.center().x, main.top() + 33.0), Align2::CENTER_CENTER, label, font(10.0), ink);
         let boost = button(ui, main.with_min_y(main.bottom() - 14.0), "BOOST", self.boost, ACCENT)
-            .on_hover_text(format!("Subir la mezcla {} dB sin que sature. Se cambia en Sonido", self.settings.boost));
+            .on_hover_text(trf!("Subir la mezcla {} dB sin que sature. Se cambia en Sonido", self.settings.boost));
         if boost.clicked() {
             self.boost ^= true;
             self.send_boost();
@@ -298,7 +296,7 @@ impl App {
     fn key_knob(&mut self, ui: &mut egui::Ui, rect: Rect, deck: usize) {
         let key = self.decks[deck].key;
         let label = if key == 0.0 { "KEY".to_string() } else { key_label(key) };
-        let light = Lit { label: &label, help: "Conservar el tono al cambiar el tempo", lit: self.decks[deck].keylock, color: DECK[deck] };
+        let light = Lit { label: &label, help: tr("Conservar el tono al cambiar el tempo"), lit: self.decks[deck].keylock, color: DECK[deck] };
         // El mando va de semitono en semitono; con Mayús, sin saltos.
         let mut v = self.decks[deck].key_knob;
         let (moved, toggled) = lit_knob(ui, rect, &mut v, light);

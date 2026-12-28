@@ -1,5 +1,6 @@
 //! Listas inteligentes: en vez de canciones guardan condiciones, y se llenan solas.
 
+use crate::language::tr;
 use crate::{catalog::Facts, tonality::Key};
 
 /// Lo que se mira de cada canción.
@@ -37,17 +38,17 @@ impl Field {
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::Title => "Título",
-            Self::Artist => "Artista",
-            Self::Genre => "Género",
-            Self::Folder => "Carpeta",
+            Self::Title => tr("Título"),
+            Self::Artist => tr("Artista"),
+            Self::Genre => tr("Género"),
+            Self::Folder => tr("Carpeta"),
             Self::Bpm => "BPM",
-            Self::Key => "Tono",
-            Self::Minutes => "Minutos",
-            Self::Rating => "Valoración",
-            Self::Plays => "Veces que ha sonado",
-            Self::Played => "Última vez que sonó",
-            Self::Added => "Fecha del archivo",
+            Self::Key => tr("Tono"),
+            Self::Minutes => tr("Minutos"),
+            Self::Rating => tr("Valoración"),
+            Self::Plays => tr("Veces que ha sonado"),
+            Self::Played => tr("Última vez que sonó"),
+            Self::Added => tr("Fecha del archivo"),
         }
     }
 

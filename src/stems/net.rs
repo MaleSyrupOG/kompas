@@ -9,6 +9,7 @@ use std::sync::Arc;
 use rustfft::{Fft, FftPlanner, num_complex::Complex32};
 
 use super::math::{self, LANE, Matrix, Team};
+use crate::language::tr;
 
 /// Trozos de tiempo que ve la red de una vez: unos once segundos.
 pub const FRAMES: usize = 476;
@@ -68,7 +69,7 @@ pub const HEADER: &[u8] = b"KOMPAS-SCNET-1\n";
 
 impl Reader<'_> {
     fn bytes(&mut self, count: usize) -> Result<&[u8], String> {
-        let (head, rest) = self.data.split_at_checked(count).ok_or("El modelo está incompleto")?;
+        let (head, rest) = self.data.split_at_checked(count).ok_or(tr("El modelo está incompleto"))?;
         self.data = rest;
         Ok(head)
     }
@@ -90,7 +91,7 @@ impl Reader<'_> {
                 let raw = self.bytes(rows * cols)?;
                 Ok(raw.chunks_exact(cols).zip(scales).flat_map(|(row, s)| row.iter().map(move |v| *v as i8 as f32 * s)).collect())
             }
-            _ => Err("El modelo no es de esta versión".into()),
+            _ => Err(tr("El modelo no es de esta versión").into()),
         }
     }
 }
@@ -644,7 +645,7 @@ pub struct Net {
 
 impl Net {
     pub fn load(data: &[u8]) -> Result<Self, String> {
-        let data = data.strip_prefix(HEADER).ok_or("El modelo no es de esta versión")?;
+        let data = data.strip_prefix(HEADER).ok_or(tr("El modelo no es de esta versión"))?;
         let mut reader = Reader { data };
         let r = &mut reader;
         let encoders = DIMS.windows(2).map(|d| Encoder::read(r, d[0], d[1])).collect::<Result<_, _>>()?;
@@ -659,7 +660,7 @@ impl Net {
             .map(|i| Decoder::read(r, DIMS[i + 1], if i == 0 { INPUTS * SOURCES } else { DIMS[i] }))
             .collect::<Result<_, _>>()?;
         if !reader.data.is_empty() {
-            return Err("El modelo no es de esta versión".into());
+            return Err(tr("El modelo no es de esta versión").into());
         }
         Ok(Self { encoders, layers, decoders, rhythm: Rhythm::new() })
     }

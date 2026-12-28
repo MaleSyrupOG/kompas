@@ -3,6 +3,7 @@
 use eframe::egui::{self, Align2, ComboBox, Rect, Stroke, pos2, vec2};
 
 use super::{App, Pick, keys::Action, theme::*, widgets::*};
+use crate::language::{decimal, tr};
 use crate::{
     audio::Audio,
     direct::Mode,
@@ -20,16 +21,13 @@ impl App {
 
         // Estado del sonido y carga del motor.
         let (text, ink, load) = match &self.audio.opened {
-            None => ("Sin sonido".to_string(), ACCENT, 0.0),
+            None => (tr("Sin sonido").to_string(), ACCENT, 0.0),
             Some(o) => {
                 (format!("{} kHz", o.sample_rate as f32 / 1000.0), DIM, self.remote.shared.load.get())
             }
         };
         let sound = slot(name.right() + 16.0, 78.0);
-        let response = button(ui, sound, "", self.sound_open, TEXT).on_hover_text(format!(
-            "Elegir altavoces y auriculares. El motor usa el {:.0} % de su tiempo",
-            load * 100.0
-        ));
+        let response = button(ui, sound, "", self.sound_open, TEXT).on_hover_text(trf!("Elegir altavoces y auriculares. El motor usa el {} % de su tiempo", format_args!("{:.0}", load * 100.0)));
         let ink = if self.sound_open { BACKGROUND } else { ink };
         ui.painter().text(sound.center() - vec2(0.0, 2.0), Align2::CENTER_CENTER, text, font(12.0), ink);
         let bar = Rect::from_min_size(pos2(sound.left() + 8.0, sound.bottom() - 5.0), vec2(sound.width() - 16.0, 2.0));
@@ -44,7 +42,7 @@ impl App {
         }
 
         let midi = slot(sound.right() + 6.0, 46.0);
-        if button(ui, midi, "MIDI", self.midi.open, TEXT).on_hover_text("Mandar el tempo a otros aparatos, o seguir el suyo").clicked() {
+        if button(ui, midi, "MIDI", self.midi.open, TEXT).on_hover_text(tr("Mandar el tempo a otros aparatos, o seguir el suyo")).clicked() {
             self.midi.open ^= true;
             if self.midi.open {
                 self.open_midi();
@@ -67,7 +65,7 @@ impl App {
         };
         let full = ui.input(|i| i.viewport().fullscreen == Some(true));
         let cell = place(30.0);
-        if button(ui, cell, "", full, TEXT).on_hover_text(format!("Pantalla completa{}", self.key_of(Action::FullScreen))).clicked() {
+        if button(ui, cell, "", full, TEXT).on_hover_text(trf!("Pantalla completa{}", self.key_of(Action::FullScreen))).clicked() {
             self.toggle_fullscreen(ui.ctx());
         }
         let ink = Stroke::new(1.6, if full { BACKGROUND } else { TEXT });
@@ -81,12 +79,12 @@ impl App {
             ui.painter().line_segment([corner, corner + vec2(dx, 0.0)], ink);
             ui.painter().line_segment([corner, corner + vec2(0.0, dy)], ink);
         }
-        if button(ui, place(64.0), "Teclado", self.help_open, TEXT).clicked() {
+        if button(ui, place(64.0), tr("Teclado"), self.help_open, TEXT).clicked() {
             self.help_open = !self.help_open;
         }
         let layout = &mut self.settings.layout;
         let shown = layout.show_fx && !layout.big_library;
-        if button(ui, place(34.0), "FX", shown, TEXT).on_hover_text("Mostrar u ocultar las unidades de efectos").clicked() {
+        if button(ui, place(34.0), "FX", shown, TEXT).on_hover_text(tr("Mostrar u ocultar las unidades de efectos")).clicked() {
             (layout.show_fx, layout.big_library) = (!shown, false);
             self.settings.save();
         }
@@ -95,7 +93,7 @@ impl App {
         // Grabar: un punto que se enciende, con el tiempo grabado al lado.
         let recorded = self.recorder.as_ref().map(|r| r.seconds() as u64);
         let cell = place(if recorded.is_some() { 76.0 } else { 26.0 });
-        let help = if recorded.is_some() { "Terminar la grabación (Ctrl+R)" } else { "Grabar la mezcla (Ctrl+R)" };
+        let help = if recorded.is_some() { tr("Terminar la grabación (Ctrl+R)") } else { tr("Grabar la mezcla (Ctrl+R)") };
         let response = button(ui, cell, "", false, TEXT).on_hover_text(help);
         let dot = pos2(cell.left() + 13.0, middle);
         ui.painter().circle_filled(dot, 6.0, if recorded.is_some() { ACCENT } else { DIM });
@@ -128,12 +126,13 @@ impl App {
         let opened = self.audio.opened.as_ref().filter(|_| wanted != Mode::Normal)?;
         if opened.mode != wanted {
             let name = wanted.name().to_lowercase();
-            return Some(format!("Esta tarjeta no admite el modo {name}, o la usa otro programa. Suena en modo normal."));
+            return Some(trf!("Esta tarjeta no admite el modo {}, o la usa otro programa. Suena en modo normal.", name));
         }
         let length = opened.frames.unwrap_or(0) as f32 * 1000.0 / opened.sample_rate as f32;
-        let mut note = format!("Funciona, con bloques de {length:.1} ms.").replacen('.', ",", 1);
+        let mut note = trf!("Funciona, con bloques de {} ms.", decimal(format!("{length:.1}")));
         if self.audio.phones().is_some_and(|phones| phones.mode != wanted) {
-            note += " Los auriculares no lo admiten y suenan en modo normal.";
+            note += " ";
+            note += tr("Los auriculares no lo admiten y suenan en modo normal.");
         }
         Some(note)
     }
@@ -141,28 +140,28 @@ impl App {
     pub(super) fn sound_window(&mut self, ctx: &egui::Context) {
         let mut open = self.sound_open;
         let before = self.settings.clone();
-        egui::Window::new("Sonido")
+        egui::Window::new(tr("Sonido"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
             .default_pos([200.0, 60.0])
             .show(ctx, |ui| {
                 let name = |id: &String| {
-                    self.devices.iter().find(|d| d.id == *id).map_or("No conectado".into(), |d| d.name.clone())
+                    self.devices.iter().find(|d| d.id == *id).map_or(tr("No conectado").into(), |d| d.name.clone())
                 };
-                let usual = "Los predeterminados del sistema";
+                let usual = tr("Los predeterminados del sistema");
                 let speakers = self.settings.device.as_ref().map_or(usual.into(), name);
                 let same = if self.audio.opened.as_ref().is_some_and(|o| o.channels >= 4) {
-                    "Las salidas 3 y 4 de la misma tarjeta"
+                    tr("Las salidas 3 y 4 de la misma tarjeta")
                 } else {
-                    "Ninguno"
+                    tr("Ninguno")
                 };
-                let split = "Cable en Y: la mezcla por la izquierda, los auriculares por la derecha";
+                let split = tr("Cable en Y: la mezcla por la izquierda, los auriculares por la derecha");
                 let phones = match &self.settings.phones {
                     Some(id) => name(id),
                     None => if self.settings.split_output { split } else { same }.into(),
                 };
-                ui.label("Altavoces: aquí suena la mezcla");
+                ui.label(tr("Altavoces: aquí suena la mezcla"));
                 ComboBox::from_id_salt("salida").width(400.0).selected_text(speakers).show_ui(ui, |ui| {
                     ui.selectable_value(&mut self.settings.device, None, usual);
                     for d in &self.devices {
@@ -170,7 +169,7 @@ impl App {
                     }
                 });
                 ui.add_space(8.0);
-                ui.label("Auriculares: escucha previa y canales con los cascos encendidos");
+                ui.label(tr("Auriculares: escucha previa y canales con los cascos encendidos"));
                 ComboBox::from_id_salt("auriculares").width(400.0).selected_text(phones).show_ui(ui, |ui| {
                     let mut chosen = (self.settings.phones.clone(), self.settings.split_output);
                     ui.selectable_value(&mut chosen, (None, false), same);
@@ -183,25 +182,25 @@ impl App {
                     (self.settings.phones, self.settings.split_output) = chosen;
                 });
                 let note = match (&self.settings.phones, self.has_phones()) {
-                    (Some(_), false) => "Ese dispositivo no está sonando. Comprueba que está conectado y pulsa Volver a buscar.",
-                    (Some(_), true) => "Si son Bluetooth llegan con retraso. Para comparar golpes, oye en ellos también la mezcla: el mando a la izquierda del crossfader.",
+                    (Some(_), false) => tr("Ese dispositivo no está sonando. Comprueba que está conectado y pulsa Volver a buscar."),
+                    (Some(_), true) => tr("Si son Bluetooth llegan con retraso. Para comparar golpes, oye en ellos también la mezcla: el mando a la izquierda del crossfader."),
                     (None, true) => "",
-                    (None, false) => "Sin auriculares, la escucha previa suena por los altavoces y solo si no hay nada sonando.",
+                    (None, false) => tr("Sin auriculares, la escucha previa suena por los altavoces y solo si no hay nada sonando."),
                 };
                 ui.label(egui::RichText::new(note).color(DIM).small());
                 ui.add_space(8.0);
                 let channels = self.audio.opened.as_ref().map_or(0, |o| o.channels);
                 if channels >= 4 {
-                    let help = "El plato A sale por 1-2, el B por 3-4, el C por 5-6 y el D por 7-8. Se mezcla en la mesa";
-                    ui.checkbox(&mut self.settings.external, "Mesa externa: cada plato por su par de salidas").on_hover_text(help);
+                    let help = tr("El plato A sale por 1-2, el B por 3-4, el C por 5-6 y el D por 7-8. Se mezcla en la mesa");
+                    ui.checkbox(&mut self.settings.external, tr("Mesa externa: cada plato por su par de salidas")).on_hover_text(help);
                 } else {
-                    let text = "Para usar una mesa externa hace falta una tarjeta con cuatro salidas o más.";
+                    let text = tr("Para usar una mesa externa hace falta una tarjeta con cuatro salidas o más.");
                     ui.label(egui::RichText::new(text).color(DIM).small());
                 }
                 ui.add_space(8.0);
                 if cfg!(windows) {
                     ui.horizontal(|ui| {
-                        ui.label("Modo de la tarjeta");
+                        ui.label(tr("Modo de la tarjeta"));
                         for mode in Mode::ALL {
                             ui.selectable_value(&mut self.settings.mode, mode, mode.name()).on_hover_text(mode.help());
                         }
@@ -211,8 +210,8 @@ impl App {
                     }
                     ui.add_space(8.0);
                 }
-                ui.label("Tamaño del búfer (menos es más inmediato, pero puede cortarse)");
-                let name = |b: Option<u32>| b.map_or("El de la tarjeta".into(), |n| format!("{n} muestras"));
+                ui.label(tr("Tamaño del búfer (menos es más inmediato, pero puede cortarse)"));
+                let name = |b: Option<u32>| b.map_or(tr("El de la tarjeta").into(), |n| trf!("{} muestras", n));
                 ComboBox::from_id_salt("bufer")
                     .width(400.0)
                     .selected_text(name(self.settings.buffer))
@@ -224,47 +223,52 @@ impl App {
                 ui.add_space(8.0);
                 ui.columns(2, |columns| {
                     let (eq, filter) = (&mut self.settings.eq, &mut self.settings.filter);
-                    columns[0].label("Ecualizador");
-                    ComboBox::from_id_salt("ecualizador").width(190.0).selected_text(eq.name()).show_ui(&mut columns[0], |ui| {
+                    columns[0].label(tr("Ecualizador"));
+                    ComboBox::from_id_salt("ecualizador").width(190.0).selected_text(tr(eq.name())).show_ui(&mut columns[0], |ui| {
                         for option in EqModel::ALL {
-                            ui.selectable_value(eq, option, option.name()).on_hover_text(option.help());
+                            ui.selectable_value(eq, option, tr(option.name())).on_hover_text(option.help());
                         }
                     });
-                    columns[0].label(egui::RichText::new(eq.help()).color(DIM).small());
-                    columns[1].label("Filtro");
-                    ComboBox::from_id_salt("filtro").width(190.0).selected_text(filter.name()).show_ui(&mut columns[1], |ui| {
+                    let small = |ui: &mut egui::Ui, text| {
+                        // Las columnas estiran el texto para llenar la línea.
+                        let left = egui::Layout::top_down(egui::Align::LEFT);
+                        ui.with_layout(left, |ui| ui.label(egui::RichText::new(text).color(DIM).small()));
+                    };
+                    small(&mut columns[0], eq.help());
+                    columns[1].label(tr("Filtro"));
+                    ComboBox::from_id_salt("filtro").width(190.0).selected_text(tr(filter.name())).show_ui(&mut columns[1], |ui| {
                         for option in FilterModel::ALL {
-                            ui.selectable_value(filter, option, option.name()).on_hover_text(option.help());
+                            ui.selectable_value(filter, option, tr(option.name())).on_hover_text(option.help());
                         }
                     });
-                    columns[1].label(egui::RichText::new(filter.help()).color(DIM).small());
+                    small(&mut columns[1], filter.help());
                 });
                 ui.add_space(8.0);
-                ui.label("BOOST: cuánto sube la mezcla");
+                ui.label(tr("BOOST: cuánto sube la mezcla"));
                 ComboBox::from_id_salt("boost").width(400.0).selected_text(format!("{} dB", self.settings.boost)).show_ui(ui, |ui| {
                     for option in [3, 6, 9] {
                         ui.selectable_value(&mut self.settings.boost, option, format!("{option} dB"));
                     }
                 });
                 ui.add_space(8.0);
-                ui.label("Las grabaciones se guardan en");
+                ui.label(tr("Las grabaciones se guardan en"));
                 let folder = self.recordings_folder();
                 ui.label(egui::RichText::new(folder.display().to_string()).color(DIM));
                 ui.horizontal(|ui| {
-                    if ui.button("Cambiar carpeta").clicked() {
+                    if ui.button(tr("Cambiar carpeta")).clicked() {
                         self.pick(ui.ctx(), Pick::Recordings);
                     }
-                    if ui.button("Ver grabaciones").clicked() {
+                    if ui.button(tr("Ver grabaciones")).clicked() {
                         let explorer = if cfg!(windows) { "explorer" } else { "xdg-open" };
                         let opened = std::fs::create_dir_all(&folder)
                             .and_then(|()| std::process::Command::new(explorer).arg(&folder).spawn());
                         if let Err(error) = opened {
-                            self.say(format!("No se puede abrir {}: {error}.", folder.display()));
+                            self.say(trf!("No se puede abrir {}: {}.", folder.display(), error));
                         }
                     }
                 });
                 ui.add_space(8.0);
-                if ui.button("Volver a buscar dispositivos").clicked() {
+                if ui.button(tr("Volver a buscar dispositivos")).clicked() {
                     self.devices = Audio::devices();
                     if self.audio.opened.is_none() {
                         self.open_audio();

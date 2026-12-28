@@ -7,6 +7,7 @@ use eframe::egui::{self, Align2, Event, Key, vec2};
 
 use super::{App, Held, NUDGE, TEMPO_RANGES, theme::*};
 use crate::engine::{Band, Command};
+use crate::language::{self, Language, tr};
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Action {
@@ -274,35 +275,68 @@ const HELP: [Section; 4] = [
     ),
 ];
 
+/// Los textos de la ayuda, para comprobar que están traducidos.
+#[cfg(test)]
+pub(super) fn help_texts() -> impl Iterator<Item = &'static str> {
+    HELP.iter().flat_map(|(title, lines)| std::iter::once(*title).chain(lines.iter().map(|(_, help)| *help)))
+}
+
 fn key_name(key: Key) -> String {
     match key {
-        Key::Space => "Espacio".into(),
-        Key::Enter => "Intro".into(),
+        Key::Space => tr("Espacio").into(),
+        Key::Enter => tr("Intro").into(),
         Key::ArrowLeft => "←".into(),
         Key::ArrowRight => "→".into(),
         Key::ArrowUp => "↑".into(),
         Key::ArrowDown => "↓".into(),
-        Key::Backspace => "Retroceso".into(),
-        Key::Home => "Inicio".into(),
-        Key::End => "Fin".into(),
-        Key::PageUp => "RePág".into(),
-        Key::PageDown => "AvPág".into(),
+        Key::Backspace => tr("Retroceso").into(),
+        Key::Home => tr("Inicio").into(),
+        Key::End => tr("Fin").into(),
+        Key::PageUp => tr("RePág").into(),
+        Key::PageDown => tr("AvPág").into(),
         Key::Insert => "Ins".into(),
-        // Lo que hay en esas teclas en un teclado español.
-        Key::Minus => "'".into(),
-        Key::Equals => "¡".into(),
-        Key::Slash => "-".into(),
-        Key::OpenBracket => "`".into(),
-        Key::CloseBracket => "+".into(),
-        Key::Semicolon => "Ñ".into(),
-        Key::Quote => "´".into(),
-        Key::Backslash => "Ç".into(),
-        Key::Backtick => "º".into(),
-        Key::IntlBackslash => "<".into(),
-        Key::Comma => ",".into(),
-        Key::Period => ".".into(),
-        other => other.name().into(),
+        other => printed(other).unwrap_or_else(|| other.name().into()),
     }
+}
+
+/// Teclas cuyo dibujo cambia con el teclado: su código, y lo que pone en uno español y en uno
+/// de Estados Unidos.
+const PRINTED: [(Key, u32, &str, &str); 12] = [
+    (Key::Minus, 0x0C, "'", "-"),
+    (Key::Equals, 0x0D, "¡", "="),
+    (Key::OpenBracket, 0x1A, "`", "["),
+    (Key::CloseBracket, 0x1B, "+", "]"),
+    (Key::Semicolon, 0x27, "Ñ", ";"),
+    (Key::Quote, 0x28, "´", "'"),
+    (Key::Backtick, 0x29, "º", "`"),
+    (Key::Backslash, 0x2B, "Ç", "\\"),
+    (Key::Comma, 0x33, ",", ","),
+    (Key::Period, 0x34, ".", "."),
+    (Key::Slash, 0x35, "-", "/"),
+    (Key::IntlBackslash, 0x56, "<", "<"),
+];
+
+/// Lo que pone en una de esas teclas en este teclado.
+fn printed(key: Key) -> Option<String> {
+    let (_, code, spanish, american) = PRINTED.iter().find(|(own, ..)| *own == key)?;
+    let guess = if language::current() == Language::Spanish { spanish } else { american };
+    Some(on_keyboard(*code).unwrap_or_else(|| guess.to_string()))
+}
+
+/// Pregunta a Windows qué letra da la tecla con ese código en el teclado que se está usando.
+#[cfg(windows)]
+fn on_keyboard(code: u32) -> Option<String> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{MAPVK_VK_TO_CHAR, MAPVK_VSC_TO_VK, MapVirtualKeyW};
+    // SAFETY: solo consulta tablas del sistema.
+    let letter = unsafe { MapVirtualKeyW(MapVirtualKeyW(code, MAPVK_VSC_TO_VK), MAPVK_VK_TO_CHAR) };
+    // El bit más alto avisa de que es un acento que espera a otra letra.
+    let letter = char::from_u32(letter & 0xFFFF).filter(|c| !c.is_control() && !c.is_whitespace())?;
+    Some(letter.to_uppercase().collect())
+}
+
+#[cfg(not(windows))]
+fn on_keyboard(_: u32) -> Option<String> {
+    None
 }
 
 /// Teclas que se reconocen por su sitio.
@@ -487,11 +521,11 @@ impl App {
             Next if hits > 0 => self.move_selection(hits as isize),
             Load if first => match self.selected_path() {
                 Some(path) => self.want_load = Some((deck, path)),
-                None => self.say("Elige antes una canción de la lista con las flechas."),
+                None => self.say(tr("Elige antes una canción de la lista con las flechas.")),
             },
             PreviewSong if first => match self.selected_path() {
                 Some(path) => self.preview(path),
-                None => self.say("Elige antes una canción de la lista con las flechas."),
+                None => self.say(tr("Elige antes una canción de la lista con las flechas.")),
             },
             SkipAhead if hits > 0 => self.skip_preview(if shift { -15.0 } else { 15.0 } * hits as f64),
             LoopRecord if first => self.record_loop(),
@@ -539,7 +573,7 @@ impl App {
     }
 
     fn help_section(&mut self, ui: &mut egui::Ui, (title, lines): &Section) {
-        ui.label(egui::RichText::new(*title).font(font(15.0)).color(DECK[1]));
+        ui.label(egui::RichText::new(tr(title)).font(font(15.0)).color(DECK[1]));
         egui::Grid::new(title).num_columns(2).spacing([12.0, 3.0]).show(ui, |ui| {
             for (actions, help) in *lines {
                 ui.horizontal(|ui| {
@@ -556,13 +590,13 @@ impl App {
                         if waiting {
                             cap = cap.fill(YELLOW);
                         }
-                        if ui.add(cap).on_hover_text("Cambiar esta tecla").clicked() {
+                        if ui.add(cap).on_hover_text(tr("Cambiar esta tecla")).clicked() {
                             self.binding = (!waiting).then_some(*action);
                             self.swapped = None;
                         }
                     }
                 });
-                ui.label(*help);
+                ui.label(tr(help));
                 ui.end_row();
             }
         });
@@ -570,7 +604,7 @@ impl App {
 
     pub(super) fn help_window(&mut self, ctx: &egui::Context) {
         let mut open = self.help_open;
-        egui::Window::new("Teclado")
+        egui::Window::new(tr("Teclado"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
@@ -579,14 +613,14 @@ impl App {
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     let text = match (self.binding, self.swapped) {
-                        (Some(_), _) => "Pulsa la tecla nueva. Esc lo deja como estaba y Supr la quita.",
-                        (None, Some(_)) => "Esa tecla ya estaba ocupada: las dos acciones han intercambiado la suya.",
-                        (None, None) => "Haz clic en una tecla para cambiarla. En amarillo, las que has cambiado.",
+                        (Some(_), _) => tr("Pulsa la tecla nueva. Esc lo deja como estaba y Supr la quita."),
+                        (None, Some(_)) => tr("Esa tecla ya estaba ocupada: las dos acciones han intercambiado la suya."),
+                        (None, None) => tr("Haz clic en una tecla para cambiarla. En amarillo, las que has cambiado."),
                     };
                     ui.label(egui::RichText::new(text).color(if self.binding.is_some() { YELLOW } else { DIM }));
                     let changed = !self.settings.keys.is_empty();
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.add_enabled(changed, egui::Button::new("Volver a las teclas de fábrica")).clicked() {
+                        if ui.add_enabled(changed, egui::Button::new(tr("Volver a las teclas de fábrica"))).clicked() {
                             self.settings.keys.clear();
                             self.settings.save();
                             self.keys = keymap(&self.settings.keys);
@@ -612,8 +646,11 @@ impl App {
                 ui.add_space(8.0);
                 ui.label(
                     egui::RichText::new(
-                        "Ctrl+R graba la mezcla y, al repetirlo, termina. Ctrl+F busca en la lista y Esc sale del buscador.\n\
-                         Con el ratón, doble clic devuelve un mando a su sitio y Mayús lo mueve más fino.",
+                        [
+                            tr("Ctrl+R graba la mezcla y, al repetirlo, termina. Ctrl+F busca en la lista y Esc sale del buscador."),
+                            tr("Con el ratón, doble clic devuelve un mando a su sitio y Mayús lo mueve más fino."),
+                        ]
+                        .join("\n"),
                     )
                     .color(DIM),
                 );

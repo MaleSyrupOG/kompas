@@ -15,6 +15,7 @@ use std::{
 
 use rtrb::{Consumer, RingBuffer};
 
+use crate::language::tr;
 use crate::{dsp::Frame, engine::Tape};
 
 /// Segundos que puede estar parado el disco sin que se pierda nada.
@@ -75,7 +76,7 @@ impl Recorder {
         let thread = self.thread.take()?;
         self.stop.store(true, Relaxed);
         thread.thread().unpark();
-        Some(thread.join().unwrap_or_else(|_| Err(io::Error::other("la grabadora se ha detenido"))))
+        Some(thread.join().unwrap_or_else(|_| Err(io::Error::other(tr("la grabadora se ha detenido")))))
     }
 }
 

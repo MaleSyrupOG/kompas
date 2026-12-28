@@ -5,6 +5,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use eframe::egui::{self, Align2, Rect, Sense, Stroke, pos2, vec2};
 
 use super::{App, deck::Row, keys::Action, theme::*, widgets::*};
+use crate::language::tr;
 use crate::{
     engine::Command,
     remix::{CELLS, COLUMNS, Shot},
@@ -102,11 +103,11 @@ impl App {
         let made = matches!(stage, Stage::Playing | Stage::Over | Stage::Stopped);
 
         let help = match stage {
-            Stage::Empty => "Grabar una secuencia. Empieza con el primer sonido que lances y luego se repite sola",
-            Stage::Armed => "Esperando el primer sonido. Pulsa para dejarlo",
-            Stage::First => "Grabando. Pulsa para dejarlo sin guardar nada",
-            Stage::Over => "Dejar de grabar encima",
-            _ => "Grabar encima durante una vuelta",
+            Stage::Empty => tr("Grabar una secuencia. Empieza con el primer sonido que lances y luego se repite sola"),
+            Stage::Armed => tr("Esperando el primer sonido. Pulsa para dejarlo"),
+            Stage::First => tr("Grabando. Pulsa para dejarlo sin guardar nada"),
+            Stage::Over => tr("Dejar de grabar encima"),
+            _ => tr("Grabar encima durante una vuelta"),
         };
         let help = format!("{help}{}", self.key_of(Action::LoopIn));
         let face = row.left(24.0);
@@ -123,7 +124,7 @@ impl App {
 
         let face = row.left(24.0);
         if made {
-            let help = format!("Repetir la secuencia o pararla{}", self.key_of(Action::LoopOut));
+            let help = trf!("Repetir la secuencia o pararla{}", self.key_of(Action::LoopOut));
             if pressed(&plain(ui, face, "", stage.playing(), GREEN).on_hover_text(help)) {
                 self.toggle_sequence(deck);
             }
@@ -133,7 +134,7 @@ impl App {
 
         let gone = row.right(18.0);
         if made {
-            let response = ui.allocate_rect(gone, Sense::click()).on_hover_text("Borrar la secuencia");
+            let response = ui.allocate_rect(gone, Sense::click()).on_hover_text(tr("Borrar la secuencia"));
             let ink = if response.hovered() { ACCENT } else { DIM };
             for side in [-4.0, 4.0] {
                 let ends = [gone.center() + vec2(-4.0, -side), gone.center() + vec2(4.0, side)];
@@ -148,7 +149,7 @@ impl App {
         let Some(s) = &mut self.decks[deck].remix else { return };
         let length = if stage == Stage::Empty { s.beats as f64 } else { state.length.get() };
         if stage == Stage::Empty {
-            let help = "Golpes que durará la secuencia. Cada clic la dobla, y con el botón derecho se vuelve atrás";
+            let help = tr("Golpes que durará la secuencia. Cada clic la dobla, y con el botón derecho se vuelve atrás");
             let response = plain(ui, place, &s.beats.to_string(), false, TEXT).on_hover_text(help);
             let i = LENGTHS.iter().position(|l| *l == s.beats).unwrap_or(0);
             if response.clicked() {
@@ -175,7 +176,7 @@ impl App {
         let p = ui.painter().with_clip_rect(well);
         p.rect_filled(well, 2.0, WELL);
         if !made && !on {
-            let text = if stage == Stage::Armed { "Lanza un sonido" } else { "Sin secuencia" };
+            let text = if stage == Stage::Armed { tr("Lanza un sonido") } else { tr("Sin secuencia") };
             line(&p, well.shrink2(vec2(6.0, 0.0)), text, 10.5, DIM);
             return;
         }

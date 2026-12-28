@@ -8,6 +8,7 @@ use std::{
 use eframe::egui::{self, ComboBox, DragValue, Rect, RichText, pos2, vec2};
 
 use super::{App, theme::*, widgets::*};
+use crate::language::tr;
 use crate::{
     clock::{self, Transport},
     engine::Command,
@@ -63,8 +64,8 @@ impl App {
     pub(super) fn check_midi(&mut self) {
         if self.midi.out.as_ref().is_some_and(|(_, out)| out.failed()) {
             self.midi.out = None;
-            self.midi.problems[0] = Some("El puerto MIDI no responde".into());
-            self.say("El puerto MIDI ha dejado de responder. Cuando vuelva, pulsa Buscar en la ventana de MIDI.");
+            self.midi.problems[0] = Some(tr("El puerto MIDI no responde").into());
+            self.say(tr("El puerto MIDI ha dejado de responder. Cuando vuelva, pulsa Buscar en la ventana de MIDI."));
         }
     }
 
@@ -90,7 +91,7 @@ impl App {
         let transport = out.transport();
         let cell = Rect::from_min_size(pos2(number.left(), number.center().y - 9.0), vec2(18.0, 18.0));
         let ink = if transport == Transport::Waiting { YELLOW } else { GREEN };
-        let help = "Arrancar los aparatos MIDI en el próximo compás, o pararlos. Con Mayús, volver a colocarlos";
+        let help = tr("Arrancar los aparatos MIDI en el próximo compás, o pararlos. Con Mayús, volver a colocarlos");
         let response = button(ui, cell, "", transport != Transport::Stopped, ink).on_hover_text(help);
         let on = transport != Transport::Stopped;
         play_icon(ui.painter(), cell.center(), 8.0, on, if on { BACKGROUND } else { TEXT });
@@ -118,9 +119,9 @@ impl App {
     fn midi_panel(&mut self, ui: &mut egui::Ui) {
         let (mut to, mut from) = (self.settings.midi_out.clone(), self.settings.midi_in.clone());
         let ports = |ui: &mut egui::Ui, id: &str, chosen: &mut Option<String>, ports: &[String]| {
-            let shown = chosen.clone().unwrap_or("Nadie".into());
+            let shown = chosen.clone().unwrap_or(tr("Nadie").into());
             ComboBox::from_id_salt(id).width(400.0).selected_text(shown).show_ui(ui, |ui| {
-                ui.selectable_value(chosen, None, "Nadie");
+                ui.selectable_value(chosen, None, tr("Nadie"));
                 for port in ports {
                     ui.selectable_value(chosen, Some(port.clone()), port);
                 }
@@ -128,26 +129,26 @@ impl App {
         };
         let small = |text: &str| RichText::new(text).color(DIM).small();
 
-        ui.label("Mandar el tempo de la mezcla a");
+        ui.label(tr("Mandar el tempo de la mezcla a"));
         ports(ui, "salida", &mut to, &self.midi.outputs);
         if let Some((_, out)) = &self.midi.out {
             ui.horizontal(|ui| {
-                if ui.button("Arrancar en el próximo compás").clicked() {
+                if ui.button(tr("Arrancar en el próximo compás")).clicked() {
                     out.start();
                 }
-                if ui.add_enabled(out.transport() != Transport::Stopped, egui::Button::new("Parar")).clicked() {
+                if ui.add_enabled(out.transport() != Transport::Stopped, egui::Button::new(tr("Parar"))).clicked() {
                     out.stop();
                 }
                 ui.label(small(match out.transport() {
-                    Transport::Stopped => "Parados. El tempo ya les llega.",
-                    Transport::Waiting => "Esperando al compás…",
-                    Transport::Running => "En marcha.",
+                    Transport::Stopped => tr("Parados. El tempo ya les llega."),
+                    Transport::Waiting => tr("Esperando al compás…"),
+                    Transport::Running => tr("En marcha."),
                 }));
             });
             ui.horizontal(|ui| {
-                ui.label("Retraso");
+                ui.label(tr("Retraso"));
                 let field = DragValue::new(&mut self.settings.midi_delay).range(-200..=200).speed(0.3).suffix(" ms");
-                let response = ui.add(field).on_hover_text("Si el otro aparato suena antes que los platos, súbelo. Si suena después, bájalo de cero");
+                let response = ui.add(field).on_hover_text(tr("Si el otro aparato suena antes que los platos, súbelo. Si suena después, bájalo de cero"));
                 if response.changed() {
                     out.set_delay(self.settings.midi_delay);
                 }
@@ -160,14 +161,14 @@ impl App {
         }
 
         ui.add_space(10.0);
-        ui.label("Seguir el tempo de");
+        ui.label(tr("Seguir el tempo de"));
         ports(ui, "entrada", &mut from, &self.midi.inputs);
         if self.midi.into.is_some() {
             let guided = self.remote.shared.guided.load(Relaxed);
             let text = match self.heard_tempo() {
-                Some(bpm) if guided => format!("Llegan {bpm:.1} BPM, y los platos con SYNC los siguen."),
-                Some(bpm) => format!("Llegan {bpm:.1} BPM. Pulsa EXT, encima de la mesa, para seguirlos."),
-                None => "No llega ningún tempo. Comprueba que el otro aparato manda MIDI Clock.".into(),
+                Some(bpm) if guided => trf!("Llegan {} BPM, y los platos con SYNC los siguen.", format_args!("{bpm:.1}")),
+                Some(bpm) => trf!("Llegan {} BPM. Pulsa EXT, encima de la mesa, para seguirlos.", format_args!("{bpm:.1}")),
+                None => tr("No llega ningún tempo. Comprueba que el otro aparato manda MIDI Clock.").into(),
             };
             ui.label(small(&text));
             // Mientras la ventana está abierta, lo que llega se ve cambiar.
@@ -178,10 +179,10 @@ impl App {
 
         ui.add_space(10.0);
         if self.midi.outputs.is_empty() && self.midi.inputs.is_empty() {
-            ui.label(small("No hay puertos MIDI en este PC. Aparecen al conectar un aparato."));
+            ui.label(small(tr("No hay puertos MIDI en este PC. Aparecen al conectar un aparato.")));
         }
-        ui.label(small("Para otro programa de este mismo PC hace falta un puerto virtual, como los de loopMIDI."));
-        let again = ui.button("Buscar").on_hover_text("Volver a buscar puertos MIDI").clicked();
+        ui.label(small(tr("Para otro programa de este mismo PC hace falta un puerto virtual, como los de loopMIDI.")));
+        let again = ui.button(tr("Buscar")).on_hover_text(tr("Volver a buscar puertos MIDI")).clicked();
         if (&to, &from) != (&self.settings.midi_out, &self.settings.midi_in) {
             let follow = from.is_some() && from != self.settings.midi_in;
             (self.settings.midi_out, self.settings.midi_in) = (to, from);

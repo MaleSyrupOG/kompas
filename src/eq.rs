@@ -4,6 +4,7 @@
 use std::f64::consts::PI;
 
 use crate::dsp::{Biquad, FilterKind, Frame};
+use crate::language::tr;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Band {
@@ -40,10 +41,10 @@ impl EqModel {
 
     pub fn help(self) -> &'static str {
         match self {
-            Self::Total => "Cada mando elimina su banda del todo, con un corte seco.",
-            Self::Soft => "Las bandas se mezclan entre sí. A cero queda un poco de cada una; la luz las quita.",
-            Self::Edges => "HI y LO solo tocan lo más agudo y lo más grave. MID se queda con todo lo demás.",
-            Self::Four => "Dos mandos para los medios. Cada uno elimina su banda del todo.",
+            Self::Total => tr("Cada mando elimina su banda del todo, con un corte seco."),
+            Self::Soft => tr("Las bandas se mezclan entre sí. A cero queda un poco de cada una; la luz las quita."),
+            Self::Edges => tr("HI y LO solo tocan lo más agudo y lo más grave. MID se queda con todo lo demás."),
+            Self::Four => tr("Dos mandos para los medios. Cada uno elimina su banda del todo."),
         }
     }
 

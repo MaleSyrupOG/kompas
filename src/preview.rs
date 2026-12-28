@@ -10,6 +10,7 @@ use std::{
     time::Duration,
 };
 
+use crate::language::tr;
 use crate::{
     dsp::{Frame, Interpolator, Smooth},
     engine::SLICE,
@@ -57,7 +58,7 @@ impl Sound {
         std::thread::spawn(move || {
             // Un archivo dañado no debe cerrar la aplicación en mitad de una sesión.
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read(&path, &target, &wake)))
-                .unwrap_or_else(|_| Err("El archivo está dañado".into()));
+                .unwrap_or_else(|_| Err(tr("El archivo está dañado").into()));
             if let Some(sound) = target.upgrade() {
                 if let Err(error) = result {
                     let _ = sound.error.set(error);
@@ -158,7 +159,7 @@ fn read(path: &std::path::Path, target: &Weak<Sound>, wake: &impl Fn()) -> Resul
             }
         }
         if !more {
-            return if index == 0 { Err("No se ha podido descodificar el audio".into()) } else { Ok(()) };
+            return if index == 0 { Err(tr("No se ha podido descodificar el audio").into()) } else { Ok(()) };
         }
         let far = index > sound.at.load(Relaxed) + AHEAD;
         drop(sound);
