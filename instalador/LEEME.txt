@@ -1,4 +1,4 @@
-KOMPAS 1.0
+KOMPAS 1.1
 
 1. Si lo has instalado, abre Kompas desde el menú Inicio. Si has bajado el zip,
    extrae la carpeta y haz doble clic en kompas.exe.
@@ -86,8 +86,9 @@ CD de audio: pon el disco y aparecerá "CD de audio" a la izquierda, debajo de
 tus carpetas. Cada pista tarda un poco en cargarse, según tu lector.
 
 Pantalla: el menú de arriba a la derecha ("2 platos" o "4 platos") elige qué se
-ve y el color de las ondas, y guarda disposiciones con nombre. Tab agranda la
-biblioteca y encoge los platos. La línea que hay entre los dos se arrastra.
+ve, el color de las ondas y el idioma, y guarda disposiciones con nombre. Tab
+agranda la biblioteca y encoge los platos. La línea que hay entre los dos se
+arrastra.
 
 Si el BPM o los golpes no cuadran, pulsa sobre el BPM del plato.
 F12 muestra todos los atajos de teclado. Haz clic en uno para cambiarlo.
