@@ -94,6 +94,7 @@ No sale en la captura. Ocupa el mismo sitio que el de pista, con la misma cabece
 | Volumen, filtro y botones de cada columna | Conservar el tono, efectos, auriculares y P para entrar por donde iría | 0.10 |
 | Celdas | Lanzar o capturar. La marca verde es un bucle y la azul, un sonido que suena una vez | 0.10 |
 | PLAY, STOP y páginas 1 a 4 | | 0.10 |
+| Secuencia: círculo rojo, PLAY, duración, dibujo y cruz | Grabar lo que se lanza, repetirlo, elegir los golpes antes de grabar, ver dónde cae cada sonido y borrarla. Si falta sitio, el dibujo se queda en una línea bajo la duración | 0.15 |
 | QUANT | Entrar a tiempo o al momento, y cada cuántos golpes | 0.10 |
 | Fila de abajo | Ajustes de la celda elegida | 0.10 |
 
@@ -113,7 +114,7 @@ No sale en la captura.
 | Control | Función | Desde |
 | --- | --- | --- |
 | Buscador | | 0.1 |
-| Árbol, a la izquierda | Colección por carpetas, listas corrientes e inteligentes, remezclas, grabaciones e historial | 0.6 |
+| Árbol, a la izquierda | Colección por carpetas, listas corrientes e inteligentes, remezclas, grabaciones e historial. "CD de audio" solo sale con un disco puesto (desde la 0.15) | 0.6 |
 | Favoritos, encima de las canciones | Abrir una lista, una carpeta, las grabaciones o el historial. Seis por fila. La segunda fila aparece cuando hace falta | 0.8 |
 | Borde de arriba | Arrastrarlo reparte el alto entre los platos y la lista | 0.13 |
 | Reproductor de escucha previa, debajo del árbol | Oír una canción en los auriculares sin cargarla. Solo se ve mientras hay una. No sale en la captura | 0.8 |

@@ -268,6 +268,7 @@ const HELP: [Section; 4] = [
             (&[Back, Forward], "Pasar a las celdas de arriba o de abajo"),
             (&[CuePlay], "Callar las cuatro columnas"),
             (&[MutePart(0), MutePart(1), MutePart(2), MutePart(3)], "Silenciar una columna. Con Mayús, dejarla sola"),
+            (&[LoopIn, LoopOut], "Grabar una secuencia, y ponerla o pararla"),
             (&[ToggleLoop, HalveLoop, DoubleLoop], "Entrar a tiempo o al momento, y cada cuántos golpes"),
         ],
     ),

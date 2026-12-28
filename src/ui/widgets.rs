@@ -284,6 +284,7 @@ pub enum Glyph {
     /// Lista inteligente.
     Smart,
     Recordings,
+    Disc,
     History,
     Remixes,
 }
@@ -326,6 +327,10 @@ pub fn glyph(painter: &Painter, center: Pos2, glyph: Glyph, color: Color32) {
         Glyph::Recordings => {
             painter.circle_stroke(center, 5.5, stroke);
             painter.circle_filled(center, 2.6, color);
+        }
+        Glyph::Disc => {
+            painter.circle_stroke(center, 5.8, stroke);
+            painter.circle_stroke(center, 1.8, stroke);
         }
         Glyph::Remixes => {
             for (x, y) in [(-3.2, -3.2), (3.2, -3.2), (-3.2, 3.2), (3.2, 3.2)] {

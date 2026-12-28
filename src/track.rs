@@ -10,7 +10,7 @@ use symphonia::core::{
     meta::{MetadataOptions, MetadataRevision, StandardTag, StandardVisualKey},
 };
 
-use crate::waveform::Waveform;
+use crate::{cd, waveform::Waveform};
 
 /// Extensiones que se muestran en el explorador.
 pub const EXTENSIONS: &[&str] =
@@ -48,6 +48,9 @@ impl Track {
                 return Err("El archivo dura más de 3 horas".into());
             }
         }
+        if decoder.cut() {
+            return Err("El CD ha dejado de responder".into());
+        }
         if samples.is_empty() {
             return Err("No se ha podido descodificar el audio".into());
         }
@@ -69,10 +72,7 @@ pub fn plain_name(path: &Path) -> String {
 
 /// Lee un archivo de audio poco a poco.
 pub struct Decoder {
-    format: Box<dyn FormatReader>,
-    decoder: Box<dyn AudioDecoder>,
-    track_id: u32,
-    buffer: Vec<f32>,
+    from: Origin,
     frames: Vec<[i16; 2]>,
     /// Muestras que dice tener el archivo; 0 si no lo dice.
     pub expected: usize,
@@ -82,8 +82,20 @@ pub struct Decoder {
     pub artist: Option<String>,
 }
 
+/// De dónde sale el sonido.
+enum Origin {
+    File { format: Box<dyn FormatReader>, decoder: Box<dyn AudioDecoder>, track_id: u32, buffer: Vec<f32> },
+    Disc(cd::Reader),
+}
+
 impl Decoder {
     pub fn open(path: &Path) -> Result<Self, String> {
+        if cd::is_piece(path) {
+            let reader = cd::Reader::open(path)?;
+            let title = info(path)?.title;
+            let (expected, from) = (reader.left(), Origin::Disc(reader));
+            return Ok(Self { from, frames: Vec::new(), expected, sample_rate: cd::RATE, title, artist: None });
+        }
         Self::choose(path, |format| format.default_track(TrackType::Audio))
     }
 
@@ -108,20 +120,32 @@ impl Decoder {
             .make_audio_decoder(params, &AudioDecoderOptions::default())
             .map_err(|_| "Códec de audio no compatible".to_string())?;
         let (track_id, expected) = (source.id, source.num_frames.unwrap_or(0) as usize);
-        let (buffer, frames) = (Vec::new(), Vec::new());
+        let from = Origin::File { format, decoder, track_id, buffer: Vec::new() };
         let (title, artist) = (tags.title, tags.artist);
-        Ok(Self { format, decoder, track_id, buffer, frames, expected, sample_rate: 0, title, artist })
+        Ok(Self { from, frames: Vec::new(), expected, sample_rate: 0, title, artist })
+    }
+
+    /// Se ha quedado a medias: han sacado el disco.
+    pub fn cut(&self) -> bool {
+        matches!(&self.from, Origin::Disc(reader) if reader.lost())
     }
 
     /// Las siguientes muestras, o `None` al terminar. Un archivo cortado o dañado se
     /// aprovecha hasta donde se pueda leer.
     #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> Option<&[[i16; 2]]> {
-        while let Ok(Some(packet)) = self.format.next_packet() {
-            if packet.track_id != self.track_id {
+        let (format, decoder, track_id, buffer) = match &mut self.from {
+            Origin::File { format, decoder, track_id, buffer } => (format, decoder, track_id, buffer),
+            Origin::Disc(reader) => {
+                self.frames.clear();
+                return reader.read(&mut self.frames).then_some(&self.frames);
+            }
+        };
+        while let Ok(Some(packet)) = format.next_packet() {
+            if packet.track_id != *track_id {
                 continue;
             }
-            let decoded = match self.decoder.decode(&packet) {
+            let decoded = match decoder.decode(&packet) {
                 Ok(decoded) => decoded,
                 Err(Error::DecodeError(_) | Error::IoError(_)) => continue,
                 Err(_) => break,
@@ -133,11 +157,11 @@ impl Decoder {
             if channels == 0 || self.sample_rate == 0 {
                 continue;
             }
-            self.buffer.resize(decoded.samples_interleaved(), 0.0);
-            decoded.copy_to_slice_interleaved(&mut self.buffer);
+            buffer.resize(decoded.samples_interleaved(), 0.0);
+            decoded.copy_to_slice_interleaved(&mut *buffer);
             let to_i16 = |v: f32| (v * 32768.0).round().clamp(-32768.0, 32767.0) as i16;
             self.frames.clear();
-            self.frames.extend(self.buffer.chunks_exact(channels).map(|f| {
+            self.frames.extend(buffer.chunks_exact(channels).map(|f| {
                 let left = to_i16(f[0]);
                 [left, if channels > 1 { to_i16(f[1]) } else { left }]
             }));
@@ -180,6 +204,10 @@ pub struct Info {
 }
 
 pub fn info(path: &Path) -> Result<Info, String> {
+    if cd::is_piece(path) {
+        let piece = cd::Piece::read(path)?;
+        return Ok(Info { title: Some(piece.title()), seconds: Some(piece.seconds), ..Info::default() });
+    }
     let mut format = probe(path)?;
     let mut info = Info::default();
     each_revision(format.as_mut(), |rev| read_tags(rev, &mut info));
@@ -192,7 +220,7 @@ pub fn info(path: &Path) -> Result<Info, String> {
 
 /// Carátula incluida en el archivo, tal como viene: suele ser JPEG o PNG.
 pub fn cover(path: &Path) -> Option<Box<[u8]>> {
-    let mut format = probe(path).ok()?;
+    let mut format = (!cd::is_piece(path)).then(|| probe(path))?.ok()?;
     let mut found: Option<(bool, Box<[u8]>)> = None;
     each_revision(format.as_mut(), |rev| {
         for visual in &rev.media.visuals {

@@ -317,6 +317,7 @@ impl App {
         if let Some(folder) = app.settings.folder.clone().filter(|f| f.is_dir()) {
             app.library.open_folder(folder);
         }
+        app.library.watch_discs();
         // Permite abrir canciones desde la línea de comandos: una por plato.
         let files: Vec<PathBuf> =
             std::env::args_os().skip(1).map(PathBuf::from).filter(|p| is_audio(p)).collect();
