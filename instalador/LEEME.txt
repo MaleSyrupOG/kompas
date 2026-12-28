@@ -1,0 +1,93 @@
+KOMPAS 1.0
+
+1. Si lo has instalado, abre Kompas desde el menú Inicio. Si has bajado el zip,
+   extrae la carpeta y haz doble clic en kompas.exe.
+   Si Windows avisa de que no conoce al autor, pulsa "Más información" y
+   "Ejecutar de todas formas": el programa no está firmado.
+2. Pulsa "Abrir…" y elige tu carpeta de música.
+3. Elige una canción con las flechas y pulsa Intro para cargarla en el plato
+   activo (borde de color). F1 a F4 cambian de plato.
+4. Pulsa 1 para que suene el plato A.
+5. Pulsa F2, carga otra canción y pulsa T para sincronizarla. Pulsa 2 y
+   entrará a tempo.
+6. Las flechas izquierda y derecha mueven el crossfader.
+
+Altavoces y auriculares: pulsa el botón de los kHz, arriba a la izquierda, y
+elige en cada menú un dispositivo de tu PC. La tecla H pasa el plato activo a
+los auriculares, aunque su volumen esté bajado. El mando a la izquierda del
+crossfader añade la mezcla a los auriculares y el de la derecha es su volumen.
+Si son Bluetooth llegan con retraso: para comparar golpes, usa ese mando.
+
+Si quieres que Kompas responda antes, prueba en esa misma ventana el modo de
+tarjeta "Rápido" y, si no usas otros programas a la vez, el "Exclusivo". Si se
+oyen cortes, vuelve al normal.
+
+En el plato activo:
+   M            empezar o terminar un bucle
+   coma, punto  bucle de la mitad o del doble
+   5 a 0        guardar un punto, o saltar a él (con Mayús, borrarlo)
+   J, K         saltar golpes atrás o adelante
+   Retroceso    hacia atrás mientras se mantiene
+
+Efectos: F5 a F7 encienden los de la unidad 1 y F8 a F10 los de la 2. Solo se
+oyen en los canales que tengan pulsado su 1 o su 2, junto a FX. Para tener
+cuatro unidades, elígelo en el menú de arriba a la derecha ("4 platos").
+
+Ecualizador y filtro: hay varios modelos. Se eligen en la ventana de sonido, que
+se abre con el botón de los kHz.
+
+Batería: pulsa el número de una unidad (el 1 de arriba a la izquierda) y elige
+"Batería". El botón de debajo de VOL la pone en marcha. PREV y NEXT cambian de
+sonido, el mando de al lado cambia de patrón y los pasos se pueden pulsar.
+
+Stems: pulsa STEMS en un plato (tecla Ins) para separar la canción en batería,
+bajo, otros y voz. Tarda un minuto o algo más, según la canción y tu PC, se
+puede seguir mezclando mientras y solo hace falta una vez. Pulsa el nombre de
+una parte para callarla, o el botón derecho para dejarla sola. Los archivos
+.stem.mp4 ya traen sus partes: aparecen al cargarlos.
+
+MIDI: el botón MIDI, arriba a la izquierda, sirve para que una caja de ritmos u
+otro programa siga el tempo de la mezcla, o para seguir el suyo.
+
+Remezcla: pulsa la letra de un plato (la C, por ejemplo) y elige "Plato de
+remezcla". Con una canción en otro plato, pulsa una celda libre para copiar en
+ella un bucle, y vuelve a pulsarla para lanzarlo: entra a tiempo con la mezcla.
+También puedes arrastrar canciones a las celdas. Con el teclado son las teclas
+5 a 0. El conjunto se guarda solo y aparece en "Remezclas".
+
+Secuencias: en un plato de remezcla, pulsa el círculo rojo que hay a la derecha
+de las páginas 1 a 4 (tecla I) y lanza sonidos. Al cabo de los golpes que diga
+el número de al lado, se repiten solos. El botón siguiente (tecla O) para la
+secuencia, y la cruz la borra.
+
+Grabadora de bucles: pulsa la flecha circular del borde izquierdo, debajo de
+FX. Elige qué grabar y cuántos golpes, y pulsa REC (la tecla <). Graba a tiempo
+y se queda repitiendo. Otra vez REC suma una capa. La onda del bucle se puede
+arrastrar a una celda de un plato de remezcla.
+
+Micrófono: pulsa la letra de un plato, elige "Entrada en directo" y pulsa PLAY
+para abrirla. Si oye los altavoces, pitará: baja antes el volumen de su canal.
+
+Ctrl+R graba la mezcla y, al repetirlo, termina. El archivo queda en tu carpeta
+de música, dentro de Kompas.
+
+Biblioteca: Kompas busca el BPM y el tono de tus canciones mientras no suena
+nada, y los recuerda. El + junto a Listas crea una. Las inteligentes se llenan
+solas con las canciones que cumplen tus condiciones (BPM, tono, género…).
+Arrastra canciones a un plato o al nombre de una lista. Señala una canción y
+pulsa los cascos (o la tecla Ñ) para oírla en los auriculares sin cargarla.
+Arrastra una lista o una carpeta a la barra de encima de las canciones para
+tenerla en favoritos. Pulsa una columna para ordenar por ella. El botón derecho
+muestra lo demás. El punto que hay antes del número marca la canción con un
+color, y el candado protege su BPM, su tono y su rejilla. En Tono, el mismo
+número y los vecinos combinan bien (8m con 7m, 9m y 8d).
+
+CD de audio: pon el disco y aparecerá "CD de audio" a la izquierda, debajo de
+tus carpetas. Cada pista tarda un poco en cargarse, según tu lector.
+
+Pantalla: el menú de arriba a la derecha ("2 platos" o "4 platos") elige qué se
+ve y el color de las ondas, y guarda disposiciones con nombre. Tab agranda la
+biblioteca y encoge los platos. La línea que hay entre los dos se arrastra.
+
+Si el BPM o los golpes no cuadran, pulsa sobre el BPM del plato.
+F12 muestra todos los atajos de teclado. Haz clic en uno para cambiarlo.
