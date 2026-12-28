@@ -1,7 +1,7 @@
 ; Instalador de Kompas para Windows, hecho con NSIS 3.
 ;
 ; Uso, desde la carpeta del repositorio:
-;   makensis -INPUTCHARSET UTF8 -DVERSION=1.0 -DEXE=ruta\kompas.exe -DSALIDA=ruta\instalador.exe instalador/kompas.nsi
+;   makensis -INPUTCHARSET UTF8 -DVERSION=1.1 -DEXE=ruta\kompas.exe -DSALIDA=ruta\instalador.exe instalador/kompas.nsi
 ;
 ; Instala solo para el usuario que lo abre, así que no pide permisos de administrador.
 

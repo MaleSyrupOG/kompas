@@ -74,6 +74,7 @@ Estados: **hecho**, **en parte**, **pendiente** y **fuera por ahora**.
 | Listas inteligentes | Hecho | Once campos: BPM, tono (también "combina con"), género, valoración, título, artista, carpeta, duración, veces que ha sonado, última vez y fecha del archivo |
 | Plato de escucha previa | Hecho | Suena mientras se lee, sin esperar. No cuenta como reproducida |
 | Cuatro colores de onda | Hecho | Brasa, Hielo, Espectro y Gris, con colores propios |
+| Idiomas | Hecho | Español e inglés. El de Windows, o el que se elija |
 | Interfaz personalizable | Hecho | Dos o cuatro platos, ondas juntas o separadas, efectos, mesa oculta, biblioteca grande con platos pequeños, alto a repartir y hasta ocho disposiciones guardadas. La disposición está en [DISPOSICION.md](DISPOSICION.md) |
 | Beatport | Fuera por ahora | Necesita un acuerdo con ellos. Aleix no lo necesita de momento |
 
