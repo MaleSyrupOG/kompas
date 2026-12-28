@@ -124,9 +124,11 @@ struct Recipe {
     metal: Metal,
     percussion: Percussion,
     shaker: Shaker,
+    /// Muestras que dura cada valor. Más de una suena a máquina vieja.
+    grain: usize,
 }
 
-const RECIPES: [Recipe; 6] = [
+const RECIPES: [Recipe; 17] = [
     Recipe {
         name: "Kit club",
         kick: Kick { hz: 49.0, sweep: 190.0, bend: 38.0, decay: 7.5, click: 0.35, drive: 1.8 },
@@ -135,6 +137,7 @@ const RECIPES: [Recipe; 6] = [
         metal: Metal { hz: 415.0, noise: 0.5, cut: 7600.0, closed: 55.0, open: 9.0, ride: 3.6 },
         percussion: Percussion { hz: 395.0, sweep: 160.0, bend: 60.0, decay: 26.0, second: 1.53, square: false },
         shaker: Shaker { cut: 5600.0, rise: 0.014, decay: 34.0 },
+        grain: 1,
     },
     Recipe {
         name: "Kit grave",
@@ -144,6 +147,7 @@ const RECIPES: [Recipe; 6] = [
         metal: Metal { hz: 322.0, noise: 0.08, cut: 6900.0, closed: 68.0, open: 7.0, ride: 3.0 },
         percussion: Percussion { hz: 2350.0, sweep: 0.0, bend: 1.0, decay: 75.0, second: 0.0, square: false },
         shaker: Shaker { cut: 6800.0, rise: 0.007, decay: 55.0 },
+        grain: 1,
     },
     Recipe {
         name: "Kit techno",
@@ -153,6 +157,7 @@ const RECIPES: [Recipe; 6] = [
         metal: Metal { hz: 505.0, noise: 0.9, cut: 8600.0, closed: 70.0, open: 11.0, ride: 4.4 },
         percussion: Percussion { hz: 690.0, sweep: 420.0, bend: 85.0, decay: 33.0, second: 1.41, square: false },
         shaker: Shaker { cut: 7400.0, rise: 0.010, decay: 44.0 },
+        grain: 1,
     },
     Recipe {
         name: "Kit mínimo",
@@ -162,6 +167,7 @@ const RECIPES: [Recipe; 6] = [
         metal: Metal { hz: 610.0, noise: 0.3, cut: 9400.0, closed: 120.0, open: 24.0, ride: 7.0 },
         percussion: Percussion { hz: 1180.0, sweep: 300.0, bend: 160.0, decay: 85.0, second: 0.0, square: false },
         shaker: Shaker { cut: 8200.0, rise: 0.005, decay: 85.0 },
+        grain: 1,
     },
     Recipe {
         name: "Kit latino",
@@ -171,6 +177,7 @@ const RECIPES: [Recipe; 6] = [
         metal: Metal { hz: 455.0, noise: 0.6, cut: 6300.0, closed: 60.0, open: 12.0, ride: 4.0 },
         percussion: Percussion { hz: 212.0, sweep: 46.0, bend: 30.0, decay: 13.0, second: 0.0, square: false },
         shaker: Shaker { cut: 4300.0, rise: 0.022, decay: 28.0 },
+        grain: 1,
     },
     Recipe {
         name: "Kit eléctrico",
@@ -180,6 +187,117 @@ const RECIPES: [Recipe; 6] = [
         metal: Metal { hz: 268.0, noise: 0.2, cut: 5400.0, closed: 45.0, open: 6.5, ride: 2.8 },
         percussion: Percussion { hz: 565.0, sweep: 0.0, bend: 1.0, decay: 15.0, second: 1.49, square: true },
         shaker: Shaker { cut: 5100.0, rise: 0.009, decay: 40.0 },
+        grain: 1,
+    },
+    Recipe {
+        name: "Kit profundo",
+        kick: Kick { hz: 46.0, sweep: 80.0, bend: 40.0, decay: 5.5, click: 0.15, drive: 1.4 },
+        snare: Snare { hz: 420.0, body: 1.3, body_decay: 60.0, cut: 2000.0, noise_decay: 70.0 },
+        clap: Clap { hz: 1100.0, gap: 0.01, tail: 14.0 },
+        metal: Metal { hz: 360.0, noise: 0.35, cut: 7000.0, closed: 62.0, open: 10.0, ride: 3.2 },
+        percussion: Percussion { hz: 320.0, sweep: 40.0, bend: 40.0, decay: 18.0, second: 0.0, square: false },
+        shaker: Shaker { cut: 6000.0, rise: 0.018, decay: 30.0 },
+        grain: 1,
+    },
+    Recipe {
+        name: "Kit garaje",
+        kick: Kick { hz: 60.0, sweep: 170.0, bend: 55.0, decay: 12.0, click: 0.3, drive: 1.6 },
+        snare: Snare { hz: 240.0, body: 1.0, body_decay: 35.0, cut: 2100.0, noise_decay: 34.0 },
+        clap: Clap { hz: 1500.0, gap: 0.008, tail: 30.0 },
+        metal: Metal { hz: 540.0, noise: 0.7, cut: 8800.0, closed: 85.0, open: 14.0, ride: 5.0 },
+        percussion: Percussion { hz: 900.0, sweep: 0.0, bend: 1.0, decay: 45.0, second: 1.26, square: false },
+        shaker: Shaker { cut: 7000.0, rise: 0.008, decay: 60.0 },
+        grain: 1,
+    },
+    Recipe {
+        name: "Kit breaks",
+        kick: Kick { hz: 63.0, sweep: 90.0, bend: 35.0, decay: 11.0, click: 0.45, drive: 2.2 },
+        snare: Snare { hz: 195.0, body: 1.1, body_decay: 20.0, cut: 1500.0, noise_decay: 15.0 },
+        clap: Clap { hz: 1300.0, gap: 0.014, tail: 18.0 },
+        metal: Metal { hz: 380.0, noise: 1.2, cut: 5600.0, closed: 48.0, open: 8.0, ride: 2.6 },
+        percussion: Percussion { hz: 262.0, sweep: 55.0, bend: 28.0, decay: 12.0, second: 0.0, square: false },
+        shaker: Shaker { cut: 4800.0, rise: 0.012, decay: 36.0 },
+        grain: 2,
+    },
+    Recipe {
+        name: "Kit lo-fi",
+        kick: Kick { hz: 55.0, sweep: 120.0, bend: 40.0, decay: 9.0, click: 0.15, drive: 1.7 },
+        snare: Snare { hz: 215.0, body: 0.8, body_decay: 24.0, cut: 1800.0, noise_decay: 20.0 },
+        clap: Clap { hz: 1150.0, gap: 0.012, tail: 20.0 },
+        metal: Metal { hz: 430.0, noise: 0.8, cut: 6000.0, closed: 65.0, open: 12.0, ride: 4.0 },
+        percussion: Percussion { hz: 480.0, sweep: 60.0, bend: 40.0, decay: 22.0, second: 1.33, square: false },
+        shaker: Shaker { cut: 5000.0, rise: 0.015, decay: 38.0 },
+        grain: 4,
+    },
+    Recipe {
+        name: "Kit industrial",
+        kick: Kick { hz: 50.0, sweep: 420.0, bend: 60.0, decay: 5.0, click: 0.7, drive: 8.0 },
+        snare: Snare { hz: 160.0, body: 0.6, body_decay: 12.0, cut: 2200.0, noise_decay: 10.0 },
+        clap: Clap { hz: 750.0, gap: 0.017, tail: 8.0 },
+        metal: Metal { hz: 233.0, noise: 0.1, cut: 5000.0, closed: 40.0, open: 6.0, ride: 2.5 },
+        percussion: Percussion { hz: 140.0, sweep: 500.0, bend: 30.0, decay: 12.0, second: 1.37, square: true },
+        shaker: Shaker { cut: 9000.0, rise: 0.004, decay: 30.0 },
+        grain: 1,
+    },
+    Recipe {
+        name: "Kit hardcore",
+        kick: Kick { hz: 55.0, sweep: 500.0, bend: 35.0, decay: 5.5, click: 0.4, drive: 12.0 },
+        snare: Snare { hz: 250.0, body: 0.7, body_decay: 28.0, cut: 2600.0, noise_decay: 16.0 },
+        clap: Clap { hz: 1750.0, gap: 0.007, tail: 16.0 },
+        metal: Metal { hz: 590.0, noise: 1.0, cut: 9000.0, closed: 60.0, open: 10.0, ride: 4.0 },
+        percussion: Percussion { hz: 800.0, sweep: 900.0, bend: 40.0, decay: 20.0, second: 0.0, square: true },
+        shaker: Shaker { cut: 6400.0, rise: 0.011, decay: 48.0 },
+        grain: 1,
+    },
+    Recipe {
+        name: "Kit láser",
+        kick: Kick { hz: 43.0, sweep: 60.0, bend: 30.0, decay: 3.0, click: 0.3, drive: 1.05 },
+        snare: Snare { hz: 330.0, body: 0.9, body_decay: 30.0, cut: 3800.0, noise_decay: 28.0 },
+        clap: Clap { hz: 1250.0, gap: 0.012, tail: 13.0 },
+        metal: Metal { hz: 300.0, noise: 0.05, cut: 7800.0, closed: 95.0, open: 8.0, ride: 3.4 },
+        percussion: Percussion { hz: 200.0, sweep: 2600.0, bend: 45.0, decay: 20.0, second: 0.0, square: false },
+        shaker: Shaker { cut: 7600.0, rise: 0.005, decay: 70.0 },
+        grain: 1,
+    },
+    Recipe {
+        name: "Kit trap",
+        kick: Kick { hz: 38.0, sweep: 130.0, bend: 70.0, decay: 2.9, click: 0.25, drive: 2.6 },
+        snare: Snare { hz: 290.0, body: 0.5, body_decay: 40.0, cut: 3200.0, noise_decay: 25.0 },
+        clap: Clap { hz: 1800.0, gap: 0.009, tail: 17.0 },
+        metal: Metal { hz: 720.0, noise: 0.4, cut: 10500.0, closed: 140.0, open: 16.0, ride: 5.0 },
+        percussion: Percussion { hz: 1500.0, sweep: 0.0, bend: 1.0, decay: 60.0, second: 2.0, square: false },
+        shaker: Shaker { cut: 8800.0, rise: 0.006, decay: 75.0 },
+        grain: 1,
+    },
+    Recipe {
+        name: "Kit acústico",
+        kick: Kick { hz: 66.0, sweep: 45.0, bend: 25.0, decay: 10.0, click: 0.55, drive: 1.1 },
+        snare: Snare { hz: 182.0, body: 1.0, body_decay: 18.0, cut: 1100.0, noise_decay: 19.0 },
+        clap: Clap { hz: 1000.0, gap: 0.019, tail: 26.0 },
+        metal: Metal { hz: 345.0, noise: 1.6, cut: 4800.0, closed: 40.0, open: 5.5, ride: 2.4 },
+        percussion: Percussion { hz: 165.0, sweep: 30.0, bend: 14.0, decay: 8.0, second: 0.0, square: false },
+        shaker: Shaker { cut: 4000.0, rise: 0.026, decay: 26.0 },
+        grain: 1,
+    },
+    Recipe {
+        name: "Kit tropical",
+        kick: Kick { hz: 62.0, sweep: 75.0, bend: 48.0, decay: 14.0, click: 0.2, drive: 1.4 },
+        snare: Snare { hz: 520.0, body: 1.4, body_decay: 55.0, cut: 2800.0, noise_decay: 48.0 },
+        clap: Clap { hz: 1600.0, gap: 0.01, tail: 28.0 },
+        metal: Metal { hz: 480.0, noise: 0.9, cut: 7200.0, closed: 75.0, open: 13.0, ride: 4.2 },
+        percussion: Percussion { hz: 345.0, sweep: 70.0, bend: 35.0, decay: 16.0, second: 1.5, square: false },
+        shaker: Shaker { cut: 4600.0, rise: 0.03, decay: 22.0 },
+        grain: 1,
+    },
+    Recipe {
+        name: "Kit espacial",
+        kick: Kick { hz: 48.0, sweep: 700.0, bend: 90.0, decay: 6.5, click: 0.05, drive: 1.5 },
+        snare: Snare { hz: 140.0, body: 0.5, body_decay: 9.0, cut: 3400.0, noise_decay: 9.0 },
+        clap: Clap { hz: 2200.0, gap: 0.021, tail: 10.0 },
+        metal: Metal { hz: 812.0, noise: 0.02, cut: 8000.0, closed: 50.0, open: 6.0, ride: 2.6 },
+        percussion: Percussion { hz: 1750.0, sweep: -900.0, bend: 25.0, decay: 9.0, second: 1.25, square: false },
+        shaker: Shaker { cut: 9500.0, rise: 0.04, decay: 20.0 },
+        grain: 1,
     },
 ];
 
@@ -194,7 +312,11 @@ pub fn kit(index: usize) -> &'static Kit {
     static READY: [OnceLock<Kit>; KITS] = [const { OnceLock::new() }; KITS];
     READY[index].get_or_init(|| {
         let recipe = &RECIPES[index];
-        Kit { name: recipe.name, sounds: Role::ALL.map(|role| finish(make(recipe, role), role.level())) }
+        let sound = |role| match recipe.grain {
+            1 => make(recipe, role),
+            grain => coarse(make(recipe, role), grain, matches!(role, Role::Closed | Role::Open | Role::Shaker | Role::Ride)),
+        };
+        Kit { name: recipe.name, sounds: Role::ALL.map(|role| finish(sound(role), role.level())) }
     })
 }
 
@@ -319,6 +441,21 @@ fn make(recipe: &Recipe, role: Role) -> Vec<Frame> {
             })
         }
     }
+}
+
+/// Repite cada muestra `grain` veces, con menos valores posibles. Eso añade graves que a los
+/// sonidos agudos hay que quitarles.
+fn coarse(mut sound: Vec<Frame>, grain: usize, bright: bool) -> Vec<Frame> {
+    let steps = 256.0 / grain as f32;
+    for part in sound.chunks_mut(grain) {
+        let held = part[0].map(|v| (v * steps).round() / steps);
+        part.fill(held);
+    }
+    if bright {
+        let mut stages = [filter(3500.0, 0.7), filter(3500.0, 0.7)];
+        sound.iter_mut().for_each(|x| *x = stages.iter_mut().fold(*x, |x, stage| stage.process(x).1));
+    }
+    sound
 }
 
 /// Ajusta el pico y apaga el final para que no se corte.
