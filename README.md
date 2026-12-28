@@ -43,7 +43,12 @@ La comparación completa con Traktor Pro 4 está en [docs/FUNCIONES.md](docs/FUN
 
 ## Abrirla en Windows 11
 
-Si tienes `kompas.exe`, haz doble clic. No necesita instalación. Windows puede avisar de que no conoce al autor, porque el programa no está firmado: pulsa "Más información" y luego "Ejecutar de todas formas".
+Hay dos formas, y las dos usan los mismos ajustes y listas:
+
+- **Con el instalador** (`Kompas-1.0-instalador.exe`). Crea los accesos directos y se quita desde Configuración, Aplicaciones, Aplicaciones instaladas. No pide permisos de administrador. Para actualizar, abre el instalador de la versión nueva: tus listas y ajustes se conservan.
+- **Sin instalar nada.** Extrae el zip y haz doble clic en `kompas.exe`.
+
+Windows puede avisar de que no conoce al autor, porque el programa no está firmado: pulsa "Más información" y luego "Ejecutar de todas formas".
 
 Para compilarla tú desde el código:
 
@@ -51,7 +56,11 @@ Para compilarla tú desde el código:
 2. Abre una terminal en la carpeta del proyecto.
 3. Escribe `cargo run --release`. La primera vez tarda unos minutos.
 
-El programa queda en `target\release\kompas.exe`.
+El programa queda en `target\release\kompas.exe`. Para hacer también el instalador, instala [NSIS](https://nsis.sourceforge.io) y escribe:
+
+```
+makensis -INPUTCHARSET UTF8 -DVERSION=1.0 -DEXE=%CD%\target\release\kompas.exe -DSALIDA=%CD%\Kompas-1.0-instalador.exe instalador\kompas.nsi
+```
 
 ## Primeros pasos
 
@@ -301,6 +310,7 @@ Se compila a código nativo y no tiene recolector de basura, así que nada detie
 | `src/library.rs`, `src/catalog.rs`, `src/lists.rs`, `src/smart.rs` | Biblioteca, lo que se recuerda de cada canción, listas e historial, y condiciones de las listas inteligentes |
 | `src/settings.rs` | Preferencias |
 | `src/ui/` | Interfaz. `keys.rs` contiene los atajos de fábrica y sus cambios |
+| `instalador/`, `herramientas/icono.py` | Instalador de Windows y dibujo del icono |
 
 Reglas que conviene mantener:
 
