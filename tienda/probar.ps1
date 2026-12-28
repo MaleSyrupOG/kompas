@@ -17,6 +17,27 @@ Import-Certificate -FilePath $publico -CertStoreLocation Cert:\LocalMachine\Trus
 & "$sdk\signtool.exe" sign /fd SHA256 /sha1 $certificado.Thumbprint $firmado
 if ($LASTEXITCODE) { throw "No se ha podido firmar" }
 
+# La pantalla de estas máquinas es más pequeña que la ventana de Kompas.
+Add-Type @"
+using System; using System.Runtime.InteropServices;
+public static class Pantalla {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] public struct Modo {
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Nombre;
+        public short V1, V2, Tam, Extra; public int Campos, X, Y, Giro, Fijo; public short Color, Doble, ResY, TT, Copias;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Forma;
+        public short Pixeles; public int Bits, Ancho, Alto, Marcas, Hz, M1, M2, M3, M4, M5, M6, M7, M8;
+    }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettingsW(ref Modo modo, int marcas);
+    [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+    public static int Cambia(int ancho, int alto) {
+        var modo = new Modo(); modo.Tam = (short)Marshal.SizeOf(modo); modo.Campos = 0x180000; modo.Ancho = ancho; modo.Alto = alto;
+        return ChangeDisplaySettingsW(ref modo, 0);
+    }
+}
+"@
+[Pantalla]::SetProcessDPIAware() | Out-Null
+Write-Host "Pantalla a 1920x1080: $([Pantalla]::Cambia(1920, 1080))"
+
 Add-AppxPackage $firmado
 $instalado = Get-AppxPackage $nombre
 Write-Host "Instalado: $($instalado.PackageFullName)"

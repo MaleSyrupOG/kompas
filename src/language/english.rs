@@ -615,4 +615,8 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Si", "B"),
     ("menor", "minor"),
     ("mayor", "major"),
+    (
+        "Kompas no puede dibujar su ventana. Actualiza el controlador de la tarjeta gráfica y vuelve a probar.",
+        "Kompas can't draw its window. Update your graphics card driver and try again.",
+    ),
 ];

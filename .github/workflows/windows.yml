@@ -49,10 +49,13 @@ jobs:
       - run: tienda\paquete.ps1
       - run: tienda\probar.ps1
       - uses: actions/upload-artifact@v7
+        with:
+          name: Kompas-tienda
+          path: Kompas.msix
+          retention-days: 90
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: kompas-tienda
-          path: |
-            Kompas.msix
-            captura*.png
+          name: captura
+          path: captura.png
           retention-days: 14

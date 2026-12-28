@@ -1,6 +1,8 @@
 # Kompas
 
-Mezclador de DJ de escritorio para Windows 11, nativo y ligero, con hasta cuatro platos. Se maneja con ratón y teclado.
+Mezclador de DJ de escritorio para Windows 11, nativo y ligero, con hasta cuatro platos. Se maneja con ratón y teclado, en español o en inglés.
+
+*DJ mixer for Windows 11 with up to four decks, in English or Spanish. The first steps in English are in [instalador/README.txt](instalador/README.txt).*
 
 ![Kompas con cuatro platos](capturas/cuatro-platos.png)
 
@@ -36,6 +38,7 @@ Mezclador de DJ de escritorio para Windows 11, nativo y ligero, con hasta cuatro
 - Favoritos: hasta doce accesos directos a listas y carpetas, encima de las canciones.
 - Todos los atajos de teclado se pueden cambiar.
 - Listas inteligentes, que se llenan solas con las canciones que cumplen unas condiciones: BPM, tono, género, valoración, cuándo sonaron por última vez…
+- En español y en inglés: usa el idioma de Windows, o el que elijas en la ventana de pantalla.
 - Pantalla a tu gusto: dos o cuatro platos, mesa a la vista u oculta, biblioteca grande, cuatro colores de onda y disposiciones guardadas con nombre.
 - Listas propias, historial de lo que ha sonado cada día y acceso a las grabaciones. Las canciones se arrastran a un plato o a una lista.
 
@@ -45,7 +48,7 @@ La comparación completa con Traktor Pro 4 está en [docs/FUNCIONES.md](docs/FUN
 
 Hay dos formas, y las dos usan los mismos ajustes y listas:
 
-- **Con el instalador** (`Kompas-1.0-instalador.exe`). Crea los accesos directos y se quita desde Configuración, Aplicaciones, Aplicaciones instaladas. No pide permisos de administrador. Para actualizar, abre el instalador de la versión nueva: tus listas y ajustes se conservan.
+- **Con el instalador** (`Kompas-1.1-instalador.exe`). Crea los accesos directos y se quita desde Configuración, Aplicaciones, Aplicaciones instaladas. No pide permisos de administrador. Para actualizar, abre el instalador de la versión nueva: tus listas y ajustes se conservan.
 - **Sin instalar nada.** Extrae el zip y haz doble clic en `kompas.exe`.
 
 Windows puede avisar de que no conoce al autor, porque el programa no está firmado: pulsa "Más información" y luego "Ejecutar de todas formas".
@@ -59,8 +62,16 @@ Para compilarla tú desde el código:
 El programa queda en `target\release\kompas.exe`. Para hacer también el instalador, instala [NSIS](https://nsis.sourceforge.io) y escribe:
 
 ```
-makensis -INPUTCHARSET UTF8 -DVERSION=1.0 -DEXE=%CD%\target\release\kompas.exe -DSALIDA=%CD%\Kompas-1.0-instalador.exe instalador\kompas.nsi
+makensis -INPUTCHARSET UTF8 -DVERSION=1.1 -DEXE=%CD%\target\release\kompas.exe -DSALIDA=%CD%\Kompas-1.1-instalador.exe instalador\kompas.nsi
 ```
+
+El paquete para la Microsoft Store se hace en PowerShell, con el SDK de Windows instalado:
+
+```
+tienda\paquete.ps1
+```
+
+Antes de subir una versión, cambia el número en `Cargo.toml` y en `tienda/AppxManifest.xml`, donde lleva cuatro cifras y acaba en 0. GitHub instala el paquete en un Windows de verdad con cada cambio, abre Kompas y guarda una captura.
 
 ## Primeros pasos
 
@@ -309,8 +320,11 @@ Se compila a código nativo y no tiene recolector de basura, así que nada detie
 | `src/tonality.rs` | Detección del tono |
 | `src/library.rs`, `src/catalog.rs`, `src/lists.rs`, `src/smart.rs` | Biblioteca, lo que se recuerda de cada canción, listas e historial, y condiciones de las listas inteligentes |
 | `src/settings.rs` | Preferencias |
+| `src/language.rs`, `src/language/` | Idiomas de la interfaz |
 | `src/ui/` | Interfaz. `keys.rs` contiene los atajos de fábrica y sus cambios |
 | `instalador/`, `herramientas/icono.py` | Instalador de Windows y dibujo del icono |
+| `tienda/` | Paquete para la Microsoft Store y su prueba |
+| `PRIVACY.md` | Política de privacidad, en inglés y en español |
 
 Reglas que conviene mantener:
 
@@ -322,6 +336,7 @@ Reglas que conviene mantener:
 
 - **Más efectos:** una variante nueva de `fx::Kind`, con sus mandos en `face` y `spread`.
 - **Más platos:** la constante `DECKS` dimensiona el motor; la interfaz necesita sitio para dibujarlos.
+- **Otro idioma:** una tabla como la de `src/language/english.rs`, una variante de `Language` y los textos del instalador. En el código, los textos van en español dentro de `tr` o `trf!`, y una prueba avisa de los que falten por traducir.
 - **Controladoras MIDI:** traducir cada mensaje a un `Command` con las curvas de `controls.rs`.
 
 ## Pruebas
