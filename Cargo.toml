@@ -27,6 +27,9 @@ symphonia = { version = "0.6.1", default-features = false, features = ["aac", "a
 chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
 
 [target.'cfg(windows)'.dependencies]
+# Para dibujar con DirectX donde no hay OpenGL. Está en `main.rs`.
+eframe = { version = "0.38.1", default-features = false, features = ["wgpu_no_default_features"] }
+wgpu = { version = "30.0.2", default-features = false, features = ["std", "parking_lot", "dx12", "wgsl"] }
 windows = { version = "0.62.2", features = [
     "Win32_Devices_Cdrom",
     "Win32_Foundation",
