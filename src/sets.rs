@@ -15,6 +15,7 @@ use std::{
 
 use rtrb::Consumer;
 
+use crate::language::tr;
 use crate::{
     analysis, controls,
     dsp::Frame,
@@ -114,7 +115,7 @@ impl Cell {
         let to = ((take.end + margin).ceil() as usize).min(length);
         let end = take.end.min(length as f64);
         if !long_enough(end - take.start) {
-            return Err("ahí no queda canción que capturar".into());
+            return Err(tr("ahí no queda canción que capturar").into());
         }
         let samples = match &take.stems {
             Some((stems, levels)) => stems.mixed(&take.track, from..to, *levels),
@@ -135,7 +136,7 @@ impl Cell {
         }
         let sound: Vec<Frame> = std::iter::from_fn(|| copy.pop().ok()).collect();
         if frames == 0 || sound.len() != frames {
-            return Err("el bucle se ha borrado antes de copiarlo".into());
+            return Err(tr("el bucle se ha borrado antes de copiarlo").into());
         }
         let beat = frames as f64 / beats;
         let margin = (beat / 2.0) as usize;
@@ -151,7 +152,7 @@ impl Cell {
     /// Lee un archivo y decide cómo suena por lo que dura.
     pub fn open(path: &Path) -> Result<Self, String> {
         let too_long = |seconds: f64| seconds > LONGEST;
-        let problem = "dura más de 10 minutos, demasiado para una celda";
+        let problem = tr("dura más de 10 minutos, demasiado para una celda");
         if track::info(path)?.seconds.is_some_and(too_long) {
             return Err(problem.into());
         }
@@ -161,7 +162,7 @@ impl Cell {
             return Err(problem.into());
         }
         if !long_enough(length) {
-            return Err("es demasiado corto".into());
+            return Err(tr("es demasiado corto").into());
         }
         let level = loudness::correction(loudness::measure(&sound.samples, sound.sample_rate));
         let name = sound.title.clone();
@@ -490,12 +491,12 @@ fn names(folder: &Path) -> Vec<String> {
 }
 
 fn work(folder: &Path, job: Job, tell: &dyn Fn(News)) {
-    let problem = |what: &str, name: &str, error: io::Error| tell(News::Problem(format!("No se puede {what} {name}: {error}.")));
+    let problem = |text: String| tell(News::Problem(text));
     let changes = !matches!(job, Job::Load { .. });
     match job {
         Job::Save(set) => {
             if let Err(error) = set.write(&folder.join(&set.name)) {
-                problem("guardar", &set.name, error);
+                problem(trf!("No se puede guardar {}: {}.", set.name, error));
             }
         }
         Job::Rename { from, to } => {
@@ -503,7 +504,7 @@ fn work(folder: &Path, job: Job, tell: &dyn Fn(News)) {
             if folder.join(&from).exists()
                 && let Err(error) = std::fs::rename(folder.join(&from), folder.join(&to))
             {
-                problem("cambiar el nombre de", &from, error);
+                problem(trf!("No se puede cambiar el nombre de {}: {}.", from, error));
             }
         }
         Job::Delete(name) => {
@@ -514,7 +515,7 @@ fn work(folder: &Path, job: Job, tell: &dyn Fn(News)) {
                 let _ = std::fs::remove_file(place.join(cell.file));
             }
             if let Err(error) = std::fs::remove_file(place.join(TEXT)) {
-                problem("borrar", &name, error);
+                problem(trf!("No se puede borrar {}: {}.", name, error));
             }
             let _ = std::fs::remove_dir(place);
         }
@@ -584,7 +585,7 @@ impl Shelf {
         let tell = self.teller();
         thread::spawn(move || {
             let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(make));
-            let result = made.unwrap_or_else(|_| Err("el archivo está dañado".into())).map(Box::new);
+            let result = made.unwrap_or_else(|_| Err(tr("el archivo está dañado").into())).map(Box::new);
             tell(News::Sound { deck, request, column, cell, result });
         });
     }

@@ -12,6 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::language::tr;
 use crate::{
     analysis,
     catalog::{Catalog, Facts, Stamp},
@@ -325,7 +326,7 @@ impl Library {
         self.background(move |tell| {
             // Un archivo dañado no debe cerrar la aplicación en mitad de una sesión.
             let result = std::panic::catch_unwind(|| load(&path, known))
-                .unwrap_or_else(|_| Err("El archivo está dañado".into()));
+                .unwrap_or_else(|_| Err(tr("El archivo está dañado").into()));
             tell(Finding::Deck(Event::Track { deck, request, result }));
         });
     }
@@ -541,10 +542,10 @@ impl Library {
         match favorite {
             Favorite::Music => {
                 let folder = self.root.as_deref().and_then(Path::file_name);
-                folder.map_or("Música".into(), |f| f.to_string_lossy().into_owned())
+                folder.map_or(tr("Música").into(), |f| f.to_string_lossy().into_owned())
             }
-            Favorite::Recordings => "Grabaciones".into(),
-            Favorite::History => "Historial".into(),
+            Favorite::Recordings => tr("Grabaciones").into(),
+            Favorite::History => tr("Historial").into(),
             Favorite::Folder(name) => name.rsplit(std::path::MAIN_SEPARATOR).next().unwrap_or(name).into(),
             Favorite::List(name) => name.clone(),
         }
@@ -726,7 +727,7 @@ impl Library {
     }
 
     pub fn create_list(&mut self, rules: Option<Rules>) -> std::io::Result<usize> {
-        let name = if rules.is_some() { "Lista inteligente" } else { "Lista nueva" };
+        let name = if rules.is_some() { tr("Lista inteligente") } else { tr("Lista nueva") };
         self.lists.push(List::create(Shelf::Lists, name, rules)?);
         self.news();
         Ok(self.lists.len() - 1)

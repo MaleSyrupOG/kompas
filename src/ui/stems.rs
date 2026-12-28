@@ -5,6 +5,7 @@ use std::{path::PathBuf, sync::Arc};
 use eframe::egui::{self, Align2, Rect, Sense, Stroke, pos2, vec2};
 
 use super::{App, keys::Action, theme::*, widgets::*};
+use crate::language::tr;
 use crate::{
     controls,
     engine::{Command, DECKS},
@@ -62,7 +63,7 @@ impl App {
         let ready = d.stems.is_some();
         let label = match progress {
             Some(done) if done > 0.0 => format!("{:.0} %", done * 100.0),
-            Some(_) => "EN COLA".into(),
+            Some(_) => tr("EN COLA").into(),
             None => "STEMS".into(),
         };
         let on = ready && d.stems_open && progress.is_none();
@@ -79,9 +80,9 @@ impl App {
         }
         let key = self.key_of(Action::Stems);
         let help = match (progress, ready) {
-            (Some(_), _) => format!("Separando la canción. Pulsa para dejarlo{key}"),
-            (None, true) => format!("Mostrar u ocultar las cuatro partes{key}. Clic derecho: más"),
-            (None, false) => format!("Separar batería, bajo, voz y lo demás{key}. Solo hace falta una vez por canción"),
+            (Some(_), _) => trf!("Separando la canción. Pulsa para dejarlo{}", key),
+            (None, true) => trf!("Mostrar u ocultar las cuatro partes{}. Clic derecho: más", key),
+            (None, false) => trf!("Separar batería, bajo, voz y lo demás{}. Solo hace falta una vez por canción", key),
         };
         let response = response.on_hover_text(help);
         if response.clicked() {
@@ -89,16 +90,16 @@ impl App {
         }
         if ready {
             response.context_menu(|ui| {
-                if ui.button("Dejar las cuatro partes como al principio").clicked() {
+                if ui.button(tr("Dejar las cuatro partes como al principio")).clicked() {
                     self.reset_parts(deck);
                 }
                 let built_in = self.decks[deck].stems.as_ref().is_some_and(|stems| stems.built_in());
                 if !built_in
-                    && ui.button("Borrar los stems guardados de esta canción").clicked()
+                    && ui.button(tr("Borrar los stems guardados de esta canción")).clicked()
                     && let Some(path) = &self.decks[deck].path
                 {
                     self.shop.forget(path);
-                    self.say("Stems borrados del disco. Siguen en el plato hasta que cargues otra canción.");
+                    self.say(tr("Stems borrados del disco. Siguen en el plato hasta que cargues otra canción."));
                 }
             });
         }
@@ -164,10 +165,10 @@ impl App {
             p.rect_filled(row.with_max_x(row.left() + 2.5), 0.0, if now.muted { DIM.gamma_multiply(0.5) } else { color });
             let ink = if now.muted { DIM.gamma_multiply(0.7) } else { TEXT };
             // Los nombres que trae un archivo pueden no caber.
-            let title = stems.as_ref().map_or(NAMES[part], |s| s.name(part)).chars().take(9).collect::<String>();
+            let title = stems.as_ref().map_or(tr(NAMES[part]), |s| s.name(part)).chars().take(9).collect::<String>();
             p.text(pos2(row.left() + 7.0, row.center().y), Align2::LEFT_CENTER, title, font(9.5), ink);
             let key = self.key_of(Action::MutePart(part));
-            let response = response.on_hover_text(format!("Callarla o devolverla{key}. Clic derecho o Mayús: dejarla sola"));
+            let response = response.on_hover_text(trf!("Callarla o devolverla{}. Clic derecho o Mayús: dejarla sola", key));
             if response.secondary_clicked() || (response.clicked() && ui.input(|i| i.modifiers.shift)) {
                 self.solo_part(deck, part);
                 continue;
@@ -194,13 +195,13 @@ impl App {
                 moved
             };
             let mut heard = !now.muted;
-            dial(ui, &mut now.volume, 0.0, &mut heard, TEXT, ["Volumen", "Se oye o se calla"]);
+            dial(ui, &mut now.volume, 0.0, &mut heard, TEXT, [tr("Volumen"), tr("Se oye o se calla")]);
             now.muted = !heard;
             // Mover el filtro lo enciende, y dejarlo en el centro lo apaga.
-            if dial(ui, &mut now.filter, 0.5, &mut now.filter_on, YELLOW, ["Filtro: a la izquierda, graves; a la derecha, agudos", "Filtro encendido o apagado"]) {
+            if dial(ui, &mut now.filter, 0.5, &mut now.filter_on, YELLOW, [tr("Filtro: a la izquierda, graves; a la derecha, agudos"), tr("Filtro encendido o apagado")]) {
                 now.filter_on = (now.filter - 0.5).abs() > 0.005;
             }
-            dial(ui, &mut now.send, 0.0, &mut now.send_on, ACCENT, ["Cuánto va a los efectos del plato", "Pasa por los efectos o no"]);
+            dial(ui, &mut now.send, 0.0, &mut now.send_on, ACCENT, [tr("Cuánto va a los efectos del plato"), tr("Pasa por los efectos o no")]);
             if now != before {
                 self.decks[deck].parts[part] = now;
                 self.send_part(deck, part);
@@ -260,9 +261,9 @@ impl App {
         let (path, done, waiting) = self.shop.current()?;
         let more = match waiting {
             0 => String::new(),
-            1 => ". Queda otra".into(),
-            n => format!(". Quedan otras {n}"),
+            1 => tr(". Queda otra").into(),
+            n => trf!(". Quedan otras {}", n),
         };
-        Some(format!("Separando {}: {:.0} %{more}", self.library.title(path), done * 100.0))
+        Some(trf!("Separando {}: {} %{}", self.library.title(path), format_args!("{:.0}", done * 100.0), more))
     }
 }

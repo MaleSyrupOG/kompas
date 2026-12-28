@@ -7,6 +7,7 @@ use eframe::egui::{
 };
 
 use super::{App, deck::Dragged, favorites::carry, floating, inside, listen, theme::*, widgets::*};
+use crate::language::tr;
 use crate::{
     catalog::Facts,
     library::{Column, Source, stem},
@@ -111,15 +112,15 @@ fn cells(left: f32, width: f32) -> Vec<Cell> {
     let narrow = width < 640.0;
     let fixed = [
         (Some(Column::Color), "", 18.0),
-        (Some(Column::Order), "Nº", 34.0),
+        (Some(Column::Order), tr("Nº"), 34.0),
         (Some(Column::Locked), "", 64.0),
         (None, "", 46.0),
     ];
     let known = [
         (Some(Column::Bpm), "BPM", 58.0),
-        (Some(Column::Key), "Tono", 46.0),
-        (Some(Column::Seconds), "Dura", if narrow { 0.0 } else { 50.0 }),
-        (Some(Column::Rating), "Valoración", STAR * 5.0 + 14.0),
+        (Some(Column::Key), tr("Tono"), 46.0),
+        (Some(Column::Seconds), tr("Dura"), if narrow { 0.0 } else { 50.0 }),
+        (Some(Column::Rating), tr("Valoración"), STAR * 5.0 + 14.0),
     ];
     let taken: f32 = fixed.iter().chain(&known).map(|c| c.2).sum();
     let free = (width - taken).max(120.0);
@@ -130,11 +131,11 @@ fn cells(left: f32, width: f32) -> Vec<Cell> {
         _ => [0.33, 0.23, 0.14, 0.3],
     };
     let texts = [
-        (Some(Column::Title), "Título", free * shares[0]),
-        (Some(Column::Artist), "Artista", free * shares[1]),
-        (Some(Column::Genre), "Género", free * shares[2]),
+        (Some(Column::Title), tr("Título"), free * shares[0]),
+        (Some(Column::Artist), tr("Artista"), free * shares[1]),
+        (Some(Column::Genre), tr("Género"), free * shares[2]),
     ];
-    let file = (Some(Column::File), "Archivo", free * shares[3]);
+    let file = (Some(Column::File), tr("Archivo"), free * shares[3]);
     let mut x = left;
     let all = fixed.into_iter().chain(texts).chain(known).chain([file]);
     all.filter(|c| c.2 > 0.0)
@@ -159,11 +160,11 @@ impl App {
     fn sidebar(&mut self, ui: &mut egui::Ui, rect: Rect) {
         let head = rect.with_max_y(rect.top() + 24.0);
         let open = head.with_min_x(head.right() - 52.0);
-        if button(ui, open, "Abrir…", false, TEXT).on_hover_text("Elegir tu carpeta de música").clicked() {
+        if button(ui, open, tr("Abrir…"), false, TEXT).on_hover_text(tr("Elegir tu carpeta de música")).clicked() {
             self.pick(ui.ctx(), super::Pick::Music);
         }
         let edit = TextEdit::singleline(&mut self.library.filter)
-            .hint_text("Buscar")
+            .hint_text(tr("Buscar"))
             .align(Align2::LEFT_CENTER)
             .id(search_id());
         if ui.put(head.with_max_x(open.left() - 4.0), edit).changed() {
@@ -178,11 +179,11 @@ impl App {
         }
         let pending = self.library.pending();
         let status = if self.library.scanning {
-            "Leyendo la carpeta…".to_string()
+            tr("Leyendo la carpeta…").to_string()
         } else if pending > 0 && self.library.busy.load(std::sync::atomic::Ordering::Relaxed) {
-            format!("Faltan {pending} por analizar, al parar")
+            trf!("Faltan {} por analizar, al parar", pending)
         } else if pending > 0 {
-            format!("Analizando. Faltan {pending}")
+            trf!("Analizando. Faltan {}", pending)
         } else {
             String::new()
         };
@@ -204,7 +205,7 @@ impl App {
 
         // Carpeta de música.
         let name = self.library.root.as_deref().and_then(|r| r.file_name()).map(|n| n.to_string_lossy().into_owned());
-        let label = name.unwrap_or_else(|| "Música".into());
+        let label = name.unwrap_or_else(|| tr("Música").into());
         let has_folders = !self.library.folders.is_empty();
         let music = Node {
             label: &label,
@@ -253,21 +254,21 @@ impl App {
         // Solo aparece cuando hay uno puesto.
         if !self.library.disc.is_empty() {
             let (response, _) = node(ui, Node {
-                label: "CD de audio",
+                label: tr("CD de audio"),
                 glyph: Some(Glyph::Disc),
                 depth: 0,
                 open: None,
                 chosen: source == Source::Disc,
                 count: Some(self.library.disc.len()),
             });
-            if response.on_hover_text("Las pistas se copian a la memoria al cargarlas, a la velocidad del lector").clicked() {
+            if response.on_hover_text(tr("Las pistas se copian a la memoria al cargarlas, a la velocidad del lector")).clicked() {
                 show = Some(Source::Disc);
             }
         }
 
         // Listas propias.
         let (response, _) = node(ui, Node {
-            label: "Listas",
+            label: tr("Listas"),
             glyph: Some(Glyph::List),
             depth: 0,
             open: Some(self.tree.lists),
@@ -275,13 +276,13 @@ impl App {
             count: None,
         });
         let plus = Rect::from_center_size(response.rect.right_center() - vec2(12.0, 0.0), vec2(18.0, 17.0));
-        let new = button(&mut floating(ui, plus), plus, "+", false, TEXT).on_hover_text("Lista nueva");
+        let new = button(&mut floating(ui, plus), plus, "+", false, TEXT).on_hover_text(tr("Lista nueva"));
         egui::Popup::menu(&new).show(|ui| {
             // Con una lista corriente, lo que se ve no cambia, para poder arrastrarle canciones.
-            if ui.button("Lista de canciones").clicked() {
+            if ui.button(tr("Lista de canciones")).clicked() {
                 self.new_list(None);
             }
-            if ui.button("Lista inteligente").on_hover_text("Se llena sola con las canciones que cumplen unas condiciones").clicked()
+            if ui.button(tr("Lista inteligente")).on_hover_text(tr("Se llena sola con las canciones que cumplen unas condiciones")).clicked()
                 && let Some(list) = self.new_list(Some(Rules::default()))
             {
                 show = Some(Source::List(list));
@@ -297,7 +298,7 @@ impl App {
 
         if !self.sets.names.is_empty() {
             let (response, _) = node(ui, Node {
-                label: "Remezclas",
+                label: tr("Remezclas"),
                 glyph: Some(Glyph::Remixes),
                 depth: 0,
                 open: Some(self.tree.remixes),
@@ -311,7 +312,7 @@ impl App {
         }
 
         let recordings = Node {
-            label: "Grabaciones",
+            label: tr("Grabaciones"),
             glyph: Some(Glyph::Recordings),
             depth: 0,
             open: None,
@@ -327,7 +328,7 @@ impl App {
         // Una lista por día, de lo último a lo primero.
         let days = !self.library.history.is_empty();
         let (response, _) = node(ui, Node {
-            label: "Historial",
+            label: tr("Historial"),
             glyph: Some(Glyph::History),
             depth: 0,
             open: days.then_some(self.tree.history),
@@ -380,7 +381,7 @@ impl App {
                                 let new = self.library.lists[i].name.clone();
                                 self.follow_list(&old, Some(&new));
                             }
-                            Err(error) => self.say(format!("No se puede cambiar el nombre: {error}.")),
+                            Err(error) => self.say(trf!("No se puede cambiar el nombre: {}.", error)),
                         }
                     }
                 }
@@ -414,24 +415,24 @@ impl App {
             response.dnd_set_drag_payload(favorite.clone());
             response.context_menu(|ui| {
                 self.favorite_item(ui, &favorite);
-                if smart && ui.button("Cambiar las condiciones").clicked() {
+                if smart && ui.button(tr("Cambiar las condiciones")).clicked() {
                     *show = Some(Source::List(i));
                     self.smart = Some(i);
                 }
-                if smart && ui.button("Copiar a una lista de canciones").clicked() {
+                if smart && ui.button(tr("Copiar a una lista de canciones")).clicked() {
                     let tracks = self.library.lists[i].tracks.clone();
                     if let Some(list) = self.new_list(None)
                         && let Err(error) = self.library.add_to_list(list, &tracks)
                     {
-                        self.say(format!("No se puede guardar la lista: {error}."));
+                        self.say(trf!("No se puede guardar la lista: {}.", error));
                     }
                 }
-                if ui.button("Cambiar el nombre").clicked() {
+                if ui.button(tr("Cambiar el nombre")).clicked() {
                     self.tree.renaming = Some((i, self.library.lists[i].name.clone(), true));
                 }
-                ui.menu_button("Borrar la lista", |ui| {
-                    ui.label("Las canciones no se borran.");
-                    if ui.button("Borrar").clicked() {
+                ui.menu_button(tr("Borrar la lista"), |ui| {
+                    ui.label(tr("Las canciones no se borran."));
+                    if ui.button(tr("Borrar")).clicked() {
                         delete = Some(i);
                     }
                 });
@@ -442,7 +443,7 @@ impl App {
             self.follow_list(&name, None);
             self.smart = None;
             if let Err(error) = self.library.delete_list(i) {
-                self.say(format!("No se puede borrar la lista: {error}."));
+                self.say(trf!("No se puede borrar la lista: {}.", error));
             }
         }
     }
@@ -456,7 +457,7 @@ impl App {
                 Some(list)
             }
             Err(error) => {
-                self.say(format!("No se puede crear la lista: {error}."));
+                self.say(trf!("No se puede crear la lista: {}.", error));
                 None
             }
         }
@@ -465,10 +466,10 @@ impl App {
     pub(super) fn add_to_list(&mut self, list: usize, path: &std::path::Path) {
         match self.library.add_to_list(list, &[path.to_path_buf()]) {
             Ok(()) => {
-                let text = format!("{} está en la lista {}.", self.library.title(path), self.library.lists[list].name);
+                let text = trf!("{} está en la lista {}.", self.library.title(path), self.library.lists[list].name);
                 self.say(text);
             }
-            Err(error) => self.say(format!("No se puede guardar la lista: {error}.")),
+            Err(error) => self.say(trf!("No se puede guardar la lista: {}.", error)),
         }
     }
 
@@ -482,7 +483,7 @@ impl App {
         for cell in &cells {
             let Some(column) = cell.column else { continue };
             let place = Rect::from_min_size(pos2(cell.left, head.top()), vec2(cell.width - 6.0, HEAD));
-            let response = ui.allocate_rect(place, Sense::click()).on_hover_text("Ordenar por esta columna");
+            let response = ui.allocate_rect(place, Sense::click()).on_hover_text(tr("Ordenar por esta columna"));
             let sorted = self.library.sort.0 == column && column != Column::Order;
             let ink = if sorted || response.hovered() { TEXT } else { DIM };
             let used = match column {
@@ -513,18 +514,18 @@ impl App {
         if self.library.rows.is_empty() {
             let text = match &self.library.source {
                 _ if self.library.scanning => "",
-                _ if !self.library.filter.trim().is_empty() => "Ninguna canción coincide con la búsqueda.",
+                _ if !self.library.filter.trim().is_empty() => tr("Ninguna canción coincide con la búsqueda."),
                 Source::Music if self.library.root.is_none() => {
-                    "Abre tu carpeta de música, o arrastra aquí canciones desde el Explorador."
+                    tr("Abre tu carpeta de música, o arrastra aquí canciones desde el Explorador.")
                 }
                 Source::Music | Source::Folder(_) => {
-                    "En esta carpeta no hay audio compatible (MP3, WAV, FLAC, M4A, OGG, AIFF)."
+                    tr("En esta carpeta no hay audio compatible (MP3, WAV, FLAC, M4A, OGG, AIFF).")
                 }
-                Source::List(i) if self.library.is_smart(*i) => "Ninguna canción cumple las condiciones de esta lista.",
-                Source::List(_) => "Lista vacía. Arrastra canciones hasta su nombre, a la izquierda.",
-                Source::Recordings => "Aún no hay grabaciones. Ctrl+R graba la mezcla.",
+                Source::List(i) if self.library.is_smart(*i) => tr("Ninguna canción cumple las condiciones de esta lista."),
+                Source::List(_) => tr("Lista vacía. Arrastra canciones hasta su nombre, a la izquierda."),
+                Source::Recordings => tr("Aún no hay grabaciones. Ctrl+R graba la mezcla."),
                 Source::Disc => "",
-                Source::History(_) => "Aquí aparece lo que va sonando.",
+                Source::History(_) => tr("Aquí aparece lo que va sonando."),
             };
             ui.painter().text(list.center(), Align2::CENTER_CENTER, text, font(13.5), DIM);
             return;
@@ -675,7 +676,7 @@ impl App {
                 Rect::from_min_size(min, vec2(26.0, ROW - 4.0))
             };
             let on = self.is_previewed(&path);
-            let help = format!("Escuchar en los auriculares sin cargarla{}", self.key_of(super::keys::Action::PreviewSong));
+            let help = trf!("Escuchar en los auriculares sin cargarla{}", self.key_of(super::keys::Action::PreviewSong));
             if button(&mut floating(ui, place(0)), place(0), "", on, POINT).on_hover_text(help).clicked() {
                 self.library.selected = Some(row);
                 self.preview(path.clone());
@@ -683,7 +684,7 @@ impl App {
             headphones(ui.painter(), place(0).center() - vec2(0.0, 2.0), if on { BACKGROUND } else { TEXT });
             for (i, deck) in decks.iter().enumerate() {
                 let cell = place(i + 1);
-                if button(&mut floating(ui, cell), cell, LETTER[*deck], false, DECK[*deck]).on_hover_text("Cargar en este plato").clicked() {
+                if button(&mut floating(ui, cell), cell, LETTER[*deck], false, DECK[*deck]).on_hover_text(tr("Cargar en este plato")).clicked() {
                     self.library.selected = Some(row);
                     self.load(*deck, path.clone());
                 }
@@ -775,13 +776,13 @@ impl App {
     fn color_menu(&mut self, ui: &mut egui::Ui, path: &std::path::Path, now: u8) {
         for (i, (name, color)) in TAGS.iter().enumerate() {
             let chosen = now as usize == i + 1;
-            let label = egui::RichText::new(format!("●  {name}")).color(*color);
+            let label = egui::RichText::new(format!("●  {}", tr(name))).color(*color);
             if ui.selectable_label(chosen, label).clicked() {
                 self.library.paint(path, i as u8 + 1);
                 ui.close();
             }
         }
-        if now > 0 && ui.selectable_label(false, "Sin color").clicked() {
+        if now > 0 && ui.selectable_label(false, tr("Sin color")).clicked() {
             self.library.paint(path, 0);
             ui.close();
         }
@@ -799,33 +800,33 @@ impl App {
 
     fn edit_list(&mut self, change: impl FnOnce(&mut crate::lists::List)) {
         if let Err(error) = self.library.edit_shown(change) {
-            self.say(format!("No se puede guardar la lista: {error}."));
+            self.say(trf!("No se puede guardar la lista: {}.", error));
         }
     }
 
     fn song_menu(&mut self, ui: &mut egui::Ui, path: &std::path::Path, order: usize) {
         for deck in self.visible_decks() {
-            if ui.button(format!("Cargar en {}", LETTER[*deck])).clicked() {
+            if ui.button(trf!("Cargar en {}", LETTER[*deck])).clicked() {
                 self.load(*deck, path.to_path_buf());
             }
         }
-        if ui.button("Escuchar en los auriculares").clicked() {
+        if ui.button(tr("Escuchar en los auriculares")).clicked() {
             self.preview(path.to_path_buf());
         }
         ui.separator();
-        ui.menu_button("Añadir a una lista", |ui| {
+        ui.menu_button(tr("Añadir a una lista"), |ui| {
             for i in (0..self.library.lists.len()).filter(|i| !self.library.is_smart(*i)).collect::<Vec<_>>() {
                 if ui.button(&self.library.lists[i].name).clicked() {
                     self.add_to_list(i, path);
                 }
             }
-            if ui.button("Lista nueva").clicked()
+            if ui.button(tr("Lista nueva")).clicked()
                 && let Some(list) = self.new_list(None)
             {
                 self.add_to_list(list, path);
             }
         });
-        if self.shows_own_list() && ui.button("Quitar de esta lista").clicked() {
+        if self.shows_own_list() && ui.button(tr("Quitar de esta lista")).clicked() {
             self.edit_list(|list| {
                 if order < list.tracks.len() {
                     list.tracks.remove(order);
@@ -834,27 +835,27 @@ impl App {
         }
         ui.separator();
         if self.shop.progress(path).is_some() {
-            if ui.button("Dejar de separar sus stems").clicked() {
+            if ui.button(tr("Dejar de separar sus stems")).clicked() {
                 self.shop.cancel(path);
             }
-        } else if ui.button("Separar sus stems").clicked() {
+        } else if ui.button(tr("Separar sus stems")).clicked() {
             self.shop.separate(path.to_path_buf(), None);
         }
         let facts = self.library.catalog.get(path).map(|f| (f.color, f.locked));
         if let Some((color, locked)) = facts {
-            ui.menu_button("Color", |ui| self.color_menu(ui, path, color));
-            let help = "Con candado, su BPM, su tono y su rejilla no cambian";
-            if ui.button(if locked { "Quitar el candado" } else { "Poner el candado" }).on_hover_text(help).clicked() {
+            ui.menu_button(tr("Color"), |ui| self.color_menu(ui, path, color));
+            let help = tr("Con candado, su BPM, su tono y su rejilla no cambian");
+            if ui.button(if locked { tr("Quitar el candado") } else { tr("Poner el candado") }).on_hover_text(help).clicked() {
                 self.lock_song(path, !locked);
             }
-            if ui.add_enabled(!locked, egui::Button::new("Volver a analizar")).clicked() {
+            if ui.add_enabled(!locked, egui::Button::new(tr("Volver a analizar"))).clicked() {
                 self.library.analyze_again(path);
             }
         }
-        if ui.button("Ver el archivo").clicked()
+        if ui.button(tr("Ver el archivo")).clicked()
             && let Err(error) = reveal(path)
         {
-            self.say(format!("No se puede abrir la carpeta: {error}."));
+            self.say(trf!("No se puede abrir la carpeta: {}.", error));
         }
     }
 }

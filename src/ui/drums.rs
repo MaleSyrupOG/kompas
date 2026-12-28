@@ -5,6 +5,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use eframe::egui::{self, ComboBox, CursorIcon, Rect, Sense, pos2, vec2};
 
 use super::{App, fx::Columns, inside, theme::*, widgets::*};
+use crate::language::tr;
 use crate::{
     drums::{DrumControls, PATTERNS, STEPS, pattern, usual},
     engine::Command,
@@ -86,7 +87,7 @@ impl App {
         let assigned = self.visible_decks().iter().any(|d| self.decks[*d].fx[unit]);
         if self.drums[unit].on && !assigned {
             self.toggle_fx(self.focus, unit);
-            self.say(format!("La batería suena con el plato {}. Se cambia con el {} de FX.", LETTER[self.focus], unit + 1));
+            self.say(trf!("La batería suena con el plato {}. Se cambia con el {} de FX.", LETTER[self.focus], unit + 1));
         }
         self.send_drums(unit);
     }
@@ -123,7 +124,7 @@ impl App {
         let cell = columns.lead();
         changed |= columns.knob(ui, cell, &mut drums.volume, 0.5, 0.0, "VOL").0;
         let play = columns.button(cell);
-        let start = pressed(&button(ui, play, "", drums.on, color).on_hover_text("Poner o parar la batería, a tiempo con la mezcla"));
+        let start = pressed(&button(ui, play, "", drums.on, color).on_hover_text(tr("Poner o parar la batería, a tiempo con la mezcla")));
         play_icon(ui.painter(), play.center(), 8.0, drums.on, if drums.on { BACKGROUND } else { TEXT });
 
         let menus = columns.menus();
@@ -132,10 +133,10 @@ impl App {
             ui.spacing_mut().interact_size.y = 17.0;
             ui.spacing_mut().button_padding = vec2(6.0, 0.0);
             ui.style_mut().override_font_id = Some(font(12.0));
-            ComboBox::from_id_salt("menu").width(menus.width()).selected_text(kits::name(kit)).show_ui(ui, |ui| {
+            ComboBox::from_id_salt("menu").width(menus.width()).selected_text(tr(kits::name(kit))).show_ui(ui, |ui| {
                 ui.style_mut().override_font_id = Some(font(13.5));
                 for option in 0..KITS {
-                    ui.selectable_value(&mut kit, option, kits::name(option));
+                    ui.selectable_value(&mut kit, option, tr(kits::name(option)));
                 }
             });
         });
@@ -188,9 +189,9 @@ impl App {
             *sound = Sound { knob: sound.knob, ..Sound::new(role, index) };
             changed = true;
         }
-        response.on_hover_text("Patrón, de menos a más golpes. Doble clic: el habitual, sin tus retoques");
-        let before = button(ui, columns.button(cell), "PREV", false, color).on_hover_text("Sonido anterior");
-        let after = button(ui, columns.button(columns.slot(1)), "NEXT", false, color).on_hover_text("Sonido siguiente");
+        response.on_hover_text(tr("Patrón, de menos a más golpes. Doble clic: el habitual, sin tus retoques"));
+        let before = button(ui, columns.button(cell), "PREV", false, color).on_hover_text(tr("Sonido anterior"));
+        let after = button(ui, columns.button(columns.slot(1)), "NEXT", false, color).on_hover_text(tr("Sonido siguiente"));
         for (response, by) in [(before, -1), (after, 1)] {
             if pressed(&response) {
                 drums.turn(by);
@@ -203,7 +204,7 @@ impl App {
         let cell = columns.slot(2);
         changed |= columns.knob(ui, cell, &mut drums.decay, 1.0, 0.0, "DECAY").0;
         let duck = button(ui, columns.button(cell), "DUCK", drums.duck, color)
-            .on_hover_text("Bajar el plato en cada golpe, para que la batería se oiga");
+            .on_hover_text(tr("Bajar el plato en cada golpe, para que la batería se oiga"));
         if pressed(&duck) {
             drums.duck ^= true;
             changed = true;

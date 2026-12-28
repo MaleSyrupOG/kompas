@@ -21,6 +21,7 @@ use super::{
     wave,
     widgets::*,
 };
+use crate::language::tr;
 use crate::{
     controls,
     engine::{Command, DECKS},
@@ -89,7 +90,7 @@ impl App {
     pub(super) fn at_rest(&mut self, deck: usize) -> bool {
         let playing = self.playing(deck);
         if playing {
-            self.say(format!("Para antes el plato {}.", LETTER[deck]));
+            self.say(trf!("Para antes el plato {}.", LETTER[deck]));
         }
         !playing
     }
@@ -101,7 +102,7 @@ impl App {
         }
         let lead = self.master().filter(|m| *m != deck).or_else(|| self.source_of(deck));
         let bpm = lead.and_then(|m| self.decks[m].bpm()).unwrap_or(120.0);
-        let name = self.sets.free("Remezcla", &self.sets_in_use(deck)).unwrap_or_default();
+        let name = self.sets.free(tr("Remezcla"), &self.sets_in_use(deck)).unwrap_or_default();
         self.enter_remix(deck, Set::new(name, (bpm * 100.0).round() / 100.0), false);
     }
 
@@ -175,7 +176,7 @@ impl App {
         }
         let place = (0..DECKS).find(|d| self.decks[*d].remix.as_ref().is_some_and(|s| s.set.name == name));
         if let Some(place) = place {
-            self.say(format!("{name} ya está en el plato {}.", LETTER[place]));
+            self.say(trf!("{} ya está en el plato {}.", name, LETTER[place]));
             return;
         }
         let d = &mut self.decks[deck];
@@ -202,7 +203,7 @@ impl App {
 
     pub(super) fn delete_set(&mut self, name: &str) {
         if self.sets_in_use(DECKS).iter().any(|n| n == name) {
-            self.say(format!("{name} está en un plato. Cámbialo antes de borrarlo."));
+            self.say(trf!("{} está en un plato. Cámbialo antes de borrarlo.", name));
         } else {
             self.sets.delete(name.into());
         }
@@ -251,13 +252,13 @@ impl App {
                     }
                     let name = self.decks[deck].loading.take().unwrap_or_default();
                     match result {
-                        Err(error) => self.say(format!("No se puede abrir {name}: {error}.")),
+                        Err(error) => self.say(trf!("No se puede abrir {}: {}.", name, error)),
                         Ok(_) if !self.at_rest(deck) => {}
                         Ok(loaded) => {
                             let (set, missing) = *loaded;
                             self.enter_remix(deck, set, true);
                             if missing > 0 {
-                                self.say(format!("En {name} faltan {missing} sonidos: sus archivos no están o no se pueden leer."));
+                                self.say(trf!("En {} faltan {} sonidos: sus archivos no están o no se pueden leer.", name, missing));
                             }
                         }
                     }
@@ -267,7 +268,7 @@ impl App {
                     s.waiting.retain(|w| *w != (column, cell));
                     match result {
                         Ok(sound) => self.put_cell(deck, (column, cell), Some(*sound)),
-                        Err(error) => self.say(format!("No se ha podido cargar el sonido: {error}.")),
+                        Err(error) => self.say(trf!("No se ha podido cargar el sonido: {}.", error)),
                     }
                 }
             }
@@ -313,7 +314,7 @@ impl App {
     fn capture(&mut self, deck: usize, at: (usize, usize), source: usize) {
         let d = &self.decks[source];
         let Some(track) = d.track.clone().filter(|_| source != deck) else {
-            self.say(format!("El plato {} no tiene ninguna pista que capturar.", LETTER[source]));
+            self.say(trf!("El plato {} no tiene ninguna pista que capturar.", LETTER[source]));
             return;
         };
         let rate = track.sample_rate as f64;
@@ -371,7 +372,7 @@ impl App {
         let mut all = (page..CELLS * COLUMNS).chain(0..page).map(|i| (i % COLUMNS, i / COLUMNS));
         match at.or(s.chosen.filter(free)).or_else(|| all.find(free)) {
             Some(at) => self.fetch(deck, at, move || Cell::open(&path)),
-            None => self.say(format!("El plato {} no tiene ninguna celda libre.", LETTER[deck])),
+            None => self.say(trf!("El plato {} no tiene ninguna celda libre.", LETTER[deck])),
         }
     }
 
@@ -387,7 +388,7 @@ impl App {
         let Some((c, shot)) = s.set.cells[column][cell].as_ref().zip(shot) else {
             match self.source_of(deck) {
                 Some(source) => self.capture(deck, at, source),
-                None => self.say("No hay ningún plato de pista del que capturar."),
+                None => self.say(tr("No hay ningún plato de pista del que capturar.")),
             }
             return;
         };
@@ -533,7 +534,7 @@ impl App {
             Action::LoopIn if first => self.record_sequence(deck),
             Action::LoopOut if first => self.toggle_sequence(deck),
             Action::Flux | Action::Reverse | Action::Stems if first => {
-                self.say("Esa tecla es para los platos de pista.");
+                self.say(tr("Esa tecla es para los platos de pista."));
             }
             Action::Hot(_) | Action::Cue(_) | Action::CuePlay | Action::MutePart(_) | Action::ToggleLoop => {}
             Action::HalveLoop | Action::DoubleLoop | Action::LoopIn | Action::LoopOut => {}
@@ -550,7 +551,7 @@ impl App {
         let Some(s) = &self.decks[deck].remix else { return };
         let cell = row.right(60.0);
         let own = s.set.bpm;
-        let response = ui.allocate_rect(cell, Sense::click()).on_hover_text(format!("Tempo propio: {own:.2}. Pulsa para cambiarlo"));
+        let response = ui.allocate_rect(cell, Sense::click()).on_hover_text(trf!("Tempo propio: {}. Pulsa para cambiarlo", format_args!("{own:.2}")));
         let ink = if response.hovered() { DECK[deck] } else { TEXT };
         ui.painter().text(cell.right_center(), Align2::RIGHT_CENTER, format!("{bpm:.2}"), digits(15.0), ink);
         if response.clicked() {
@@ -562,12 +563,12 @@ impl App {
             let cell = row.right(46.0).shrink2(vec2(0.0, 2.0));
             let (name, beats) = (LETTER[source], beats_label(self.loop_beats(source)));
             let help = match self.region(source) {
-                Some(_) => format!("Al pulsar una celda libre se copia el bucle del plato {name}. Pulsa para capturar de otro"),
-                None => format!("Al pulsar una celda libre se copian {beats} golpes del plato {name}. Pulsa para capturar de otro"),
+                Some(_) => trf!("Al pulsar una celda libre se copia el bucle del plato {}. Pulsa para capturar de otro", name),
+                None => trf!("Al pulsar una celda libre se copian {} golpes del plato {}. Pulsa para capturar de otro", beats, name),
             };
             let response = button(ui, cell, "", false, TEXT).on_hover_text(help);
             let center = cell.center();
-            ui.painter().text(pos2(center.x - 7.0, center.y), Align2::CENTER_CENTER, "DE", font(10.0), DIM);
+            ui.painter().text(pos2(center.x - 7.0, center.y), Align2::CENTER_CENTER, tr("DE"), font(10.0), DIM);
             ui.painter().text(pos2(center.x + 10.0, center.y), Align2::CENTER_CENTER, name, font(13.0), DECK[source]);
             if response.clicked() {
                 self.next_source(deck, source);
@@ -586,7 +587,7 @@ impl App {
             }
             return;
         }
-        let title = ui.allocate_rect(row.rect, Sense::click()).on_hover_text("Pulsa para cambiar el nombre. Se guarda solo");
+        let title = ui.allocate_rect(row.rect, Sense::click()).on_hover_text(tr("Pulsa para cambiar el nombre. Se guarda solo"));
         if title.clicked() {
             s.renaming = Some((s.set.name.clone(), true));
         }
@@ -594,10 +595,10 @@ impl App {
         let used = line(ui.painter(), row.rect, &s.set.name, 15.0, ink) + 10.0;
         let count = s.set.cells.iter().flatten().flatten().count();
         let second = match count {
-            _ if loading => "Cargando…".into(),
-            0 => "Plato de remezcla".into(),
-            1 => "1 sonido".into(),
-            n => format!("{n} sonidos"),
+            _ if loading => tr("Cargando…").into(),
+            0 => tr("Plato de remezcla").into(),
+            1 => tr("1 sonido").into(),
+            n => trf!("{} sonidos", n),
         };
         if used + 40.0 < row.rect.width() {
             line(ui.painter(), row.rect.with_min_x(row.rect.left() + used), &second, 12.5, DIM);
@@ -609,7 +610,7 @@ impl App {
         ui.painter().rect_filled(bar, 0.0, BAR);
         let mut row = Row { rect: bar.shrink2(vec2(8.0, 3.0)), gap: 4.0 };
         self.play_button(ui, row.left(56.0), deck);
-        let help = format!("Callar las cuatro columnas en el próximo golpe y parar la secuencia{}", self.key_of(Action::Cue(deck)));
+        let help = trf!("Callar las cuatro columnas en el próximo golpe y parar la secuencia{}", self.key_of(Action::Cue(deck)));
         if pressed(&plain(ui, row.left(44.0), "STOP", false, YELLOW).on_hover_text(help)) {
             self.hush_all(deck);
         }
@@ -625,7 +626,7 @@ impl App {
             if playing.contains(&page) {
                 ui.painter().circle_filled(cell.right_top() + vec2(-3.0, 4.0), 2.0, GREEN);
             }
-            if response.on_hover_text("Página de sonidos").clicked() {
+            if response.on_hover_text(tr("Página de sonidos")).clicked() {
                 s.reach = page * PAGE;
             }
         }
@@ -634,13 +635,13 @@ impl App {
         let bigger = row.right(20.0);
         let middle = row.right(40.0);
         let smaller = row.right(20.0);
-        for (cell, step, help) in [(smaller, -1, "La mitad"), (bigger, 1, "El doble")] {
+        for (cell, step, help) in [(smaller, -1, tr("La mitad")), (bigger, 1, tr("El doble"))] {
             if arrow_button(ui, cell, step as f32, false, DECK[deck]).on_hover_text(help).clicked() {
                 self.set_quantum(deck, true, quantum + step);
             }
         }
         let label = beats_label(2f64.powi(quantum));
-        let help = "Los sonidos entran en múltiplos de tantos golpes. Apagado, entran al momento";
+        let help = tr("Los sonidos entran en múltiplos de tantos golpes. Apagado, entran al momento");
         if button(ui, middle, &label, quantize, DECK[deck]).on_hover_text(help).clicked() {
             self.set_quantum(deck, !quantize, quantum);
         }
@@ -707,7 +708,7 @@ impl App {
         if response.hovered() || knobs.muted {
             painter.rect_stroke(rect, 2.0, Stroke::new(1.0, if knobs.muted { ACCENT } else { LINE }), StrokeKind::Inside);
         }
-        let help = format!("Callar o devolver la columna{}. Con Mayús, dejarla sola", self.key_of(Action::MutePart(column)));
+        let help = trf!("Callar o devolver la columna{}. Con Mayús, dejarla sola", self.key_of(Action::MutePart(column)));
         if pressed(&response.on_hover_text(help)) {
             if ui.input(|i| i.modifiers.shift) {
                 self.solo_column(deck, column);
@@ -721,10 +722,10 @@ impl App {
         let Some(mut knobs) = self.decks[deck].remix.as_ref().map(|s| s.set.knobs[column]) else { return };
         let mut row = Row { rect, gap: 1.0 };
         let dial = (rect.width() * 0.18).clamp(18.0, 24.0);
-        tiny_knob(ui, row.left(dial), &mut knobs.volume, 1.0, 0.0, TEXT).on_hover_text("Volumen de la columna");
+        tiny_knob(ui, row.left(dial), &mut knobs.volume, 1.0, 0.0, TEXT).on_hover_text(tr("Volumen de la columna"));
         let ink = if (knobs.filter - 0.5).abs() > 0.005 { YELLOW } else { DIM };
         tiny_knob(ui, row.left(dial), &mut knobs.filter, 0.5, 0.5, ink)
-            .on_hover_text("Filtro: a la izquierda, graves; a la derecha, agudos");
+            .on_hover_text(tr("Filtro: a la izquierda, graves; a la derecha, agudos"));
         row.rect.min.x += 3.0;
         let width = ((row.rect.width() - 3.0) / 4.0).min(26.0);
         row.rect.min.x = row.rect.right() - width * 4.0 - 3.0;
@@ -732,16 +733,16 @@ impl App {
         let ink = |on: bool| if on { BACKGROUND } else { TEXT };
 
         let cell = row.left(width);
-        let help = "Conservar el tono aunque cambie el tempo";
+        let help = tr("Conservar el tono aunque cambie el tempo");
         knobs.keylock ^= button(ui, cell, "", knobs.keylock, color).on_hover_text(help).clicked();
         note(ui.painter(), cell.center(), ink(knobs.keylock));
-        let help = "Pasar por las unidades de efectos del plato";
+        let help = tr("Pasar por las unidades de efectos del plato");
         knobs.fx ^= button(ui, row.left(width), "FX", knobs.fx, color).on_hover_text(help).clicked();
         let cell = row.left(width);
-        let help = "Escuchar esta columna en los auriculares, con el canal cerrado";
+        let help = tr("Escuchar esta columna en los auriculares, con el canal cerrado");
         knobs.monitor ^= button(ui, cell, "", knobs.monitor, color).on_hover_text(help).clicked();
         headphones_sized(ui.painter(), cell.center() - vec2(0.0, 1.0), 0.72, ink(knobs.monitor));
-        let help = "PUNCH: el sonido nuevo entra por donde iría, en vez de por el principio";
+        let help = tr("PUNCH: el sonido nuevo entra por donde iría, en vez de por el principio");
         knobs.punch ^= button(ui, row.left(width), "P", knobs.punch, color).on_hover_text(help).clicked();
         self.set_knobs(deck, column, knobs);
     }
@@ -780,11 +781,11 @@ impl App {
                 p.rect_filled(rect, 2.0, WELL);
                 p.rect_stroke(rect, 2.0, Stroke::new(1.0, if response.hovered() { DIM } else { RAISED }), StrokeKind::Inside);
                 if s.waiting.contains(&at) {
-                    line(p, text, "Cargando…", 11.0, DIM);
+                    line(p, text, tr("Cargando…"), 11.0, DIM);
                 } else if response.hovered()
                     && let Some(source) = source
                 {
-                    line(p, text, &format!("Capturar de {}", LETTER[source]), 11.0, DIM);
+                    line(p, text, &trf!("Capturar de {}", LETTER[source]), 11.0, DIM);
                 }
             }
         }
@@ -846,22 +847,22 @@ impl App {
             }
             ui.separator();
         } else if let Some(source) = source
-            && ui.button(format!("Capturar del plato {}", LETTER[source])).clicked()
+            && ui.button(trf!("Capturar del plato {}", LETTER[source])).clicked()
         {
             self.capture(deck, at, source);
         }
-        if ui.button("Elegir un archivo…").clicked() {
+        if ui.button(tr("Elegir un archivo…")).clicked() {
             self.pick(ui.ctx(), Pick::Cell { deck, column: at.0, cell: at.1 });
         }
         if let Some(cell) = &filled
-            && ui.button("Copiar").clicked()
+            && ui.button(tr("Copiar")).clicked()
         {
             self.copied = Some(cell.clone());
         }
-        if self.copied.is_some() && ui.button("Pegar aquí").clicked() {
+        if self.copied.is_some() && ui.button(tr("Pegar aquí")).clicked() {
             self.put_cell(deck, at, self.copied.clone());
         }
-        if filled.is_some() && ui.button("Borrar").clicked() {
+        if filled.is_some() && ui.button(tr("Borrar")).clicked() {
             self.put_cell(deck, at, None);
         }
     }
@@ -872,8 +873,8 @@ impl App {
         let Some(s) = &self.decks[deck].remix else { return };
         let Some((at, cell)) = s.chosen.and_then(|at| Some((at, s.set.cells[at.0][at.1].clone()?))) else {
             let help = match source {
-                Some(source) => format!("Pulsa una celda libre para capturar del plato {}, o suelta en ella una canción.", LETTER[source]),
-                None => "Suelta una canción en una celda libre.".into(),
+                Some(source) => trf!("Pulsa una celda libre para capturar del plato {}, o suelta en ella una canción.", LETTER[source]),
+                None => tr("Suelta una canción en una celda libre.").into(),
             };
             line(ui.painter(), rect.shrink2(vec2(2.0, 0.0)), &help, 12.0, DIM);
             return;
@@ -884,31 +885,31 @@ impl App {
 
         let place = row.left(26.0);
         let kind = if new.looped { GREEN } else { POINT };
-        let help = if new.looped { "Se repite. Pulsa para que suene una vez" } else { "Suena una vez. Pulsa para que se repita" };
+        let help = if new.looped { tr("Se repite. Pulsa para que suene una vez") } else { tr("Suena una vez. Pulsa para que se repita") };
         new.looped ^= button(ui, place, "", true, kind).on_hover_text(help).clicked();
         kind_icon(ui.painter(), place.center(), cell.looped, BACKGROUND);
-        let help = "Suena solo mientras se mantiene pulsado";
+        let help = tr("Suena solo mientras se mantiene pulsado");
         new.gate ^= button(ui, row.left(36.0), "GATE", new.gate, color).on_hover_text(help).clicked();
-        new.reverse ^= button(ui, row.left(30.0), "REV", new.reverse, color).on_hover_text("Suena hacia atrás").clicked();
-        let help = "Se adapta al tempo del plato. Apagado, suena a su velocidad";
+        new.reverse ^= button(ui, row.left(30.0), "REV", new.reverse, color).on_hover_text(tr("Suena hacia atrás")).clicked();
+        let help = tr("Se adapta al tempo del plato. Apagado, suena a su velocidad");
         new.synced ^= button(ui, row.left(36.0), "SYNC", new.synced, color).on_hover_text(help).clicked();
         row.rect.min.x += 6.0;
 
         let (down, middle, up) = (row.left(16.0), row.left(28.0), row.left(16.0));
         for (place, step) in [(down, -1.0), (up, 1.0)] {
-            if arrow_button(ui, place, step, false, TEXT).on_hover_text("Bajar o subir un semitono este sonido").clicked() {
+            if arrow_button(ui, place, step, false, TEXT).on_hover_text(tr("Bajar o subir un semitono este sonido")).clicked() {
                 new.semitones = (new.semitones + step as f64).clamp(-12.0, 12.0);
             }
         }
         let label = if cell.semitones == 0.0 { "0".into() } else { key_label(cell.semitones) };
-        let zero = button(ui, middle, &label, false, TEXT).on_hover_text("Tono, en semitonos. Pulsa para dejarlo como era");
+        let zero = button(ui, middle, &label, false, TEXT).on_hover_text(tr("Tono, en semitonos. Pulsa para dejarlo como era"));
         if zero.clicked() {
             new.semitones = 0.0;
         }
         row.rect.min.x += 6.0;
 
         let mut v = new.gain / 24.0 + 0.5;
-        let dial = tiny_knob(ui, row.left(20.0), &mut v, 0.5, 0.5, color).on_hover_text("Ganancia de este sonido, en decibelios");
+        let dial = tiny_knob(ui, row.left(20.0), &mut v, 0.5, 0.5, color).on_hover_text(tr("Ganancia de este sonido, en decibelios"));
         if dial.changed() {
             new.gain = (v - 0.5) * 24.0;
         }
@@ -916,7 +917,7 @@ impl App {
         ui.painter().text(place.left_center() + vec2(1.0, 0.0), Align2::LEFT_CENTER, format!("{:+.1}", cell.gain), digits(10.5), DIM);
         row.rect.min.x += 4.0;
 
-        for (label, factor, help) in [("÷2", 2.0, "Contar la mitad de golpes"), ("×2", 0.5, "Contar el doble de golpes")] {
+        for (label, factor, help) in [("÷2", 2.0, tr("Contar la mitad de golpes")), ("×2", 0.5, tr("Contar el doble de golpes"))] {
             if button(ui, row.left(24.0), label, false, TEXT).on_hover_text(help).clicked() {
                 new.beat *= factor;
             }
@@ -929,7 +930,7 @@ impl App {
         if move_by != 0.0 {
             new.beat *= cell.bpm() / (cell.bpm() + move_by).clamp(30.0, 400.0);
         }
-        drag.on_hover_text("BPM de este sonido. Arrastra hacia arriba o hacia abajo").on_hover_cursor(CursorIcon::ResizeVertical);
+        drag.on_hover_text(tr("BPM de este sonido. Arrastra hacia arriba o hacia abajo")).on_hover_cursor(CursorIcon::ResizeVertical);
         row.rect.min.x += 4.0;
 
         // Donde empieza el sonido. Con Mayús, casi muestra a muestra.
@@ -937,12 +938,12 @@ impl App {
         let step = if fine { cell.sound.sample_rate as f64 / 1000.0 } else { cell.beat / 32.0 };
         let (back, middle, forward) = (row.left(16.0), row.left(26.0), row.left(16.0));
         for (place, direction) in [(back, -1.0), (forward, 1.0)] {
-            let help = "Mover dónde empieza, de 1/32 en 1/32 de golpe. Con Mayús, un milisegundo";
+            let help = tr("Mover dónde empieza, de 1/32 en 1/32 de golpe. Con Mayús, un milisegundo");
             if arrow_button(ui, place, direction, false, TEXT).on_hover_text(help).clicked() {
                 new.nudge(step * direction as f64);
             }
         }
-        ui.painter().text(middle.center(), Align2::CENTER_CENTER, "INI", font(10.5), DIM);
+        ui.painter().text(middle.center(), Align2::CENTER_CENTER, tr("INI"), font(10.5), DIM);
         row.rect.min.x += 6.0;
         if row.rect.width() > 50.0 {
             line(ui.painter(), row.rect, &cell.name, 11.5, DIM);
@@ -957,17 +958,17 @@ impl App {
     /// Menú de la letra del plato: de qué clase es.
     pub(super) fn deck_menu(&mut self, ui: &mut egui::Ui, deck: usize) {
         let (remix, live) = (self.is_remix(deck), self.decks[deck].live);
-        if ui.selectable_label(!remix && !live, "Plato de pista").clicked() {
+        if ui.selectable_label(!remix && !live, tr("Plato de pista")).clicked() {
             self.make_track(deck);
         }
-        if ui.selectable_label(remix, "Plato de remezcla").clicked() {
+        if ui.selectable_label(remix, tr("Plato de remezcla")).clicked() {
             self.make_remix(deck);
         }
-        if ui.selectable_label(live, "Entrada en directo").clicked() {
+        if ui.selectable_label(live, tr("Entrada en directo")).clicked() {
             self.make_live(deck);
         }
         if !self.sets.names.is_empty() {
-            ui.menu_button("Abrir una remezcla", |ui| {
+            ui.menu_button(tr("Abrir una remezcla"), |ui| {
                 for name in self.sets.names.clone() {
                     if ui.button(&name).clicked() {
                         self.load_set(deck, name);
@@ -998,20 +999,20 @@ impl App {
             if response.double_clicked() {
                 self.load_set(self.focus, name.clone());
             }
-            let response = response.on_hover_text("Arrástrala a un plato, o haz doble clic para abrirla en el plato activo");
+            let response = response.on_hover_text(tr("Arrástrala a un plato, o haz doble clic para abrirla en el plato activo"));
             response.context_menu(|ui| {
                 for deck in self.visible_decks() {
-                    if ui.button(format!("Abrir en {}", LETTER[*deck])).clicked() {
+                    if ui.button(trf!("Abrir en {}", LETTER[*deck])).clicked() {
                         self.load_set(*deck, name.clone());
                     }
                 }
                 ui.separator();
-                if ui.button("Cambiar el nombre").clicked() {
+                if ui.button(tr("Cambiar el nombre")).clicked() {
                     self.tree.renaming_set = Some((name.clone(), name.clone(), true));
                 }
-                ui.menu_button("Borrar la remezcla", |ui| {
-                    ui.label("Se borran también sus sonidos. Tus canciones, no.");
-                    if ui.button("Borrar").clicked() {
+                ui.menu_button(tr("Borrar la remezcla"), |ui| {
+                    ui.label(tr("Se borran también sus sonidos. Tus canciones, no."));
+                    if ui.button(tr("Borrar")).clicked() {
                         self.delete_set(&name);
                     }
                 });

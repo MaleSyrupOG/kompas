@@ -7,6 +7,7 @@ use std::{
 };
 
 use crate::catalog::Stamp;
+use crate::language::tr;
 
 pub const RATE: u32 = 44_100;
 /// Sectores por segundo, muestras de cada uno y lo que ocupan.
@@ -45,8 +46,8 @@ pub fn pieces() -> Vec<PathBuf> {
 impl Piece {
     pub fn read(path: &Path) -> Result<Self, String> {
         system::quiet();
-        let data = std::fs::read(path).map_err(|e| format!("No se puede leer el CD: {e}"))?;
-        Self::parse(&data).ok_or("No es una pista de CD".into())
+        let data = std::fs::read(path).map_err(|e| trf!("No se puede leer el CD: {}", e))?;
+        Self::parse(&data).ok_or(tr("No es una pista de CD").into())
     }
 
     fn parse(data: &[u8]) -> Option<Self> {
@@ -64,7 +65,7 @@ impl Piece {
     }
 
     pub fn title(&self) -> String {
-        format!("Pista {}", self.number)
+        trf!("Pista {}", self.number)
     }
 }
 
@@ -84,8 +85,8 @@ pub struct Reader {
 impl Reader {
     pub fn open(path: &Path) -> Result<Self, String> {
         let piece = Piece::read(path)?;
-        let (toc, fetch) = system::open(path).map_err(|e| format!("No se puede leer el CD: {e}"))?;
-        let [first, end] = span(&toc, piece.number).ok_or("Esa pista del CD no es de música")?;
+        let (toc, fetch) = system::open(path).map_err(|e| trf!("No se puede leer el CD: {}", e))?;
+        let [first, end] = span(&toc, piece.number).ok_or(tr("Esa pista del CD no es de música"))?;
         Ok(Self::new(fetch, first, end))
     }
 
@@ -227,7 +228,7 @@ mod system {
             },
             _ => None,
         });
-        let letter = letter.ok_or_else(|| io::Error::other("la pista no está en un lector"))?;
+        let letter = letter.ok_or_else(|| io::Error::other(crate::language::tr("la pista no está en un lector")))?;
         let drive = File::open(format!(r"\\.\{letter}:"))?;
         let mut toc = CDROM_TOC::default();
         ask(&drive, IOCTL_CDROM_READ_TOC, (std::ptr::null(), 0), (&raw mut toc as *mut c_void, size_of::<CDROM_TOC>()))?;
@@ -243,7 +244,7 @@ mod system {
             let info = RAW_READ_INFO { DiskOffset: first as i64 * 2048, SectorCount: (out.len() / BYTES) as u32, TrackMode: CDDA };
             let question = (&raw const info as *const c_void, size_of::<RAW_READ_INFO>());
             let got = ask(&drive, IOCTL_CDROM_RAW_READ, question, (out.as_mut_ptr().cast(), out.len()))?;
-            if got == out.len() { Ok(()) } else { Err(io::Error::other("faltan sectores")) }
+            if got == out.len() { Ok(()) } else { Err(io::Error::other(crate::language::tr("faltan sectores"))) }
         };
         Ok((entries, Box::new(fetch)))
     }
@@ -265,7 +266,7 @@ mod system {
     }
 
     pub fn open(_: &Path) -> io::Result<(Vec<Entry>, Fetch)> {
-        Err(io::Error::other("solo se puede en Windows"))
+        Err(io::Error::other(crate::language::tr("solo se puede en Windows")))
     }
 }
 

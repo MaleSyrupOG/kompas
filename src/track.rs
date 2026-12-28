@@ -10,6 +10,7 @@ use symphonia::core::{
     meta::{MetadataOptions, MetadataRevision, StandardTag, StandardVisualKey},
 };
 
+use crate::language::tr;
 use crate::{cd, waveform::Waveform};
 
 /// Extensiones que se muestran en el explorador.
@@ -45,14 +46,14 @@ impl Track {
         while let Some(frames) = decoder.next() {
             samples.extend_from_slice(frames);
             if samples.len() > MAX_SECONDS * decoder.sample_rate as usize {
-                return Err("El archivo dura más de 3 horas".into());
+                return Err(tr("El archivo dura más de 3 horas").into());
             }
         }
         if decoder.cut() {
-            return Err("El CD ha dejado de responder".into());
+            return Err(tr("El CD ha dejado de responder").into());
         }
         if samples.is_empty() {
-            return Err("No se ha podido descodificar el audio".into());
+            return Err(tr("No se ha podido descodificar el audio").into());
         }
         samples.shrink_to_fit();
 
@@ -110,15 +111,15 @@ impl Decoder {
         let mut tags = Info::default();
         each_revision(format.as_mut(), |rev| read_tags(rev, &mut tags));
 
-        let source = pick(format.as_ref()).ok_or("El archivo no tiene audio")?;
+        let source = pick(format.as_ref()).ok_or(tr("El archivo no tiene audio"))?;
         let params = source
             .codec_params
             .as_ref()
             .and_then(|p| p.audio())
-            .ok_or("El archivo no tiene audio")?;
+            .ok_or(tr("El archivo no tiene audio"))?;
         let decoder = symphonia::default::get_codecs()
             .make_audio_decoder(params, &AudioDecoderOptions::default())
-            .map_err(|_| "Códec de audio no compatible".to_string())?;
+            .map_err(|_| tr("Códec de audio no compatible").to_string())?;
         let (track_id, expected) = (source.id, source.num_frames.unwrap_or(0) as usize);
         let from = Origin::File { format, decoder, track_id, buffer: Vec::new() };
         let (title, artist) = (tags.title, tags.artist);
@@ -172,7 +173,7 @@ impl Decoder {
 }
 
 fn probe(path: &Path) -> Result<Box<dyn FormatReader>, String> {
-    let file = File::open(path).map_err(|e| format!("No se puede abrir el archivo: {e}"))?;
+    let file = File::open(path).map_err(|e| trf!("No se puede abrir el archivo: {}", e))?;
     let stream = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
     if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
@@ -180,7 +181,7 @@ fn probe(path: &Path) -> Result<Box<dyn FormatReader>, String> {
     }
     symphonia::default::get_probe()
         .probe(&hint, stream, FormatOptions::default(), MetadataOptions::default())
-        .map_err(|_| "Formato de audio no reconocido".to_string())
+        .map_err(|_| tr("Formato de audio no reconocido").to_string())
 }
 
 /// Recorre las etiquetas del archivo, de las más antiguas a las más nuevas.

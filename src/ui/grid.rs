@@ -5,6 +5,7 @@ use std::sync::Arc;
 use eframe::egui::{self, DragValue, RichText};
 
 use super::{App, theme::*};
+use crate::language::tr;
 use crate::{engine::Command, grid::Grid};
 
 /// Golpes marcados a mano: posición de la pista en cada pulsación.
@@ -63,7 +64,7 @@ impl App {
     pub(super) fn grid_window(&mut self, ctx: &egui::Context) {
         let deck = self.grid_deck;
         let mut open = self.grid_open;
-        egui::Window::new("Rejilla")
+        egui::Window::new(tr("Rejilla"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
@@ -73,7 +74,7 @@ impl App {
     }
 
     fn grid_controls(&mut self, ui: &mut egui::Ui, deck: usize) {
-        ui.label(RichText::new(format!("Plato {}", LETTER[deck])).font(font(15.0)).color(DECK[deck]));
+        ui.label(RichText::new(trf!("Plato {}", LETTER[deck])).font(font(15.0)).color(DECK[deck]));
         if let Some(own) = self.decks[deck].remix.as_ref().map(|s| s.set.bpm) {
             let mut bpm = own;
             ui.horizontal(|ui| {
@@ -85,19 +86,19 @@ impl App {
                     }
                 }
             });
-            ui.label(RichText::new("Es el tempo del plato cuando no sigue a otro.").color(DIM));
+            ui.label(RichText::new(tr("Es el tempo del plato cuando no sigue a otro.")).color(DIM));
             if bpm != own {
                 self.set_base(deck, bpm);
             }
             return;
         }
         let Some(track) = self.decks[deck].track.clone() else {
-            ui.label("Carga una pista para ver su rejilla.");
+            ui.label(tr("Carga una pista para ver su rejilla."));
             return;
         };
         if let Some(path) = self.decks[deck].path.clone().filter(|path| self.library.is_locked(path)) {
-            ui.label("Esta canción tiene el candado puesto: su rejilla no se toca.");
-            if ui.button("Quitar el candado").clicked() {
+            ui.label(tr("Esta canción tiene el candado puesto: su rejilla no se toca."));
+            if ui.button(tr("Quitar el candado")).clicked() {
                 self.lock_song(&path, false);
             }
             return;
@@ -124,8 +125,8 @@ impl App {
             });
             if !grid.is_constant() {
                 ui.horizontal(|ui| {
-                    ui.label(format!("Tempo variable, {} tramos", grid.markers().len() - 1));
-                    if ui.button("Usar tempo fijo").clicked() {
+                    ui.label(trf!("Tempo variable, {} tramos", grid.markers().len() - 1));
+                    if ui.button(tr("Usar tempo fijo")).clicked() {
                         edited = Some(Grid::constant(
                             grid.frame_at((grid.beat_at(here) / 4.0).round() * 4.0),
                             grid.beat_length(here),
@@ -134,7 +135,7 @@ impl App {
                 });
             }
             ui.horizontal(|ui| {
-                ui.label("Mover");
+                ui.label(tr("Mover"));
                 for ms in [-10.0, -1.0, 1.0, 10.0] {
                     if ui.button(format!("{ms:+.0} ms")).clicked() {
                         edited = Some(grid.shifted(ms / 1000.0 * rate));
@@ -142,29 +143,29 @@ impl App {
                 }
             });
             ui.horizontal(|ui| {
-                if ui.button("Aquí hay un golpe").clicked() {
+                if ui.button(tr("Aquí hay un golpe")).clicked() {
                     edited = Some(grid.shifted(here - grid.nearest_beat(here)));
                 }
-                if ui.button("Aquí empieza el compás").clicked() {
+                if ui.button(tr("Aquí empieza el compás")).clicked() {
                     edited = Some(grid.with_bar_at(here));
                 }
             });
         } else {
-            ui.label("No se ha encontrado un ritmo claro. Puedes marcarlo tú.");
+            ui.label(tr("No se ha encontrado un ritmo claro. Puedes marcarlo tú."));
         }
         ui.horizontal(|ui| {
-            let tap = ui.button("Marcar el ritmo").on_hover_text("Con la pista sonando, pulsa al menos cuatro veces siguiendo el ritmo");
+            let tap = ui.button(tr("Marcar el ritmo")).on_hover_text(tr("Con la pista sonando, pulsa al menos cuatro veces siguiendo el ritmo"));
             if super::widgets::pressed(&tap) && self.playing(deck) {
                 let grid = self.taps.add(deck, self.remote.shared.decks[deck].position.get(), rate);
                 edited = edited.take().or(grid);
             }
-            if ui.button("Volver a detectar").clicked() {
+            if ui.button(tr("Volver a detectar")).clicked() {
                 self.decks[deck].notes.grid = None;
                 self.save_notes(deck);
                 self.library.detect(deck, self.decks[deck].request, track.clone());
             }
         });
-        ui.label(RichText::new("Los retoques se guardan solos y no cambian tu archivo de música.").color(DIM));
+        ui.label(RichText::new(tr("Los retoques se guardan solos y no cambian tu archivo de música.")).color(DIM));
         if let Some(grid) = edited {
             self.edit_grid(deck, grid);
         }

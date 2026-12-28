@@ -1,6 +1,9 @@
 //! Kompas, mezclador de DJ. El motor (`engine`, `dsp`, `track`, `audio`) no depende de
 //! la interfaz (`ui`): se puede probar, reutilizar o controlar desde MIDI sin ella.
 
+#[macro_use]
+pub mod language;
+
 pub mod analysis;
 pub mod audio;
 pub mod catalog;

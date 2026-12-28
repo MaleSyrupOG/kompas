@@ -4,6 +4,7 @@
 use eframe::egui::{self, Align2, Color32, ComboBox, Rect, Response, pos2, vec2};
 
 use super::{App, inside, theme::*, widgets::*};
+use crate::language::tr;
 use crate::{
     engine::{Command, DECKS},
     fx::{Kind, Mode, SLOTS, UNITS},
@@ -140,11 +141,11 @@ impl App {
         }
         let mut chosen = mode;
         egui::Popup::menu(&response).show(|ui| {
-            for (option, name) in [(Mode::Three, "Tres efectos"), (Mode::One, "Un efecto con tres mandos"), (Mode::Drums, "Batería")] {
+            for (option, name) in [(Mode::Three, tr("Tres efectos")), (Mode::One, tr("Un efecto con tres mandos")), (Mode::Drums, tr("Batería"))] {
                 ui.selectable_value(&mut chosen, option, name);
             }
         });
-        response.on_hover_text("Elegir qué hace esta unidad: efectos o batería");
+        response.on_hover_text(tr("Elegir qué hace esta unidad: efectos o batería"));
         if chosen != mode {
             self.choose_mode(unit, chosen);
         }
@@ -164,7 +165,7 @@ impl App {
         let single = now.mode == Mode::One;
 
         let (_, response) = columns.knob(ui, columns.lead(), &mut now.mix, 0.0, 0.0, "D/W");
-        response.on_hover_text("Cuánto efecto se añade al sonido");
+        response.on_hover_text(tr("Cuánto efecto se añade al sonido"));
 
         let menus = columns.menus();
         let slots = if single { 1 } else { SLOTS };
@@ -184,7 +185,7 @@ impl App {
                         ui.horizontal(|ui| {
                             for (family, kinds) in Kind::FAMILIES {
                                 ui.vertical(|ui| {
-                                    ui.label(egui::RichText::new(family).color(DIM).small());
+                                    ui.label(egui::RichText::new(tr(family)).color(DIM).small());
                                     for option in kinds {
                                         ui.selectable_value(&mut kind, *option, option.name());
                                     }
@@ -206,9 +207,9 @@ impl App {
                 let kind = now.slots[0].kind;
                 let rest = kind.defaults()[i];
                 let (_, response) = columns.knob(ui, cell, &mut now.params[i], rest, rest, kind.labels()[i]);
-                response.on_hover_text("Doble clic: valor inicial");
+                response.on_hover_text(tr("Doble clic: valor inicial"));
                 if i == 1 {
-                    let reset = button(ui, place, "RST", false, color).on_hover_text("Devolver los tres mandos a su sitio");
+                    let reset = button(ui, place, "RST", false, color).on_hover_text(tr("Devolver los tres mandos a su sitio"));
                     if reset.clicked() {
                         now.params = kind.defaults();
                     }

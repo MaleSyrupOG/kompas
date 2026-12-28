@@ -6,6 +6,7 @@ use std::collections::VecDeque;
 use eframe::egui::{self, Align2, ComboBox, Rect, Stroke, pos2, vec2};
 
 use super::{App, deck::Row, inside, keys::Action, theme::*, widgets::*};
+use crate::language::tr;
 use crate::{
     audio::{Audio, DeviceInfo, Pair},
     engine::{Command, DECKS},
@@ -28,7 +29,7 @@ pub(super) struct LiveInput {
 }
 
 fn pair_name((left, right): Pair) -> String {
-    if left == right { format!("Canal {}", left + 1) } else { format!("Canales {} y {}", left + 1, right + 1) }
+    if left == right { trf!("Canal {}", left + 1) } else { trf!("Canales {} y {}", left + 1, right + 1) }
 }
 
 /// Lo que se puede elegir en una entrada con tantos canales: de dos en dos, o uno solo.
@@ -118,7 +119,7 @@ impl App {
         let on = self.playing(deck);
         let name = self.audio.input().map(|i| i.name.clone());
         let head = area.with_max_y(area.top() + 22.0).with_max_x(area.right() - 58.0);
-        let used = line(ui.painter(), head, "Entrada en directo", 15.0, TEXT) + 10.0;
+        let used = line(ui.painter(), head, tr("Entrada en directo"), 15.0, TEXT) + 10.0;
         line(ui.painter(), head.with_min_x(head.left() + used), name.as_deref().unwrap_or(""), 12.5, DIM);
 
         // Lo que llega, esté abierta o no: así se puede ajustar antes de que lo oiga nadie.
@@ -128,7 +129,7 @@ impl App {
         p.rect_filled(well, 2.0, WELL);
         let help = match (&self.input.problem, on) {
             (Some(problem), _) => Some(format!("{problem}.")),
-            (None, false) => Some("Cerrada. Pulsa PLAY para que suene. Si el micrófono oye los altavoces, pitará.".into()),
+            (None, false) => Some(tr("Cerrada. Pulsa PLAY para que suene. Si el micrófono oye los altavoces, pitará.").into()),
             _ => None,
         };
         let middle = well.center().y;
@@ -152,7 +153,7 @@ impl App {
         ui.painter().rect_filled(bar, 0.0, BAR);
         let mut row = Row { rect: bar.shrink2(vec2(8.0, 3.0)), gap: 8.0 };
         self.play_button(ui, row.left(56.0), deck);
-        ui.painter().text(row.rect.left_center(), Align2::LEFT_CENTER, if on { "Abierta" } else { "Cerrada" }, font(12.5), DIM);
+        ui.painter().text(row.rect.left_center(), Align2::LEFT_CENTER, if on { tr("Abierta") } else { tr("Cerrada") }, font(12.5), DIM);
 
         let mut row = Row { rect: foot, gap: 6.0 };
         let menu = |ui: &mut egui::Ui, id: &str, place: Rect, shown: String, add: &mut dyn FnMut(&mut egui::Ui)| {
@@ -165,7 +166,7 @@ impl App {
         let channels = self.audio.input().map_or(0, |i| i.channels);
         let chosen = self.settings.input_pair;
         let (mut device, mut pair) = (self.settings.input.clone(), chosen);
-        let again = button(ui, row.right(58.0), "Buscar", false, TEXT).on_hover_text("Volver a buscar entradas de sonido");
+        let again = button(ui, row.right(58.0), tr("Buscar"), false, TEXT).on_hover_text(tr("Volver a buscar entradas de sonido"));
         let place = row.right(118.0);
         if channels > 1 {
             menu(ui, "canales", place, pair_name(chosen), &mut |ui| {
@@ -174,9 +175,9 @@ impl App {
                 }
             });
         }
-        let usual = "La predeterminada del sistema";
+        let usual = tr("La predeterminada del sistema");
         let known = |id: &String| self.input.devices.iter().find(|d| d.id == *id).map(|d| d.name.clone());
-        let shown = self.settings.input.as_ref().map_or(usual.into(), |id| known(id).unwrap_or("No conectada".into()));
+        let shown = self.settings.input.as_ref().map_or(usual.into(), |id| known(id).unwrap_or(tr("No conectada").into()));
         menu(ui, "entrada", row.rect, shown, &mut |ui| {
             ui.selectable_value(&mut device, None, usual);
             for option in &self.input.devices {
@@ -206,8 +207,8 @@ impl App {
             }
             self.audio.close_input();
             self.send(Command::LiveInput(None));
-            self.input.problem = Some("Se ha desconectado. Cuando vuelva, pulsa Buscar".into());
-            self.say("Se ha desconectado la entrada en directo.");
+            self.input.problem = Some(tr("Se ha desconectado. Cuando vuelva, pulsa Buscar").into());
+            self.say(tr("Se ha desconectado la entrada en directo."));
         }
     }
 }

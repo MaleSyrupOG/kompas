@@ -11,6 +11,7 @@ use std::{
 
 use midir::{Ignore, MidiInput, MidiInputConnection, MidiOutput};
 
+use crate::language::tr;
 use crate::{
     clock::{self, Follower, Ticker, Transport},
     engine::{AtomicF32, Shared},
@@ -52,10 +53,10 @@ pub struct ClockOut {
 
 impl ClockOut {
     pub fn open(port: &str, shared: Arc<Shared>) -> Result<Self, String> {
-        let midi = MidiOutput::new(NAME).map_err(|_| "Este PC no tiene puertos MIDI")?;
+        let midi = MidiOutput::new(NAME).map_err(|_| tr("Este PC no tiene puertos MIDI"))?;
         let found = midi.ports().into_iter().find(|p| midi.port_name(p).is_ok_and(|n| n == port));
-        let found = found.ok_or("El puerto MIDI no está conectado")?;
-        let mut out = midi.connect(&found, NAME).map_err(|_| "El puerto MIDI está ocupado por otro programa")?;
+        let found = found.ok_or(tr("El puerto MIDI no está conectado"))?;
+        let mut out = midi.connect(&found, NAME).map_err(|_| tr("El puerto MIDI está ocupado por otro programa"))?;
         Ok(Self::run(shared, move |byte| out.send(&[byte]).is_ok()))
     }
 
@@ -151,11 +152,11 @@ pub struct ClockIn {
 
 impl ClockIn {
     pub fn open(port: &str, shared: Arc<Shared>) -> Result<Self, String> {
-        let mut midi = MidiInput::new(NAME).map_err(|_| "Este PC no tiene puertos MIDI")?;
+        let mut midi = MidiInput::new(NAME).map_err(|_| tr("Este PC no tiene puertos MIDI"))?;
         // Lo que interesa es justo lo que otros programas suelen descartar.
         midi.ignore(Ignore::SysexAndActiveSense);
         let found = midi.ports().into_iter().find(|p| midi.port_name(p).is_ok_and(|n| n == port));
-        let found = found.ok_or("El puerto MIDI no está conectado")?;
+        let found = found.ok_or(tr("El puerto MIDI no está conectado"))?;
         let mut follower = Follower::default();
         let receive = move |_, message: &[u8], _: &mut ()| {
             if let Some(moment) = follower.receive(message, clock::now()) {
@@ -163,7 +164,7 @@ impl ClockIn {
             }
         };
         let connection = midi.connect(&found, NAME, receive, ());
-        Ok(Self { _connection: connection.map_err(|_| "El puerto MIDI está ocupado por otro programa")? })
+        Ok(Self { _connection: connection.map_err(|_| tr("El puerto MIDI está ocupado por otro programa"))? })
     }
 }
 

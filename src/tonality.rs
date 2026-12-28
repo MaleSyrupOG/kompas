@@ -4,6 +4,11 @@ use std::f32::consts::PI;
 
 use rustfft::{FftPlanner, num_complex::Complex};
 
+use crate::language::tr;
+
+/// Las doce notas, desde do.
+pub const NOTES: [&str; 12] = ["Do", "Do♯", "Re", "Mi♭", "Mi", "Fa", "Fa♯", "Sol", "La♭", "La", "Si♭", "Si"];
+
 /// Tonalidad. `tonic` va de 0 (do) a 11 (si).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Key {
@@ -38,11 +43,9 @@ impl Key {
         apart == 0 || self.minor == other.minor && matches!(apart, 1 | 11)
     }
 
-    /// Nombre habitual en español.
+    /// Nombre habitual en el idioma elegido.
     pub fn name(self) -> String {
-        const NOTES: [&str; 12] =
-            ["Do", "Do♯", "Re", "Mi♭", "Mi", "Fa", "Fa♯", "Sol", "La♭", "La", "Si♭", "Si"];
-        format!("{} {}", NOTES[self.tonic as usize], if self.minor { "menor" } else { "mayor" })
+        format!("{} {}", tr(NOTES[self.tonic as usize]), if self.minor { tr("menor") } else { tr("mayor") })
     }
 
     /// El mismo tono, subido o bajado esos semitonos.

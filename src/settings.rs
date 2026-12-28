@@ -10,6 +10,7 @@ use crate::{
     filter::FilterModel,
     fx::{self, Kind, SLOTS, UNITS, channel_name},
     kits::{self, KITS},
+    language::Language,
     looper::BEATS,
 };
 
@@ -105,6 +106,8 @@ pub struct Settings {
     /// Disposiciones guardadas, con su nombre.
     pub layouts: Vec<(String, Layout)>,
     pub look: Look,
+    /// `None` es el de Windows.
+    pub language: Option<Language>,
     /// Los puntos CUE se ajustan al golpe más cercano.
     pub snap: bool,
     /// Los saltos no pierden el compás.
@@ -198,6 +201,7 @@ impl Default for Settings {
             layout: Layout::default(),
             layouts: Vec::new(),
             look: Look::default(),
+            language: None,
             snap: true,
             quantize: true,
             loop_panel: false,
@@ -264,6 +268,7 @@ impl Settings {
                 "pantalla" => s.layout = Layout::parse(value),
                 "disposicion" => s.layouts.extend(value.split_once('|').map(|(l, name)| (name.into(), Layout::parse(l)))),
                 "color_de_onda" => s.look = Look::ALL.into_iter().find(|l| l.name() == value).unwrap_or_default(),
+                "idioma" => s.language = Language::from_code(value),
                 // Así se guardaba la pantalla hasta la 0.12.
                 "cuatro_platos" => s.layout.four_decks = value == "si",
                 "ondas_juntas" => s.layout.waves_together = value == "si",
@@ -335,6 +340,9 @@ impl Settings {
             yes(self.split_output),
             yes(self.external)
         );
+        if let Some(language) = self.language {
+            text += &format!("idioma={}\n", language.code());
+        }
         for (name, layout) in &self.layouts {
             text += &format!("disposicion={}|{name}\n", layout.to_text());
         }
@@ -405,6 +413,7 @@ mod tests {
                 ("Buscar".into(), Layout { mixer: false, big_library: true, ..Layout::default() }),
             ],
             look: Look::Spectrum,
+            language: Some(Language::English),
             snap: false,
             quantize: false,
             loop_panel: true,

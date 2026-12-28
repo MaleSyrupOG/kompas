@@ -3,6 +3,7 @@
 use std::f32::consts::PI;
 
 use crate::dsp::{Frame, Smooth, Svf};
+use crate::language::tr;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum FilterModel {
@@ -25,9 +26,9 @@ impl FilterModel {
 
     pub fn help(self) -> &'static str {
         match self {
-            Self::Clean => "Corte rápido, con algo de resonancia.",
-            Self::Ladder => "Como los sintetizadores antiguos: más resonancia y un poco de saturación.",
-            Self::Gentle => "Corte lento y sin resonancia.",
+            Self::Clean => tr("Corte rápido, con algo de resonancia."),
+            Self::Ladder => tr("Como los sintetizadores antiguos: más resonancia y un poco de saturación."),
+            Self::Gentle => tr("Corte lento y sin resonancia."),
         }
     }
 }

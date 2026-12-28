@@ -3,6 +3,7 @@
 use eframe::egui::{self, ComboBox, DragValue, RichText, TextEdit};
 
 use super::{App, theme::*};
+use crate::language::tr;
 use crate::{
     library::Source,
     smart::{Field, Match, Rule, Rules, Want},
@@ -23,7 +24,7 @@ impl App {
         let mut open = self.library.source == Source::List(list);
         let mut edited = rules.clone();
         let count = self.library.lists[list].tracks.len();
-        egui::Window::new(format!("Lista inteligente: {}", self.library.lists[list].name))
+        egui::Window::new(trf!("Lista inteligente: {}", self.library.lists[list].name))
             .id(egui::Id::unique("lista inteligente"))
             .open(&mut open)
             .collapsible(false)
@@ -33,7 +34,7 @@ impl App {
         if edited != rules
             && let Err(error) = self.library.set_rules(list, edited)
         {
-            self.say(format!("No se puede guardar la lista: {error}."));
+            self.say(trf!("No se puede guardar la lista: {}.", error));
         }
         if !open {
             self.smart = None;
@@ -43,9 +44,9 @@ impl App {
 
 fn controls(ui: &mut egui::Ui, rules: &mut Rules, count: usize) {
     ui.horizontal(|ui| {
-        ui.label("Entran las canciones que cumplen");
-        choose(ui, "cuántas", 130.0, &mut rules.all, &[(true, "todas"), (false, "alguna")]);
-        ui.label("de estas condiciones:");
+        ui.label(tr("Entran las canciones que cumplen"));
+        choose(ui, "cuántas", 130.0, &mut rules.all, &[(true, tr("todas")), (false, tr("alguna"))]);
+        ui.label(tr("de estas condiciones:"));
     });
     ui.add_space(4.0);
     let mut removed = None;
@@ -63,14 +64,14 @@ fn controls(ui: &mut egui::Ui, rules: &mut Rules, count: usize) {
     }
     ui.add_space(4.0);
     ui.horizontal(|ui| {
-        if ui.add_enabled(rules.rules.len() < MOST, egui::Button::new("Añadir condición")).clicked() {
+        if ui.add_enabled(rules.rules.len() < MOST, egui::Button::new(tr("Añadir condición"))).clicked() {
             // La primera que aún no se use.
             let unused = Field::ALL.into_iter().find(|f| rules.rules.iter().all(|r| r.field != *f));
             rules.rules.push(Rule::new(unused.unwrap_or(Field::Genre)));
         }
         let text = match count {
-            1 => "1 canción".into(),
-            _ => format!("{count} canciones"),
+            1 => tr("1 canción").into(),
+            _ => trf!("{} canciones", count),
         };
         ui.label(RichText::new(text).color(DIM));
     });
@@ -101,13 +102,13 @@ fn row(ui: &mut egui::Ui, rule: &mut Rule) -> bool {
     }
     match &mut rule.want {
         Want::Text(how, text) => {
-            let options = [(Match::Has, "contiene"), (Match::Lacks, "no contiene"), (Match::Is, "es")];
+            let options = [(Match::Has, tr("contiene")), (Match::Lacks, tr("no contiene")), (Match::Is, tr("es"))];
             choose(ui, "prueba", 130.0, how, &options);
             ui.add(TextEdit::singleline(text).desired_width(220.0));
         }
         Want::Number(from, to) => {
             let mut shape = (from.is_some(), to.is_some());
-            choose(ui, "prueba", 130.0, &mut shape, &[((true, true), "entre"), ((true, false), "desde"), ((false, true), "hasta")]);
+            choose(ui, "prueba", 130.0, &mut shape, &[((true, true), tr("entre")), ((true, false), tr("desde")), ((false, true), tr("hasta"))]);
             let either = from.or(*to).unwrap_or(0.0);
             (*from, *to) = (shape.0.then(|| from.unwrap_or(either)), shape.1.then(|| to.unwrap_or(either)));
             let field = rule.field;
@@ -124,17 +125,17 @@ fn row(ui: &mut egui::Ui, rule: &mut Rule) -> bool {
                 number(ui, from);
             }
             if from.is_some() && to.is_some() {
-                ui.label("y");
+                ui.label(tr("y"));
             }
             if let Some(to) = to {
                 number(ui, to);
             }
             if rule.field == Field::Rating {
-                ui.label("estrellas");
+                ui.label(tr("estrellas"));
             }
         }
         Want::Key { key, near } => {
-            choose(ui, "prueba", 130.0, near, &[(true, "combina con"), (false, "es")]);
+            choose(ui, "prueba", 130.0, near, &[(true, tr("combina con")), (false, tr("es"))]);
             let name = |key: Key| RichText::new(format!("{}  {}", key.code(), key.name())).color(key_color(key));
             ComboBox::from_id_salt("tono").width(150.0).height(300.0).selected_text(name(*key)).show_ui(ui, |ui| {
                 for option in (1..=12).flat_map(|n| ["m", "d"].map(|mode| format!("{n}{mode}"))) {
@@ -146,22 +147,22 @@ fn row(ui: &mut egui::Ui, rule: &mut Rule) -> bool {
         }
         Want::Days { days, inside } => {
             let options = if rule.field == Field::Played {
-                [(true, "en los últimos"), (false, "hace al menos")]
+                [(true, tr("en los últimos")), (false, tr("hace al menos"))]
             } else {
-                [(true, "de los últimos"), (false, "de hace al menos")]
+                [(true, tr("de los últimos")), (false, tr("de hace al menos"))]
             };
             choose(ui, "prueba", 130.0, inside, &options);
             ui.add(DragValue::new(days).range(1..=3650).speed(0.2));
             ui.label(match (rule.field, *days) {
-                (Field::Played, 1) if !*inside => "día, o nunca",
-                (Field::Played, _) if !*inside => "días, o nunca",
-                (_, 1) => "día",
-                _ => "días",
+                (Field::Played, 1) if !*inside => tr("día, o nunca"),
+                (Field::Played, _) if !*inside => tr("días, o nunca"),
+                (_, 1) => tr("día"),
+                _ => tr("días"),
             });
         }
     }
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        ui.button("×").on_hover_text("Quitar esta condición").clicked()
+        ui.button("×").on_hover_text(tr("Quitar esta condición")).clicked()
     })
     .inner
 }

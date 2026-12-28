@@ -8,6 +8,7 @@ use std::{
 use eframe::egui::{self, Align2, Mesh, Rect, Sense, Shape, Stroke, lerp, pos2, vec2};
 
 use super::{App, theme::*, wave, widgets::*};
+use crate::language::tr;
 use crate::{engine::Command, preview::Sound};
 
 pub(super) const HEIGHT: f32 = 50.0;
@@ -38,7 +39,7 @@ impl App {
     pub(super) fn preview(&mut self, path: PathBuf) {
         let on = !(self.previewing() && self.preview.as_ref().is_some_and(|p| p.path == path));
         if on && !self.has_phones() && self.mixing() {
-            self.say("Para escuchar mientras mezclas, elige tus auriculares en Sonido, arriba a la izquierda.");
+            self.say(tr("Para escuchar mientras mezclas, elige tus auriculares en Sonido, arriba a la izquierda."));
             return;
         }
         if self.preview.as_ref().is_some_and(|p| p.path == path) {
@@ -88,7 +89,7 @@ impl App {
         let (head, stripe) = area.split_top_bottom_at_y(area.top() + 15.0);
 
         let close = head.with_min_x(head.right() - 15.0);
-        let shut = ui.allocate_rect(close.expand2(vec2(3.0, 3.0)), Sense::click()).on_hover_text("Quitar");
+        let shut = ui.allocate_rect(close.expand2(vec2(3.0, 3.0)), Sense::click()).on_hover_text(tr("Quitar"));
         let ink = Stroke::new(1.5, if shut.hovered() { TEXT } else { DIM });
         for d in [vec2(3.5, 3.5), vec2(3.5, -3.5)] {
             ui.painter().line_segment([close.center() - d, close.center() + d], ink);
@@ -107,7 +108,7 @@ impl App {
 
         let stripe = stripe.with_min_y(stripe.top() + 3.0);
         let play = stripe.with_max_x(stripe.left() + 26.0);
-        let help = format!("Escuchar o parar{}", self.key_of(super::keys::Action::PreviewSong));
+        let help = trf!("Escuchar o parar{}", self.key_of(super::keys::Action::PreviewSong));
         if pressed(&button(ui, play, "", on, POINT).on_hover_text(help)) {
             self.preview(path);
         }

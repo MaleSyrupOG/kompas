@@ -4,6 +4,8 @@
 //! cortos. El exclusivo se queda con la tarjeta: nadie más suena, y nada pasa por el mezclador
 //! de Windows. Si la tarjeta no admite uno de los dos, [`crate::audio`] usa la salida normal.
 
+use crate::language::tr;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Mode {
     #[default]
@@ -18,16 +20,16 @@ impl Mode {
     pub fn name(self) -> &'static str {
         match self {
             Self::Normal => "Normal",
-            Self::Fast => "Rápido",
-            Self::Exclusive => "Exclusivo",
+            Self::Fast => tr("Rápido"),
+            Self::Exclusive => tr("Exclusivo"),
         }
     }
 
     pub fn help(self) -> &'static str {
         match self {
-            Self::Normal => "El de siempre. Funciona con cualquier tarjeta",
-            Self::Fast => "Responde antes a lo que tocas. Los demás programas siguen sonando",
-            Self::Exclusive => "Kompas se queda con la tarjeta y los demás programas callan. El más inmediato",
+            Self::Normal => tr("El de siempre. Funciona con cualquier tarjeta"),
+            Self::Fast => tr("Responde antes a lo que tocas. Los demás programas siguen sonando"),
+            Self::Exclusive => tr("Kompas se queda con la tarjeta y los demás programas callan. El más inmediato"),
         }
     }
 
@@ -196,7 +198,7 @@ mod system {
             }
         });
         let stream = Stream { stop, thread: Some(thread) };
-        let deal = answer.recv().map_err(|_| "La tarjeta no responde")??;
+        let deal = answer.recv().map_err(|_| crate::language::tr("La tarjeta no responde"))??;
         Ok((stream, deal))
     }
 
