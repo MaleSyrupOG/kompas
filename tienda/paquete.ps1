@@ -17,6 +17,10 @@ Copy-Item "$PSScriptRoot\Assets" $carpeta -Recurse
 # El índice que dice qué imagen toca en cada tamaño.
 $config = "$carpeta.xml"
 & "$sdk\makepri.exe" createconfig /cf $config /dq en-US /o | Out-Null
+# Todo en un solo índice, en lugar de repartirlo en paquetes por tamaño e idioma.
+[xml]$ajustes = Get-Content $config
+$reparto = $ajustes.resources.SelectSingleNode("packaging")
+if ($reparto) { $ajustes.resources.RemoveChild($reparto) | Out-Null; $ajustes.Save($config) }
 & "$sdk\makepri.exe" new /pr $carpeta /cf $config /mn "$carpeta\AppxManifest.xml" /of "$carpeta\resources.pri" /o | Out-Null
 if ($LASTEXITCODE) { throw "makepri ha fallado" }
 & "$sdk\makeappx.exe" pack /d $carpeta /p $Salida /o

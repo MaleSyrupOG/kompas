@@ -133,7 +133,15 @@ mod tests {
     #[test]
     fn las_traducciones_tienen_los_mismos_huecos() {
         for (text, english) in english::TABLE {
-            assert_eq!(text.matches('{').count(), english.matches('{').count(), "{text}");
+            let holes = text.matches('{').count();
+            assert_eq!(holes, english.matches('{').count(), "{text}");
+            // Con números, cada dato sale una vez.
+            let filled = |text| {
+                let marks: Vec<String> = (0..holes).map(|i| format!("<{i}>")).collect();
+                let values: Vec<&dyn Display> = marks.iter().map(|m| m as &dyn Display).collect();
+                fill(text, &values)
+            };
+            assert!((0..holes).all(|i| filled(english).contains(&format!("<{i}>"))), "{text}");
             assert_eq!(text.starts_with(' '), english.starts_with(' '), "{text}");
         }
         assert_eq!(english::TABLE.len(), Language::English.table().unwrap().len(), "hay textos repetidos");

@@ -394,7 +394,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Pasa por los efectos o no", "Goes through the effects or not"),
     (". Queda otra", ". One more to go"),
     (". Quedan otras {}", ". {} more to go"),
-    ("Separando {}: {} %{}", "Separating {0}: {0}%{2}"),
+    ("Separando {}: {} %{}", "Separating {}: {}%{}"),
     ("BATERÍA", "DRUMS"),
     ("BAJO", "BASS"),
     ("OTROS", "OTHER"),
