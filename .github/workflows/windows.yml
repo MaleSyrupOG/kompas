@@ -3,7 +3,7 @@ name: Windows
 on:
   push:
     branches: [main]
-    paths: ["src/**", "modelo/**", "vendor/**", "build.rs", "tests/**", "Cargo.*", ".github/workflows/windows.yml"]
+    paths: ["src/**", "modelo/**", "vendor/**", "build.rs", "tests/**", "tienda/**", "instalador/**", "Cargo.*", ".github/workflows/windows.yml"]
   pull_request:
   workflow_dispatch:
 
@@ -33,4 +33,26 @@ jobs:
           path: |
             target/release/kompas.exe
             LICENCIAS-TERCEROS.txt
+          retention-days: 14
+
+  # El paquete de la Microsoft Store, instalado y abierto en un Windows de verdad.
+  tienda:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup update stable --no-self-update
+      - run: rustup default stable
+      - run: cargo build --release --locked
+      - run: tienda\paquete.ps1
+      - run: tienda\probar.ps1
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: kompas-tienda
+          path: |
+            Kompas.msix
+            captura*.png
           retention-days: 14
