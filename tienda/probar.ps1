@@ -12,8 +12,8 @@ Copy-Item $Paquete $firmado -Force
 $certificado = New-SelfSignedCertificate -Type Custom -Subject $datos.Package.Identity.Publisher -KeyUsage DigitalSignature `
     -CertStoreLocation Cert:\CurrentUser\My -TextExtension "2.5.29.37={text}1.3.6.1.5.5.7.3.3", "2.5.29.19={text}"
 $publico = Join-Path ([IO.Path]::GetTempPath()) "prueba.cer"
-Export-Certificate $certificado -FilePath $publico | Out-Null
-Import-Certificate $publico -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
+Export-Certificate -Cert $certificado -FilePath $publico | Out-Null
+Import-Certificate -FilePath $publico -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
 & "$sdk\signtool.exe" sign /fd SHA256 /sha1 $certificado.Thumbprint $firmado
 if ($LASTEXITCODE) { throw "No se ha podido firmar" }
 
