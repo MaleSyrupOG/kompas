@@ -27,7 +27,13 @@ pub struct Facts {
     /// De 0, sin valorar, a 5.
     pub rating: u8,
     pub plays: u32,
+    /// Marca de color, del 1 a [`COLORS`]. 0 si no tiene.
+    pub color: u8,
+    /// Su BPM, su tono y su rejilla ya no se tocan.
+    pub locked: bool,
 }
+
+pub const COLORS: usize = 7;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Stamp {
@@ -64,7 +70,7 @@ impl Facts {
     fn to_line(&self, path: &Path) -> String {
         let clean = |text: &str| text.replace(['\t', '\n', '\r'], " ");
         format!(
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}{}\t{}\t{}\t{}\t{}\n",
             self.stamp.size,
             self.stamp.modified,
             self.id,
@@ -74,6 +80,8 @@ impl Facts {
             self.analyzed as u8,
             self.rating,
             self.plays,
+            self.color,
+            if self.locked { "c" } else { "" },
             clean(&self.title),
             clean(&self.artist),
             clean(&self.genre),
@@ -82,9 +90,10 @@ impl Facts {
     }
 
     fn from_line(line: &str) -> Option<(PathBuf, Self)> {
-        let parts: Vec<&str> = line.splitn(13, '\t').collect();
+        let parts: Vec<&str> = line.splitn(14, '\t').collect();
         // Hasta la 0.12 no se guardaba el género. Sin fecha, se vuelven a leer sus etiquetas.
-        let old = parts.len() == 12;
+        // Hasta la 0.15, ni el color ni el candado.
+        let (old, plain) = (parts.len() == 12, parts.len() < 14);
         let mut parts = parts.into_iter();
         let mut next = || parts.next();
         let mut facts = Self {
@@ -96,10 +105,18 @@ impl Facts {
             analyzed: next()? == "1",
             rating: next()?.parse::<u8>().ok()?.min(5),
             plays: next()?.parse().ok()?,
-            title: next()?.into(),
-            artist: next()?.into(),
+            color: 0,
+            locked: false,
+            title: String::new(),
+            artist: String::new(),
             genre: String::new(),
         };
+        if !plain {
+            let marks = next()?;
+            facts.locked = marks.ends_with('c');
+            facts.color = marks.trim_end_matches('c').parse().ok().filter(|c| *c as usize <= COLORS)?;
+        }
+        (facts.title, facts.artist) = (next()?.into(), next()?.into());
         if old {
             facts.stamp = Stamp::default();
         } else {
@@ -172,6 +189,7 @@ impl Catalog {
         let known = self.places.get(&facts.id).and_then(|p| self.facts.get(p));
         if let Some(old) = known.filter(|_| !facts.id.is_empty()) {
             (facts.rating, facts.plays) = (old.rating, old.plays);
+            (facts.color, facts.locked) = (old.color, old.locked);
             if !facts.analyzed && old.analyzed {
                 (facts.bpm, facts.key, facts.analyzed) = (old.bpm, old.key, true);
                 facts.seconds = old.seconds;
@@ -214,6 +232,8 @@ mod tests {
             analyzed: true,
             rating: 4,
             plays: 3,
+            color: 5,
+            locked: true,
         }
     }
 
@@ -227,6 +247,9 @@ mod tests {
         let old = Catalog::parse("10\t20\tx\t61.5\t128\t8m\t1\t4\t3\tUno\tAna\tC:\\uno.mp3\n");
         let old = old.get(Path::new("C:\\uno.mp3")).unwrap();
         assert_eq!((old.stamp, old.rating, old.artist.as_str(), old.genre.as_str()), (Stamp::default(), 4, "Ana", ""));
+        let old = Catalog::parse("10\t20\tx\t61.5\t128\t8m\t1\t4\t3\tUno\tAna\tHouse\tC:\\uno.mp3\n");
+        let old = old.get(Path::new("C:\\uno.mp3")).unwrap();
+        assert_eq!((old.title.as_str(), old.genre.as_str(), old.color, old.locked), ("Uno", "House", 0, false));
         assert!(Catalog::parse("nada\n\t\t\n1\t2\n").facts.is_empty());
     }
 
@@ -238,6 +261,7 @@ mod tests {
         catalog.learn("b/uno.mp3".into(), read);
         let moved = catalog.get(Path::new("b/uno.mp3")).unwrap();
         assert_eq!((moved.rating, moved.bpm, moved.key), (4, 127.98, Key::from_code("8m")));
+        assert_eq!((moved.color, moved.locked), (5, true));
         assert_eq!(moved.title, "Otro título");
         assert!(catalog.fresh(Path::new("b/uno.mp3"), Stamp { size: 1, modified: 1 }).is_none());
         catalog.edit(Path::new("b/uno.mp3"), |f| f.rating = 1);

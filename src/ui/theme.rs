@@ -32,6 +32,16 @@ pub const UNIT: [Color32; 4] = [
     Color32::from_rgb(0x5A, 0xB4, 0xF0),
     Color32::from_rgb(0xE0, 0xC3, 0x41),
 ];
+/// Marcas de color de las canciones.
+pub const TAGS: [(&str, Color32); crate::catalog::COLORS] = [
+    ("Rojo", Color32::from_rgb(0xE5, 0x4B, 0x4B)),
+    ("Naranja", Color32::from_rgb(0xF0, 0x8C, 0x32)),
+    ("Amarillo", Color32::from_rgb(0xE9, 0xCF, 0x45)),
+    ("Verde", Color32::from_rgb(0x5F, 0xC2, 0x5F)),
+    ("Azul", Color32::from_rgb(0x4C, 0x9B, 0xEB)),
+    ("Morado", Color32::from_rgb(0xA6, 0x6B, 0xE8)),
+    ("Rosa", Color32::from_rgb(0xEC, 0x6F, 0xB8)),
+];
 pub const LETTER: [&str; 4] = ["A", "B", "C", "D"];
 
 /// Color de un tono: los que combinan bien tienen colores vecinos.

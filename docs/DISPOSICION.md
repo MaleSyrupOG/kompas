@@ -118,6 +118,7 @@ No sale en la captura.
 | Favoritos, encima de las canciones | Abrir una lista, una carpeta, las grabaciones o el historial. Seis por fila. La segunda fila aparece cuando hace falta | 0.8 |
 | Borde de arriba | Arrastrarlo reparte el alto entre los platos y la lista | 0.13 |
 | Reproductor de escucha previa, debajo del árbol | Oír una canción en los auriculares sin cargarla. Solo se ve mientras hay una. No sale en la captura | 0.8 |
-| Columnas | Plato en el que está, ya pinchada, número, carátula, título, artista, género (desde la 0.13), BPM, tono, duración, valoración y archivo | 0.6 |
-| Columnas de color y candado | | pendiente |
+| Columnas | Color, número, candado, plato en el que está, ya pinchada, carátula, título, artista, género (desde la 0.13), BPM, tono, duración, valoración y archivo | 0.6 |
+| Punto de color, a la izquierda del número | Marcar la canción con uno de siete colores, que tiñe su fila. Pulsarlo abre el menú | 1.0 |
+| Candado, a la derecha del número | Que su BPM, su tono y su rejilla no cambien. Al lado salen el plato en el que está y si ya ha sonado | 1.0 |
 | Tono en colores | Los colores vecinos combinan bien | 0.6 |
