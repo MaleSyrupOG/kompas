@@ -6,7 +6,10 @@
 ; Instala solo para el usuario que lo abre, así que no pide permisos de administrador.
 
 Unicode true
-Target amd64-unicode
+; De 64 bits si se puede: el NSIS que se descarga para Windows solo trae el de 32, que vale igual.
+!if /FileExists "${NSISDIR}/Stubs/zlib-amd64-unicode"
+  Target amd64-unicode
+!endif
 SetCompressor /SOLID lzma
 RequestExecutionLevel user
 ManifestDPIAware true
