@@ -40,7 +40,7 @@ Estados: **hecho**, **en parte**, **pendiente** y **fuera por ahora**.
 | Cuatro unidades de efectos asignables a cada plato | Hecho | Dos o cuatro, con tres efectos a la vez o uno con tres mandos |
 | Más de 40 efectos | Hecho | 45 efectos propios. Ecos: Delay, Ping Pong, Tape Echo, Duck Echo, Climb Echo, Reverb, Shimmer, Freeze y Grains. Ritmo: Gater, Tremolo, Auto Pan, Roll, Slicer, Bounce, Stretch, Reverse, Brake y Backspin. Modulación: Flanger, Phaser, Barber Pole, Chorus, Rotary, Vibrato, Shifter, Pitch y Ring Mod. Filtros: Filter, Auto Filter, Auto Wah, Formant, Resonator y Telephone. Color: Lo-Fi, Drive, Folder, Punch, Glue, Width y Exciter. Añadidos: Noise, Riser, Laser y Sub Octave |
 | Efectos de canal con un solo mando | Hecho | El filtro, solo o acompañado de Reverb, Delay, Tape Echo, Noise, Gater, Flanger, Phaser, Shifter o Lo-Fi |
-| Secuenciador de batería de 16 pasos con Duck | Hecho | Una batería por unidad, así que pueden sonar cuatro sonidos a la vez. Seis kits propios de ocho sonidos, calculados con fórmulas, y ocho patrones propios por sonido |
+| Secuenciador de batería de 16 pasos con Duck | Hecho | Una batería por unidad, así que pueden sonar cuatro sonidos a la vez. 17 kits propios de ocho sonidos, calculados con fórmulas, y ocho patrones propios por sonido |
 
 ## Grabadora de bucles
 
@@ -69,6 +69,7 @@ Estados: **hecho**, **en parte**, **pendiente** y **fuera por ahora**.
 | Colección con buscador, carátulas, BPM, tono y valoración | Hecho | Se analiza sola mientras no suena nada, y se recuerda |
 | Ondas en paralelo | Hecho | Botón "Ondas juntas" |
 | Listas propias e historial | Hecho | Las listas se guardan como .m3u8, que también leen otros programas. El historial apunta lo que suena más de 30 segundos |
+| Colores y candado | Hecho | Siete colores. El candado protege el BPM, el tono y la rejilla |
 | Favoritos | Hecho | Hasta doce accesos directos a listas, carpetas, grabaciones e historial |
 | Listas inteligentes | Hecho | Once campos: BPM, tono (también "combina con"), género, valoración, título, artista, carpeta, duración, veces que ha sonado, última vez y fecha del archivo |
 | Plato de escucha previa | Hecho | Suena mientras se lee, sin esperar. No cuenta como reproducida |
@@ -110,4 +111,6 @@ Estados: **hecho**, **en parte**, **pendiente** y **fuera por ahora**.
 3. **Efectos, filtros, maximizador y grabación.** Hecho.
 4. **Biblioteca con listas, tonalidad, escucha previa y atajos a medida.** Hecha.
 5. **Stems, secuenciador y platos de remezcla.** Hechos.
-6. **Lo demás.** Hechos los modelos de ecualizador y de filtro, los efectos, las cuatro unidades, la grabadora de bucles, la entrada en directo, la mesa externa, las listas inteligentes, los colores de onda, las disposiciones, MIDI Clock, los modos de la tarjeta de sonido, el CD de audio, las secuencias de remezcla y más de 40 efectos. Es el orden que aceptó Aleix el 27 de diciembre de 2026.
+6. **Lo demás.** Hechos los modelos de ecualizador y de filtro, los efectos, las cuatro unidades, la grabadora de bucles, la entrada en directo, la mesa externa, las listas inteligentes, los colores de onda, las disposiciones, MIDI Clock, los modos de la tarjeta de sonido, el CD de audio, las secuencias de remezcla más de 40 efectos, los 17 kits de batería y las columnas de color y candado. Es el orden que aceptó Aleix el 27 de diciembre de 2026.
+
+Con la 1.0 está hecho todo lo de la lista que no necesita aparatos ni licencias. Queda para cuando Aleix lo pida: controladoras MIDI, Ableton Link, ASIO, Beatport, CDJ y vinilo con código de tiempo.

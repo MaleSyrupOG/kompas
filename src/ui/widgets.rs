@@ -344,6 +344,17 @@ pub fn glyph(painter: &Painter, center: Pos2, glyph: Glyph, color: Color32) {
     }
 }
 
+pub fn padlock(painter: &Painter, center: Pos2, color: Color32) {
+    painter.rect_filled(Rect::from_center_size(center + vec2(0.0, 2.0), vec2(8.0, 6.0)), 1.0, color);
+    let arch: Vec<Pos2> = (0..=8)
+        .map(|i| {
+            let (sin, cos) = (i as f32 * PI / 8.0).sin_cos();
+            center + vec2(2.6 * cos, -1.5 - 3.2 * sin)
+        })
+        .collect();
+    painter.add(Shape::line(arch, PathStroke::new(1.3, color)));
+}
+
 pub fn star(painter: &Painter, center: Pos2, color: Color32) {
     let points: Vec<Pos2> = (0..10)
         .map(|i| {

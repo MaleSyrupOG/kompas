@@ -507,6 +507,7 @@ impl App {
                 self.send(Command::Load { deck, track, grid });
                 self.reset_parts(deck);
                 self.recall_stems(deck, &path);
+                self.settle_grid(deck);
                 self.keep_input();
             }
         }

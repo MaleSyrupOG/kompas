@@ -19,7 +19,7 @@ Mezclador de DJ de escritorio para Windows 11, nativo y ligero, con hasta cuatro
 - Stems: separa cualquier canción en batería, bajo, voz y lo demás, sin conexión y sin preparar nada antes. Cada parte tiene su onda, volumen, filtro y envío a efectos, y se puede callar o dejar sola. También abre archivos `.stem.mp4`, que ya traen las cuatro partes.
 - Platos de remezcla: cualquier plato puede lanzar bucles y sonidos cortos en lugar de una pista, 64 repartidos en cuatro columnas, siempre a tiempo con la mezcla. Se capturan de otro plato con un clic o se traen de un archivo. Lo que lanzas se puede grabar como una secuencia, que se repite sola.
 - Dos o cuatro unidades de efectos que se asignan a cada canal, con 45 efectos propios, muchos al compás de la mezcla. Cada unidad lleva tres efectos a la vez, o uno con tres mandos.
-- Cada unidad puede ser también una batería de 16 pasos, a tiempo con la mezcla, con seis kits propios. DUCK baja la pista en cada golpe.
+- Cada unidad puede ser también una batería de 16 pasos, a tiempo con la mezcla, con 17 kits propios. DUCK baja la pista en cada golpe.
 - El filtro de cada canal puede llevar un efecto detrás del mismo mando: Reverb, Delay, Tape Echo, Noise, Gater, Flanger, Phaser, Shifter o Lo-Fi.
 - Grabadora de bucles: graba a tiempo unos golpes de la mezcla o de un canal, los repite y suma capas encima. El resultado se puede llevar a un plato de remezcla.
 - Entrada en directo: un micrófono, un instrumento u otro reproductor ocupa un plato, con su canal y sus efectos.
@@ -30,6 +30,7 @@ Mezclador de DJ de escritorio para Windows 11, nativo y ligero, con hasta cuatro
 - Con una tarjeta de cuatro salidas o más, cada plato puede salir por su par para mezclar en una mesa de verdad.
 - Escucha previa: cualquier canción de la lista suena en los auriculares sin cargarla en un plato.
 - Biblioteca con carátula, título, artista, BPM, tono, duración y valoración de cada canción, que se ordena por cualquier columna. Las canciones se analizan solas mientras no suena nada, y lo encontrado se recuerda.
+- Siete colores para marcar canciones, y un candado que protege su BPM, su tono y su rejilla.
 - Tono de cada canción detectado y escrito del 1 al 12 con m (menor) o d (mayor). Combinan bien el mismo número y los vecinos, que además tienen colores parecidos.
 - CD de audio: al poner uno, sus pistas aparecen en la biblioteca y se cargan como las demás.
 - Favoritos: hasta doce accesos directos a listas y carpetas, encima de las canciones.
@@ -79,6 +80,7 @@ Los auriculares Bluetooth llegan con retraso, así que para comparar golpes conv
 - Arrastra una lista o una carpeta a la barra de encima de las canciones para tenerla en favoritos. Ahí se pueden ordenar arrastrando, y soltar canciones sobre una lista. Se quitan con el botón derecho.
 - Pulsa el título de una columna para ordenar, otra vez para invertir el orden y una tercera para volver al original.
 - Pulsa una estrella para valorar, y la misma para quitar la valoración. El botón derecho muestra lo demás.
+- Pulsa el punto que hay antes del número para marcar la canción con un color. El candado de al lado protege su BPM, su tono y su rejilla: con él puesto no se vuelven a buscar ni se pueden cambiar.
 - La marca verde señala lo que ya ha sonado hoy más de 30 segundos.
 
 ## Pantalla

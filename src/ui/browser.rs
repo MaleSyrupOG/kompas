@@ -109,7 +109,12 @@ struct Cell {
 /// Reparte el ancho. Si falta sitio, se quitan las columnas menos necesarias.
 fn cells(left: f32, width: f32) -> Vec<Cell> {
     let narrow = width < 640.0;
-    let fixed: [(Option<Column>, &str, f32); 3] = [(None, "", 52.0), (Some(Column::Order), "Nº", 38.0), (None, "", 46.0)];
+    let fixed = [
+        (Some(Column::Color), "", 18.0),
+        (Some(Column::Order), "Nº", 34.0),
+        (Some(Column::Locked), "", 64.0),
+        (None, "", 46.0),
+    ];
     let known = [
         (Some(Column::Bpm), "BPM", 58.0),
         (Some(Column::Key), "Tono", 46.0),
@@ -480,7 +485,17 @@ impl App {
             let response = ui.allocate_rect(place, Sense::click()).on_hover_text("Ordenar por esta columna");
             let sorted = self.library.sort.0 == column && column != Column::Order;
             let ink = if sorted || response.hovered() { TEXT } else { DIM };
-            let used = line(ui.painter(), place, cell.name, 11.5, ink);
+            let used = match column {
+                Column::Color => {
+                    ui.painter().circle_filled(place.left_center() + vec2(6.0, 0.0), 3.5, ink);
+                    10.0
+                }
+                Column::Locked => {
+                    padlock(ui.painter(), place.left_center() + vec2(5.0, 0.0), ink);
+                    8.0
+                }
+                _ => line(ui.painter(), place, cell.name, 11.5, ink),
+            };
             if sorted {
                 let at = pos2((place.left() + used + 8.0).min(place.right()), place.center().y);
                 let down = if self.library.sort.1 { 1.0 } else { -1.0 };
@@ -589,21 +604,51 @@ impl App {
             PANEL
         };
         ui.painter().rect_filled(rect, 0.0, fill);
+        // La marca de color tiñe un poco toda la fila.
+        let tag = TAGS.get((facts.color as usize).wrapping_sub(1)).map(|t| t.1);
+        if let Some(tag) = tag {
+            ui.painter().rect_filled(rect, 0.0, tag.gamma_multiply(0.13));
+        }
         for cell in cells {
             let place = Rect::from_min_size(pos2(cell.left, rect.top()), vec2(cell.width - 6.0, ROW));
-            self.song_cell(ui, place, cell.column, cell.width == 46.0, &path, order, &title, &facts);
+            self.song_cell(ui, place, cell.column, &path, order, &title, &facts);
         }
 
         // Pulsar una estrella la pone; volver a pulsarla la quita.
         let stars = cells.iter().find(|c| c.column == Some(Column::Rating)).map_or(0.0, |c| c.left);
         let at = response.interact_pointer_pos().map_or(-1.0, |p| (p.x - stars) / STAR);
+        let near = |column| {
+            let left = cells.iter().find(|c| c.column == Some(column)).map_or(f32::MAX, |c| c.left);
+            Rect::from_min_size(pos2(left - 2.0, rect.top()), vec2(16.0, ROW))
+        };
+        // Lo mismo con el candado.
+        let lock = near(Column::Locked);
+        let on_lock = response.interact_pointer_pos().is_some_and(|p| lock.contains(p));
         if response.clicked() {
             self.library.selected = Some(row);
             if (0.0..5.0).contains(&at) {
                 self.library.rate(&path, at as u8 + 1);
+            } else if on_lock {
+                self.lock_song(&path, !facts.locked);
             }
         }
-        if response.double_clicked() && !(0.0..5.0).contains(&at) {
+        let pointed = ui.rect_contains_pointer(rect);
+        if pointed && !facts.locked {
+            padlock(ui.painter(), lock.left_center() + vec2(7.0, 0.0), LINE);
+        }
+        let dot = ui.interact(near(Column::Color), ui.scope_id().with(("color", row)), Sense::click());
+        let at_dot = dot.rect.left_center() + vec2(8.0, 0.0);
+        match tag {
+            Some(tag) => {
+                ui.painter().circle_filled(at_dot, 4.0, tag);
+            }
+            None if pointed => {
+                ui.painter().circle_stroke(at_dot, 3.5, Stroke::new(1.2, if dot.hovered() { TEXT } else { DIM }));
+            }
+            None => {}
+        }
+        egui::Popup::menu(&dot).show(|ui| self.color_menu(ui, &path, facts.color));
+        if response.double_clicked() && !(0.0..5.0).contains(&at) && !on_lock {
             self.load_anywhere(path.clone());
         }
         response.dnd_set_drag_payload(Dragged { path: path.clone(), order });
@@ -647,11 +692,11 @@ impl App {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn song_cell(&mut self, ui: &mut egui::Ui, place: Rect, column: Option<Column>, cover: bool, path: &std::path::Path, order: usize, title: &str, facts: &Facts) {
+    fn song_cell(&mut self, ui: &mut egui::Ui, place: Rect, column: Option<Column>, path: &std::path::Path, order: usize, title: &str, facts: &Facts) {
         let painter = ui.painter().clone();
         let number = |text: String, ink| painter.text(place.left_center(), Align2::LEFT_CENTER, text, font(12.5), ink);
         match column {
-            None if cover => {
+            None => {
                 let frame = Rect::from_center_size(place.center(), vec2(40.0, ROW - 2.0));
                 if let Some(texture) = self.covers.get(path) {
                     // Se recorta la franja central para que no se deforme.
@@ -664,9 +709,13 @@ impl App {
                     note(&painter, frame.center(), LINE);
                 }
             }
-            None => {
-                // Si se está escuchando, platos en los que está y si ya ha sonado hoy.
-                let mut x = place.left() + 5.0;
+            Some(Column::Color) => {}
+            Some(Column::Locked) => {
+                // Candado, si se está escuchando, platos en los que está y si ya ha sonado hoy.
+                if facts.locked {
+                    padlock(&painter, pos2(place.left() + 5.0, place.center().y), DIM);
+                }
+                let mut x = place.left() + 15.0;
                 if self.is_previewed(path) {
                     headphones(&painter, pos2(x + 7.0, place.center().y - 2.0), POINT);
                     x += 19.0;
@@ -722,6 +771,32 @@ impl App {
         }
     }
 
+    /// Los colores con los que se puede marcar una canción.
+    fn color_menu(&mut self, ui: &mut egui::Ui, path: &std::path::Path, now: u8) {
+        for (i, (name, color)) in TAGS.iter().enumerate() {
+            let chosen = now as usize == i + 1;
+            let label = egui::RichText::new(format!("●  {name}")).color(*color);
+            if ui.selectable_label(chosen, label).clicked() {
+                self.library.paint(path, i as u8 + 1);
+                ui.close();
+            }
+        }
+        if now > 0 && ui.selectable_label(false, "Sin color").clicked() {
+            self.library.paint(path, 0);
+            ui.close();
+        }
+    }
+
+    /// Con candado, la rejilla que tenga la canción en un plato queda guardada tal cual.
+    pub(super) fn lock_song(&mut self, path: &std::path::Path, on: bool) {
+        self.library.lock(path, on);
+        for deck in 0..self.decks.len() {
+            if self.decks[deck].path.as_deref() == Some(path) {
+                self.settle_grid(deck);
+            }
+        }
+    }
+
     fn edit_list(&mut self, change: impl FnOnce(&mut crate::lists::List)) {
         if let Err(error) = self.library.edit_shown(change) {
             self.say(format!("No se puede guardar la lista: {error}."));
@@ -765,8 +840,16 @@ impl App {
         } else if ui.button("Separar sus stems").clicked() {
             self.shop.separate(path.to_path_buf(), None);
         }
-        if ui.button("Volver a analizar").clicked() {
-            self.library.analyze_again(path);
+        let facts = self.library.catalog.get(path).map(|f| (f.color, f.locked));
+        if let Some((color, locked)) = facts {
+            ui.menu_button("Color", |ui| self.color_menu(ui, path, color));
+            let help = "Con candado, su BPM, su tono y su rejilla no cambian";
+            if ui.button(if locked { "Quitar el candado" } else { "Poner el candado" }).on_hover_text(help).clicked() {
+                self.lock_song(path, !locked);
+            }
+            if ui.add_enabled(!locked, egui::Button::new("Volver a analizar")).clicked() {
+                self.library.analyze_again(path);
+            }
         }
         if ui.button("Ver el archivo").clicked()
             && let Err(error) = reveal(path)

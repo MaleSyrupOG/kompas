@@ -48,6 +48,18 @@ impl App {
         self.send(Command::Grid { deck, grid: Some(grid) });
     }
 
+    /// La rejilla de una canción con candado se guarda, para que no se vuelva a detectar.
+    pub(super) fn settle_grid(&mut self, deck: usize) {
+        let d = &mut self.decks[deck];
+        if d.path.as_deref().is_some_and(|path| self.library.is_locked(path))
+            && d.notes.grid.is_none()
+            && let Some(grid) = &d.grid
+        {
+            d.notes.grid = Some((**grid).clone());
+            self.save_notes(deck);
+        }
+    }
+
     pub(super) fn grid_window(&mut self, ctx: &egui::Context) {
         let deck = self.grid_deck;
         let mut open = self.grid_open;
@@ -83,6 +95,13 @@ impl App {
             ui.label("Carga una pista para ver su rejilla.");
             return;
         };
+        if let Some(path) = self.decks[deck].path.clone().filter(|path| self.library.is_locked(path)) {
+            ui.label("Esta canción tiene el candado puesto: su rejilla no se toca.");
+            if ui.button("Quitar el candado").clicked() {
+                self.lock_song(&path, false);
+            }
+            return;
+        }
         let rate = track.sample_rate as f64;
         let here = self.decks[deck].position;
         let mut edited = None;

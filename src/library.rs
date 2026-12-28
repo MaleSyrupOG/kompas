@@ -54,7 +54,9 @@ pub enum Source {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Column {
+    Color,
     Order,
+    Locked,
     Title,
     Artist,
     Genre,
@@ -373,7 +375,7 @@ impl Library {
     /// largas, que cambian de BPM y de tono y ocuparían mucha memoria, ni las de un CD, que
     /// tendrían el lector ocupado un buen rato.
     pub fn will_analyze(&self, path: &Path, facts: &Facts) -> bool {
-        !cd::is_piece(path) && !facts.analyzed && facts.seconds < LONG && self.root.as_ref().is_some_and(|root| path.starts_with(root))
+        !cd::is_piece(path) && !facts.locked && !facts.analyzed && facts.seconds < LONG && self.root.as_ref().is_some_and(|root| path.starts_with(root))
     }
 
     /// Analiza lo que falte de la carpeta, de una en una y solo si no suena nada.
@@ -406,6 +408,9 @@ impl Library {
 
     /// Vuelve a buscar el BPM y el tono de una canción.
     pub fn analyze_again(&mut self, path: &Path) {
+        if self.is_locked(path) {
+            return;
+        }
         self.catalog.edit(path, |f| f.analyzed = false);
         let path = path.to_path_buf();
         self.background(move |tell| {
@@ -492,7 +497,9 @@ impl Library {
 
     fn note_study(&mut self, path: &Path, study: Study) {
         self.catalog.edit(path, |f| {
-            (f.bpm, f.key, f.analyzed) = (study.bpm, study.key, true);
+            if !(f.locked && f.analyzed) {
+                (f.bpm, f.key, f.analyzed) = (study.bpm, study.key, true);
+            }
             if study.seconds > 0.0 {
                 f.seconds = study.seconds;
             }
@@ -620,6 +627,9 @@ impl Library {
                 let v = facts(r).map_or(0.0, |f| if column == Column::Bpm { f.bpm } else { f.seconds });
                 if v > 0.0 { (v * 100.0) as u32 } else { u32::MAX }
             }),
+            // Las marcadas van primero.
+            Column::Color => rows.sort_by_cached_key(|r| facts(r).map_or(0, |f| f.color).wrapping_sub(1)),
+            Column::Locked => rows.sort_by_cached_key(|r| !facts(r).is_some_and(|f| f.locked)),
             Column::Rating => rows.sort_by_cached_key(|r| std::cmp::Reverse(facts(r).map_or(0, |f| f.rating))),
         }
         if backwards {
@@ -673,6 +683,20 @@ impl Library {
 
     pub fn rate(&mut self, path: &Path, rating: u8) {
         self.catalog.edit(path, |f| f.rating = if f.rating == rating { 0 } else { rating });
+        self.news();
+    }
+
+    pub fn paint(&mut self, path: &Path, color: u8) {
+        self.catalog.edit(path, |f| f.color = color);
+        self.news();
+    }
+
+    pub fn is_locked(&self, path: &Path) -> bool {
+        self.catalog.get(path).is_some_and(|f| f.locked)
+    }
+
+    pub fn lock(&mut self, path: &Path, on: bool) {
+        self.catalog.edit(path, |f| f.locked = on);
         self.news();
     }
 
@@ -807,6 +831,29 @@ mod tests {
         library.filter = "house".into();
         library.refresh();
         assert_eq!((names(&library), library.selected), (vec!["tres".into(), "dos".to_string()], None));
+    }
+
+    #[test]
+    fn una_cancion_con_candado_conserva_su_bpm() {
+        let mut library = library();
+        let path = Path::new("/m/uno.mp3");
+        library.note_study(path, Study { seconds: 60.0, bpm: 128.0, key: None });
+        library.lock(path, true);
+        library.note_study(path, Study { seconds: 60.0, bpm: 64.0, key: None });
+        library.analyze_again(path);
+        let facts = library.catalog.get(path).unwrap();
+        assert_eq!((facts.bpm, facts.analyzed), (128.0, true));
+        library.lock(path, false);
+        library.note_study(path, Study { seconds: 60.0, bpm: 64.0, key: None });
+        assert_eq!(library.catalog.get(path).unwrap().bpm, 64.0);
+
+        library.lock(Path::new("/m/House/dos.mp3"), true);
+        library.sort_by(Column::Locked);
+        assert_eq!(names(&library)[0], "dos");
+        library.paint(Path::new("/m/Housemix/tres.mp3"), 7);
+        library.paint(path, 2);
+        library.sort_by(Column::Color);
+        assert_eq!(names(&library), ["uno", "tres", "dos"]);
     }
 
     #[test]
