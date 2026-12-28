@@ -4,6 +4,7 @@
 pub mod analysis;
 pub mod audio;
 pub mod catalog;
+pub mod cd;
 pub mod clock;
 pub mod controls;
 pub mod direct;

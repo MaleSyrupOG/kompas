@@ -245,6 +245,21 @@ impl App {
             }
         }
 
+        // Solo aparece cuando hay uno puesto.
+        if !self.library.disc.is_empty() {
+            let (response, _) = node(ui, Node {
+                label: "CD de audio",
+                glyph: Some(Glyph::Disc),
+                depth: 0,
+                open: None,
+                chosen: source == Source::Disc,
+                count: Some(self.library.disc.len()),
+            });
+            if response.on_hover_text("Las pistas se copian a la memoria al cargarlas, a la velocidad del lector").clicked() {
+                show = Some(Source::Disc);
+            }
+        }
+
         // Listas propias.
         let (response, _) = node(ui, Node {
             label: "Listas",
@@ -493,6 +508,7 @@ impl App {
                 Source::List(i) if self.library.is_smart(*i) => "Ninguna canción cumple las condiciones de esta lista.",
                 Source::List(_) => "Lista vacía. Arrastra canciones hasta su nombre, a la izquierda.",
                 Source::Recordings => "Aún no hay grabaciones. Ctrl+R graba la mezcla.",
+                Source::Disc => "",
                 Source::History(_) => "Aquí aparece lo que va sonando.",
             };
             ui.painter().text(list.center(), Align2::CENTER_CENTER, text, font(13.5), DIM);

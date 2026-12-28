@@ -15,6 +15,7 @@ use std::{
 use crate::{
     analysis,
     catalog::{Catalog, Facts, Stamp},
+    cd,
     grid::Grid,
     lists::{List, Shelf},
     loudness::{self, Loudness},
@@ -31,7 +32,7 @@ const MAX_DEPTH: usize = 12;
 const LONG: f32 = 20.0 * 60.0;
 
 /// Archivo de música encontrado en una carpeta.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct File {
     pub path: PathBuf,
     pub stamp: Stamp,
@@ -46,6 +47,8 @@ pub enum Source {
     Folder(String),
     List(usize),
     Recordings,
+    /// El CD de audio que hay en el lector.
+    Disc,
     History(usize),
 }
 
@@ -98,6 +101,7 @@ pub enum Event {
 enum Finding {
     Folder { root: PathBuf, files: Vec<File> },
     Recordings(Vec<File>),
+    Disc(Vec<File>),
     Tags(Vec<(PathBuf, Facts)>),
     /// Ya no quedan etiquetas por leer: toca analizar.
     TagsDone,
@@ -111,6 +115,8 @@ pub struct Library {
     /// Subcarpetas con música, en orden.
     pub folders: Vec<String>,
     recordings: Vec<File>,
+    /// Pistas del CD de audio. Vacío si no hay ninguno.
+    pub disc: Vec<File>,
     pub lists: Vec<List>,
     pub history: Vec<List>,
     /// Lo que ha sonado desde que se abrió la aplicación.
@@ -147,6 +153,7 @@ pub fn is_audio(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| EXTENSIONS.iter().any(|x| x.eq_ignore_ascii_case(e)))
+        || (cfg!(windows) && cd::is_piece(path))
 }
 
 pub fn scan(root: &Path) -> Vec<File> {
@@ -162,7 +169,7 @@ pub fn scan(root: &Path) -> Vec<File> {
             if kind.is_dir() && depth < MAX_DEPTH {
                 pending.push((path, depth + 1));
             } else if kind.is_file() && is_audio(&path) && files.len() < MAX_ENTRIES {
-                let stamp = item.metadata().map(|m| Stamp::of(&m)).unwrap_or_default();
+                let stamp = item.metadata().map(|m| Stamp::of(&path, &m)).unwrap_or_default();
                 files.push(File { path, stamp, folder: folder.clone() });
             }
         }
@@ -233,6 +240,7 @@ impl Library {
             files: Vec::new(),
             folders: Vec::new(),
             recordings: Vec::new(),
+            disc: Vec::new(),
             lists: Shelf::Lists.read(),
             history: Shelf::History.read(),
             played: HashSet::new(),
@@ -286,6 +294,30 @@ impl Library {
         });
     }
 
+    /// Mira cada poco si hay un CD de audio en algún lector.
+    pub fn watch_discs(&self) {
+        if !cfg!(windows) {
+            return;
+        }
+        let (sender, wake) = (self.sender.clone(), self.wake.clone());
+        std::thread::spawn(move || {
+            cd::quiet();
+            let mut last = Vec::new();
+            loop {
+                let pieces = cd::pieces().into_iter().filter_map(|path| Some((cd::Piece::read(&path).ok()?.stamp, path)));
+                let files: Vec<File> = pieces.map(|(stamp, path)| File { path, stamp, folder: String::new() }).collect();
+                if files != last {
+                    last = files.clone();
+                    if sender.send(Finding::Disc(files)).is_err() {
+                        return;
+                    }
+                    wake();
+                }
+                std::thread::sleep(Duration::from_secs(3));
+            }
+        });
+    }
+
     pub fn load_track(&self, deck: usize, request: u64, path: PathBuf) {
         let known = self.catalog.get(&path).filter(|f| f.analyzed).map(|f| f.key);
         self.background(move |tell| {
@@ -322,7 +354,7 @@ impl Library {
                 if round.load(Relaxed) != now {
                     return;
                 }
-                let stamp = stamp.or_else(|| Some(Stamp::of(&std::fs::metadata(&path).ok()?)));
+                let stamp = stamp.or_else(|| Some(Stamp::of(&path, &std::fs::metadata(&path).ok()?)));
                 if let Some(stamp) = stamp {
                     let facts = std::panic::catch_unwind(|| Facts::read(&path, stamp)).unwrap_or_default();
                     batch.push((path, facts));
@@ -338,9 +370,10 @@ impl Library {
     }
 
     /// Si se va a analizar sola: las canciones de la carpeta de música, no las sesiones
-    /// largas, que cambian de BPM y de tono y ocuparían mucha memoria.
+    /// largas, que cambian de BPM y de tono y ocuparían mucha memoria, ni las de un CD, que
+    /// tendrían el lector ocupado un buen rato.
     pub fn will_analyze(&self, path: &Path, facts: &Facts) -> bool {
-        !facts.analyzed && facts.seconds < LONG && self.root.as_ref().is_some_and(|root| path.starts_with(root))
+        !cd::is_piece(path) && !facts.analyzed && facts.seconds < LONG && self.root.as_ref().is_some_and(|root| path.starts_with(root))
     }
 
     /// Analiza lo que falte de la carpeta, de una en una y solo si no suena nada.
@@ -423,6 +456,14 @@ impl Library {
                         self.read_shown();
                     }
                 }
+                Finding::Disc(files) => {
+                    let all: Vec<_> = files.iter().map(|f| (f.path.clone(), Some(f.stamp))).collect();
+                    self.disc = files;
+                    if self.source == Source::Disc {
+                        if self.disc.is_empty() { self.show(Source::Music) } else { self.refresh() }
+                    }
+                    self.read_tags(&all);
+                }
                 Finding::Tags(facts) => {
                     facts.into_iter().for_each(|(path, facts)| self.catalog.learn(path, facts));
                     self.news();
@@ -434,7 +475,7 @@ impl Library {
                         if self.catalog.get(&loaded.path).is_none()
                             && let Ok(data) = std::fs::metadata(&loaded.path)
                         {
-                            self.catalog.learn(loaded.path.clone(), Facts::read(&loaded.path, Stamp::of(&data)));
+                            self.catalog.learn(loaded.path.clone(), Facts::read(&loaded.path, Stamp::of(&loaded.path, &data)));
                         }
                         self.note_study(&loaded.path, loaded.study);
                     }
@@ -512,7 +553,7 @@ impl Library {
 
     /// Las listas pueden tener canciones de fuera de la carpeta de música.
     fn read_shown(&self) {
-        if !matches!(self.source, Source::Music | Source::Folder(_)) {
+        if !matches!(self.source, Source::Music | Source::Folder(_) | Source::Disc) {
             let shown: Vec<_> = self.rows.iter().map(|r| (r.path.clone(), None)).collect();
             if shown.iter().any(|(p, _)| self.catalog.get(p).is_none()) {
                 self.read_tags(&shown);
@@ -543,6 +584,7 @@ impl Library {
                 self.files.iter().filter(|f| inside(&f.folder, wanted)).map(|f| f.path.clone()).collect()
             }
             Source::Recordings => self.recordings.iter().map(|f| f.path.clone()).collect(),
+            Source::Disc => self.disc.iter().map(|f| f.path.clone()).collect(),
             Source::List(i) => self.lists.get(*i).map_or_else(Vec::new, |l| l.tracks.clone()),
             Source::History(i) => self.history.get(*i).map_or_else(Vec::new, |l| l.tracks.clone()),
         };

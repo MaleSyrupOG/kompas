@@ -7,7 +7,7 @@ use std::{
     time::UNIX_EPOCH,
 };
 
-use crate::{notes, settings, tonality::Key, track};
+use crate::{cd, notes, settings, tonality::Key, track};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Facts {
@@ -36,7 +36,11 @@ pub struct Stamp {
 }
 
 impl Stamp {
-    pub fn of(data: &std::fs::Metadata) -> Self {
+    pub fn of(path: &Path, data: &std::fs::Metadata) -> Self {
+        // Los archivos de todos los CD tienen el mismo nombre, tamaño y fecha.
+        if cd::is_piece(path) {
+            return cd::Piece::read(path).map_or(Self::default(), |p| p.stamp);
+        }
         let modified = data.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok());
         Self { size: data.len(), modified: modified.map_or(0, |d| d.as_secs()) }
     }

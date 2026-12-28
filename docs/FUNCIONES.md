@@ -20,7 +20,7 @@ Estados: **hecho**, **en parte**, **pendiente** y **fuera por ahora**.
 | Cambiar la tonalidad | Hecho | Hasta 12 semitonos, con KEY |
 | Detectar la tonalidad | Hecho | Con un método propio. Se escribe del 1 al 12 con m (menor) o d (mayor): el mismo número y los vecinos combinan bien. Probado solo con música sintética |
 | Platos de stems | Hecho | Cualquier plato, con el botón STEMS |
-| Platos de remezcla | Hecho | Cualquier plato. Cuatro columnas de 16 sonidos, con filtro, tono, efectos y auriculares por columna. Se capturan bucles de otros platos, con sus stems. No abre los conjuntos de Traktor. Falta grabar una secuencia de lanzamientos |
+| Platos de remezcla | Hecho | Cualquier plato. Cuatro columnas de 16 sonidos, con filtro, tono, efectos y auriculares por columna. Se capturan bucles de otros platos, con sus stems. Los lanzamientos se graban como una secuencia de 4 a 64 golpes, una por conjunto. No abre los conjuntos de Traktor |
 | Platos de entrada en directo | Hecho | Cualquier plato. Todos comparten el mismo dispositivo. Probado con dispositivos simulados |
 
 ## Stems
@@ -38,7 +38,7 @@ Estados: **hecho**, **en parte**, **pendiente** y **fuera por ahora**.
 | Función | Estado | Notas |
 | --- | --- | --- |
 | Cuatro unidades de efectos asignables a cada plato | Hecho | Dos o cuatro, con tres efectos a la vez o uno con tres mandos |
-| Más de 40 efectos | En parte | 34 efectos propios. Ecos: Delay, Ping Pong, Tape Echo, Duck Echo, Reverb, Shimmer y Freeze. Ritmo: Gater, Tremolo, Auto Pan, Roll, Slicer, Reverse y Brake. Modulación: Flanger, Phaser, Chorus, Rotary, Shifter, Pitch y Ring Mod. Filtros: Filter, Auto Filter, Auto Wah, Formant, Resonator y Telephone. Color: Lo-Fi, Drive, Folder, Punch, Glue, Width y Noise |
+| Más de 40 efectos | Hecho | 45 efectos propios. Ecos: Delay, Ping Pong, Tape Echo, Duck Echo, Climb Echo, Reverb, Shimmer, Freeze y Grains. Ritmo: Gater, Tremolo, Auto Pan, Roll, Slicer, Bounce, Stretch, Reverse, Brake y Backspin. Modulación: Flanger, Phaser, Barber Pole, Chorus, Rotary, Vibrato, Shifter, Pitch y Ring Mod. Filtros: Filter, Auto Filter, Auto Wah, Formant, Resonator y Telephone. Color: Lo-Fi, Drive, Folder, Punch, Glue, Width y Exciter. Añadidos: Noise, Riser, Laser y Sub Octave |
 | Efectos de canal con un solo mando | Hecho | El filtro, solo o acompañado de Reverb, Delay, Tape Echo, Noise, Gater, Flanger, Phaser, Shifter o Lo-Fi |
 | Secuenciador de batería de 16 pasos con Duck | Hecho | Una batería por unidad, así que pueden sonar cuatro sonidos a la vez. Seis kits propios de ocho sonidos, calculados con fórmulas, y ocho patrones propios por sonido |
 
@@ -99,7 +99,7 @@ Estados: **hecho**, **en parte**, **pendiente** y **fuera por ahora**.
 | Función | Estado | Notas |
 | --- | --- | --- |
 | MP3, WAV, AIFF, FLAC, OGG Vorbis y AAC sin protección | Hecho | |
-| CD de audio | Pendiente | |
+| CD de audio | Hecho | En Windows. Probado con un lector simulado. Cada pista se copia a la memoria al cargarla, y no lee los títulos que llevan algunos discos |
 | WASAPI | Hecho | Modos normal, rápido y exclusivo. Los dos últimos están sin probar en un Windows de verdad |
 | ASIO | Fuera por ahora | Obliga a firmar un acuerdo con Steinberg o a publicar Kompas con licencia GPL: hay que decidir antes. El modo exclusivo cubre lo mismo en la mayoría de tarjetas |
 
@@ -109,5 +109,5 @@ Estados: **hecho**, **en parte**, **pendiente** y **fuera por ahora**.
 2. **Bucles, saltos, puntos guardados, flux, inversa, KEY y la disposición de la captura.** Hecha.
 3. **Efectos, filtros, maximizador y grabación.** Hecho.
 4. **Biblioteca con listas, tonalidad, escucha previa y atajos a medida.** Hecha.
-5. **Stems, secuenciador y platos de remezcla.** Hechos, salvo grabar secuencias de remezcla.
-6. **Lo demás**, que es lo siguiente. Hechos los modelos de ecualizador y de filtro, los efectos, las cuatro unidades, la grabadora de bucles, la entrada en directo, la mesa externa, las listas inteligentes, los colores de onda, las disposiciones, MIDI Clock y los modos de la tarjeta de sonido. Faltan: CD de audio, grabar secuencias de remezcla y más efectos. Es el orden que aceptó Aleix el 27 de diciembre de 2026.
+5. **Stems, secuenciador y platos de remezcla.** Hechos.
+6. **Lo demás.** Hechos los modelos de ecualizador y de filtro, los efectos, las cuatro unidades, la grabadora de bucles, la entrada en directo, la mesa externa, las listas inteligentes, los colores de onda, las disposiciones, MIDI Clock, los modos de la tarjeta de sonido, el CD de audio, las secuencias de remezcla y más de 40 efectos. Es el orden que aceptó Aleix el 27 de diciembre de 2026.
