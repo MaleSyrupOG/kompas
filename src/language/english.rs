@@ -257,7 +257,7 @@ pub const TABLE: &[(&str, &str)] = &[
     ("Tempo propio: {}. Pulsa para cambiarlo", "Own tempo: {}. Click to change it"),
     ("Al pulsar una celda libre se copia el bucle del plato {}. Pulsa para capturar de otro", "Clicking a free cell copies the loop of deck {}. Click to capture from another"),
     ("Al pulsar una celda libre se copian {} golpes del plato {}. Pulsa para capturar de otro", "Clicking a free cell copies {} beats of deck {}. Click to capture from another"),
-    ("DE", "OF"),
+    ("DE", "FROM"),
     ("Pulsa para cambiar el nombre. Se guarda solo", "Click to rename. It is saved automatically"),
     ("Plato de remezcla", "Remix deck"),
     ("1 sonido", "1 sound"),

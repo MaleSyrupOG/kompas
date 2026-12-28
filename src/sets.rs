@@ -15,7 +15,7 @@ use std::{
 
 use rtrb::Consumer;
 
-use crate::language::tr;
+use crate::language::{Language, tr};
 use crate::{
     analysis, controls,
     dsp::Frame,
@@ -35,6 +35,16 @@ const LONGEST: f64 = 10.0 * 60.0;
 
 /// El archivo que describe un conjunto, dentro de su carpeta.
 const TEXT: &str = "conjunto.txt";
+
+/// Dónde se guardan, dentro de `base`: la carpeta que ya haya, aunque se llame como en otro
+/// idioma, para que cambiar de idioma no esconda lo guardado. Si no hay ninguna, con el nombre
+/// del idioma de ahora.
+pub fn folder(base: &Path) -> PathBuf {
+    let own = tr("Remezclas");
+    let known = Language::ALL.map(|language| language.word("Remezclas"));
+    let kept = [own].into_iter().chain(known).map(|name| base.join(name)).find(|folder| folder.is_dir());
+    kept.unwrap_or_else(|| base.join(own))
+}
 
 /// Un sonido de una columna.
 #[derive(Clone)]
@@ -630,7 +640,18 @@ mod tests {
         Arc::new(Track::from_samples(title, (0..frames).map(|i| [sample(i), sample(i / 2)]).collect(), 48_000))
     }
 
-    fn folder(name: &str) -> PathBuf {
+    #[test]
+    fn cambiar_de_idioma_no_esconde_los_conjuntos() {
+        let base = test_folder("idiomas");
+        assert_eq!(folder(&base), base.join("Remezclas"));
+        std::fs::create_dir_all(base.join("Remixes")).unwrap();
+        assert_eq!(folder(&base), base.join("Remixes"));
+        std::fs::create_dir_all(base.join("Remezclas")).unwrap();
+        assert_eq!(folder(&base), base.join("Remezclas"));
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    fn test_folder(name: &str) -> PathBuf {
         let folder = std::env::temp_dir().join(format!("kompas-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         folder
@@ -683,7 +704,7 @@ mod tests {
 
     #[test]
     fn un_archivo_suena_segun_lo_que_dura() {
-        let folder = folder("celdas");
+        let folder = test_folder("celdas");
         std::fs::create_dir_all(&folder).unwrap();
         let file = |name: &str, frames: usize| {
             let path = folder.join(name);
@@ -703,7 +724,7 @@ mod tests {
 
     #[test]
     fn un_conjunto_se_guarda_y_vuelve_igual() {
-        let folder = folder("conjuntos");
+        let folder = test_folder("conjuntos");
         let mut shelf = Shelf::new(folder.clone(), || {});
         let wait = |shelf: &mut Shelf, wanted: &dyn Fn(&News) -> bool| loop {
             if let Some(news) = shelf.poll() {

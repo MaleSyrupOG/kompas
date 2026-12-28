@@ -560,16 +560,17 @@ impl App {
         }
 
         if let Some(source) = self.source_of(deck) {
-            let cell = row.right(46.0).shrink2(vec2(0.0, 2.0));
+            let from = ui.painter().layout_no_wrap(tr("DE").into(), font(10.0), DIM);
+            let cell = row.right(from.size().x + 34.0).shrink2(vec2(0.0, 2.0));
             let (name, beats) = (LETTER[source], beats_label(self.loop_beats(source)));
             let help = match self.region(source) {
                 Some(_) => trf!("Al pulsar una celda libre se copia el bucle del plato {}. Pulsa para capturar de otro", name),
                 None => trf!("Al pulsar una celda libre se copian {} golpes del plato {}. Pulsa para capturar de otro", beats, name),
             };
             let response = button(ui, cell, "", false, TEXT).on_hover_text(help);
-            let center = cell.center();
-            ui.painter().text(pos2(center.x - 7.0, center.y), Align2::CENTER_CENTER, tr("DE"), font(10.0), DIM);
-            ui.painter().text(pos2(center.x + 10.0, center.y), Align2::CENTER_CENTER, name, font(13.0), DECK[source]);
+            let start = pos2(cell.left() + 9.0, cell.center().y - from.size().y / 2.0);
+            ui.painter().galley(start, from, DIM);
+            ui.painter().text(cell.right_center() - vec2(13.0, 0.0), Align2::CENTER_CENTER, name, font(13.0), DECK[source]);
             if response.clicked() {
                 self.next_source(deck, source);
             }
