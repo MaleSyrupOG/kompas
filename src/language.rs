@@ -53,6 +53,11 @@ impl Language {
         }
     }
 
+    /// Un texto en este idioma, sin elegirlo.
+    pub fn word(self, text: &'static str) -> &'static str {
+        self.find(text).unwrap_or(text)
+    }
+
     fn find(self, text: &str) -> Option<&'static str> {
         self.table()?.get(text).copied()
     }
