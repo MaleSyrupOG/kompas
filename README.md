@@ -2,7 +2,9 @@
 
 Mezclador de DJ de escritorio para Windows 11, nativo y ligero, con hasta cuatro platos. Se maneja con ratón y teclado, en español o en inglés.
 
-*DJ mixer for Windows 11 with up to four decks, in English or Spanish. The first steps in English are in [instalador/README.txt](instalador/README.txt).*
+**[Descargar en la Microsoft Store](https://apps.microsoft.com/detail/9MT3G5WCT86Z)**, gratis, con el nombre Kompas DJ.
+
+*DJ mixer for Windows 11 with up to four decks, in English or Spanish. Free in the [Microsoft Store](https://apps.microsoft.com/detail/9MT3G5WCT86Z) as Kompas DJ. The first steps in English are in [instalador/README.txt](instalador/README.txt).*
 
 ![Kompas con cuatro platos](capturas/cuatro-platos.png)
 
@@ -46,12 +48,13 @@ La comparación completa con Traktor Pro 4 está en [docs/FUNCIONES.md](docs/FUN
 
 ## Abrirla en Windows 11
 
-Hay dos formas, y las dos usan los mismos ajustes y listas:
+Hay tres formas:
 
-- **Con el instalador** (`Kompas-1.1-instalador.exe`). Crea los accesos directos y se quita desde Configuración, Aplicaciones, Aplicaciones instaladas. No pide permisos de administrador. Para actualizar, abre el instalador de la versión nueva: tus listas y ajustes se conservan.
+- **Desde la [Microsoft Store](https://apps.microsoft.com/detail/9MT3G5WCT86Z)**, donde se llama Kompas DJ. Es la más sencilla: sin avisos de Windows, y se actualiza sola.
+- **Con el instalador** (`Kompas-1.1-instalador.exe`), desde [la última versión publicada](https://github.com/MaleSyrupOG/kompas/releases/latest). Crea los accesos directos y se quita desde Configuración, Aplicaciones, Aplicaciones instaladas. No pide permisos de administrador. Para actualizar, abre el instalador de la versión nueva: tus listas y ajustes se conservan.
 - **Sin instalar nada.** Extrae el zip y haz doble clic en `kompas.exe`.
 
-Windows puede avisar de que no conoce al autor, porque el programa no está firmado: pulsa "Más información" y luego "Ejecutar de todas formas".
+Con las dos últimas, Windows puede avisar de que no conoce al autor, porque el programa no está firmado: pulsa "Más información" y luego "Ejecutar de todas formas".
 
 Para compilarla tú desde el código:
 
